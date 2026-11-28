@@ -166,6 +166,45 @@ def test_flow_on_the_curve_segment_of_the_raw_count():
     assert flow.tolist() == pytest.approx([(1400 + 0.5 * 500 - 1000) / 100, 0.0])               # below the zero -> 0
 
 
+def test_flow_count_65535_holds_no_value():
+    """The raw count 65535 (0xFFFF, the uint16 maximum) is the channel's 'no value': flow 0, not the curve extended
+    linearly up to it; it is not counted as 'below the curve zero'. Every other count is read as before."""
+    curve = np.array(BENT, float)
+    flow, neg = cn.flow_lb_s([65535.0, 65534.0, 2010.0, 0.0], [14.0] * 4, curve, 75)
+    assert flow[0] == 0.0
+    assert neg == 1                                                          # the count of 0 only
+    last = (6150 + (65.534 - 9) * (6700 - 6150) - 1000) / 100              # 65534 is a count: the line extended
+    assert flow[1] == pytest.approx(last)
+    assert flow[2] == pytest.approx(cn.flow_lb_s([2010.0], [14.0], curve, 75)[0][0])
+    assert cn.count_no_value([65535, 0, 65535, 5000]) == 2
+    single = np.array([1000, 3000] + [1000] * 9, float)                     # single-point calibration
+    assert cn.flow_lb_s([65535.0], [14.0], single, 0)[0][0] == 0.0
+
+
+def test_readings_with_flow_count_65535_are_kept_without_grain(tmp_path):
+    """Two readings with the raw count 65535 between counts of 0 at the end of a pass: they stay readings (the
+    position, time, distance, width and moisture of the record are valid) with no grain, the pre-step counts them
+    and a warning names them; the task's mass is the other readings' mass alone."""
+    raw = [2500, 2500, 2500, 0, 65535, 65535, 0, 0]
+    root = _one_task(tmp_path, [_tlo(i + 1, i, 10, 1000) for i in range(len(raw))],
+                     [_tlh(i + 1, c) for i, c in enumerate(raw)])
+    df, rep = _decode(root)
+    assert len(df) == len(raw)
+    ap = df.Distance_f * df.Swth_Wdth_ / SQFT_PER_AC
+    wet = (df.Yld_Mass_W * ap).tolist()
+    assert wet[:3] == pytest.approx([25.0] * 3)                               # LINEAR: 2500 counts = 25 lb/s, 1 s
+    assert wet[3:] == pytest.approx([0.0] * 5)
+    assert df.Yld_Vol_Dr.iloc[4:6].tolist() == [0.0, 0.0]
+    assert rep["pre_step"]["(kept) flow count 65535 (no value) -> 0 lb/s"] == 2
+    assert any("2 reading(s) carry the raw flow count 65535" in w for w in rep["warnings"])
+    clean = _one_task(tmp_path / "b", [_tlo(i + 1, i, 10, 1000) for i in range(len(raw))],
+                      [_tlh(i + 1, 0 if c == 65535 else c) for i, c in enumerate(raw)])
+    df0, rep0 = _decode(clean)
+    assert (df.Yld_Mass_W * ap).sum() == pytest.approx((df0.Yld_Mass_W * ap).sum())
+    assert rep["calibration"]["units"][0]["used_total_kg"] == rep0["calibration"]["units"][0]["used_total_kg"]
+    assert not any("65535" in w for w in rep0["warnings"])
+
+
 def test_records_after_a_counter_restart_are_read(tmp_path):
     """The display restarted twice and went back to counter 3: every run is read, each .tlo record with the .tlh
     record of the same run (the .tlh lost its last record before the first restart)."""

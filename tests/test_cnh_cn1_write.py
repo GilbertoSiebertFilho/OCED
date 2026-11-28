@@ -3,8 +3,8 @@
 card of tests/synthetic_cn1.py: the decoder reads the written card and gets exactly the kept readings (level 1), the
 clean widths, distances and positions (level 2) and the corrected mass (level 3); every record keeps a valid checksum;
 nothing removed = the original files byte for byte; the Summary of the written card is the kept readings' (totals
-"points"); upper-case cards keep their names; partial cards, empty files and outputs inside the input are refused;
-card names are never given twice.
+"points"), with a raw flow count of 65535 (no value) in no calibration bin; upper-case cards keep their names;
+partial cards, empty files and outputs inside the input are refused; card names are never given twice.
 
     python -m pytest -q tests/test_cnh_cn1_write.py
 """
@@ -342,3 +342,128 @@ def test_a_refused_write_leaves_the_card_written_before(decoded, tmp_path):
     second = W.write_clean(src, shp, out, **kw)
     assert second["path"] == first["path"] and os.listdir(second["path"]) == [os.path.basename(second["cards"][0])]
     assert second["cards"][0] != first["cards"][0]
+
+
+BENT = [900, 1400, 1900, 2450, 3000, 3600, 4250, 4900, 5550, 6150, 6700]   # made up: a curve that is not a line
+NA_RECORDS = (200, 201, 202)                                                # records of SYNTSK01, logging, valid flow
+TOP_RECORDS = tuple(range(210, 222))                                        # same, given made-up counts in segment 9
+TOP_BIN = (15, 141_000)                                                     # made up: the display's top bin of SYNTSK01
+
+
+def _bent_card(folder, count, top=False):
+    """The synthetic card with the BENT curve on its tasks and crop, and the raw flow count `count` on NA_RECORDS of
+    task SYNTSK01 (every record keeps a valid checksum). top=True: also real counts in segment 9 (9,400 to 9,620) on
+    TOP_RECORDS and the display's top bin of SYNTSK01 set to TOP_BIN (seconds, counts)."""
+    card = make_card(folder)
+    fld = card["field_dir"]
+    for p in [os.path.join(fld, t + ".tsh") for t in card["tasks"]] + \
+            [os.path.join(card["card"], "COMBINES", card["vehicle"][:5], card["vehicle"][:5] + ".ycc")]:
+        b = bytearray(open(p, "rb").read())
+        struct.pack_into("<11H", b, C.HDR + (5 if p.endswith(".tsh") else 0), *BENT)
+        if top and p.endswith("SYNTSK01.tsh"):
+            struct.pack_into("<H", b, C.HDR + 29 + 2 * 9, TOP_BIN[0])
+            struct.pack_into("<I", b, C.HDR + 49 + 4 * 9, TOP_BIN[1])
+        W.set_checksum(b, 0, len(b))
+        with open(p, "wb") as fh:
+            fh.write(b)
+    p = os.path.join(fld, "SYNTSK01.tlh")
+    b = bytearray(open(p, "rb").read())
+    size = C.HDR + 17
+    vals = {k: count for k in NA_RECORDS}
+    if top:
+        vals.update({k: 9400 + 20 * i for i, k in enumerate(TOP_RECORDS)})
+    for k, v in vals.items():
+        struct.pack_into("<H", b, k * size + C.HDR + 1, v)
+        W.set_checksum(b, k * size, size)
+    with open(p, "wb") as fh:
+        fh.write(b)
+    for f in os.listdir(fld):
+        assert W.check_file(os.path.join(fld, f))[1] == 0
+    return card
+
+
+def test_count_65535_is_in_no_calibration_bin(tmp_path):
+    """A kept reading with the raw flow count 65535 (no value, 0 lb) is in no calibration bin of the written card
+    (on a BENT curve the top bin would otherwise weigh a few pounds for it). Against the same card with counts of 0
+    in those places, decoded and cleaned alike: "points" writes the same seconds and counts in bins 1 to 9, the same
+    weight, and bins that weigh the same as the kept readings; only bin 0 differs, because a count of 0 is a reading
+    in segment 0: that card's bin 0 holds the three seconds, with counts that weigh 0 lb on the curve, and this card's
+    bin 0 is empty. "scaled" writes the same bins in every segment."""
+    res = {}
+    for name, count in (("na", C.FLOW_NA), ("zero", 0)):
+        card, wd = _bent_card(str(tmp_path / name), count), str(tmp_path / (name + "_w"))
+        os.makedirs(wd)
+        cand = er.open_input([card["card"]], wd, log=QUIET)[0]
+        dec = er.decode(cand, None, None, wd, log=QUIET)
+        g = pyogrio.read_dataframe(dec["shp"])
+        zero = (g["Yld_Mass_W"] == 0).to_numpy()
+        assert int(zero.sum()) == len(NA_RECORDS)
+        keep = (np.arange(len(g)) % 7 != 3) | zero                          # the three readings are kept
+        clean = str(tmp_path / (name + "_clean.shp"))
+        g[keep].to_file(clean, engine="pyogrio")
+        for totals in ("points", "scaled"):
+            r = W.write_clean(dec["source"], clean, str(tmp_path / f"{name}_{totals}"), totals=totals,
+                              registry=str(tmp_path / f"{name}_{totals}.json"), log=QUIET)
+            assert r["check"]["ok"], r["check"]["problems"]
+            fld = _fld(r)
+            sh = C._task_sh(os.path.join(fld, "SYNTSK01.tsh"))
+            df, _ = C.read_task(os.path.join(fld, "SYNTSK01"))
+            res[name, totals] = (sh, df)
+    sh_na, df_na = res["na", "points"]
+    sh_0, _ = res["zero", "points"]
+    k, _ = C.select_readings(df_na)
+    kept = df_na[k]
+    assert C.count_no_value(kept.hA.values) == len(NA_RECORDS)
+    assert sh_na["seconds"][9] == 0 and sh_na["counts"][9] == 0             # no second in the top bin
+    assert sh_na["seconds"][0] == 0 and sh_na["counts"][0] == 0
+    assert sh_0["seconds"][0] == len(NA_RECORDS)
+    assert C.bins_wet_lb(sh_0["seconds"][:1], sh_0["counts"][:1], sh_0["moisture_pct"], sh_0["curve"],
+                         sh_0["comp"]) == pytest.approx(0.0, abs=0.05)
+    assert sh_na["seconds"][1:].tolist() == sh_0["seconds"][1:].tolist()
+    assert sh_na["counts"][1:].tolist() == sh_0["counts"][1:].tolist()
+    assert sh_na["display_kg"] == sh_0["display_kg"]
+    fl, _ = C.flow_lb_s(kept.hA.values, kept.hB.values / 10.0, sh_na["curve"], sh_na["comp"])
+    wet = float((fl * kept.dt_byte.values).sum())
+    w_na = C.bins_wet_lb(sh_na["seconds"], sh_na["counts"], sh_na["moisture_pct"], sh_na["curve"], sh_na["comp"])
+    w_0 = C.bins_wet_lb(sh_0["seconds"], sh_0["counts"], sh_0["moisture_pct"], sh_0["curve"], sh_0["comp"])
+    assert w_na == pytest.approx(wet, rel=2e-3) and w_na == pytest.approx(w_0, abs=0.05)
+    s_na, s_0 = res["na", "scaled"][0], res["zero", "scaled"][0]
+    assert s_na["seconds"].tolist() == s_0["seconds"].tolist() and s_na["counts"].tolist() == s_0["counts"].tolist()
+
+
+def test_count_65535_is_left_out_of_the_scaled_top_bin(tmp_path):
+    """totals="scaled": the display's top bin (TOP_BIN, not zero) is scaled by the real readings in segment 9 that are
+    kept over all of them (seconds by their number, counts by their raw-count sums); the kept readings with the count
+    65535 count in neither (they would raise both ratios and leave too much in the top bin)."""
+    card, wd = _bent_card(str(tmp_path / "card"), C.FLOW_NA, top=True), str(tmp_path / "w")
+    os.makedirs(wd)
+    cand = er.open_input([card["card"]], wd, log=QUIET)[0]
+    dec = er.decode(cand, None, None, wd, log=QUIET)
+    g = pyogrio.read_dataframe(dec["shp"])
+    zero = (g["Yld_Mass_W"] == 0).to_numpy()
+    assert int(zero.sum()) == len(NA_RECORDS)
+    keep = (np.arange(len(g)) % 7 != 3) | zero                              # the three readings are kept
+    clean = str(tmp_path / "clean.shp")
+    g[keep].to_file(clean, engine="pyogrio")
+    r = W.write_clean(dec["source"], clean, str(tmp_path / "scaled"), totals="scaled",
+                      registry=str(tmp_path / "scaled.json"), log=QUIET)
+    assert r["check"]["ok"], r["check"]["problems"]
+    fld = _fld(r)
+    sh = C._task_sh(os.path.join(fld, "SYNTSK01.tsh"))
+    assert C._task_sh(os.path.join(card["field_dir"], "SYNTSK01.tsh"))["seconds"][9] == TOP_BIN[0]
+
+    def top(base):                                      # logging readings with a valid flow sample in segment 9
+        df, _ = C.read_task(base)
+        df = df[df.logging.values & df.flow_ok.values & (df.hA.values >= 9 * C.RAW_STEP)]
+        return df.hA.values
+    h0, h1 = top(os.path.join(card["field_dir"], "SYNTSK01")), top(os.path.join(fld, "SYNTSK01"))
+    na0, na1 = int((h0 == C.FLOW_NA).sum()), int((h1 == C.FLOW_NA).sum())
+    r0, r1 = h0[h0 != C.FLOW_NA], h1[h1 != C.FLOW_NA]
+    assert na0 == na1 == len(NA_RECORDS) and len(r0) == len(TOP_RECORDS) and 0 < len(r1) < len(r0)
+    secs = int(round(TOP_BIN[0] * len(r1) / len(r0)))
+    cnts = int(round(TOP_BIN[1] * float(r1.sum()) / float(r0.sum())))
+    assert (sh["seconds"][9], sh["counts"][9]) == (secs, cnts)
+    # with the three readings in the bin both values would be larger: the test tells the two rules apart
+    old = (int(round(TOP_BIN[0] * (len(r1) + na1) / (len(r0) + na0))),
+           int(round(TOP_BIN[1] * float(h1.sum()) / float(h0.sum()))))
+    assert old[0] > secs and old[1] > cnts

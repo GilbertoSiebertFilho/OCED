@@ -5,9 +5,21 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.0** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.1** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.1:* on a Case IH / New Holland card, a raw mass-flow count of 65535 (0xFFFF, the channel's "no
+value") is read as no flow (0 lb/s), as SMS gives such a reading no grain; before, it was read through the extended
+calibration curve as a very large flow. The reading stays, with zero flow; the decode report counts these readings
+and warns. The card OCED writes back leaves such readings out of its calibration bins, so they weigh 0 lb there
+too. This changes the results of a card that holds such counts (its monitor total, the scale factor built on
+it and the 3-sigma yield limits); other files are read as before.
+
+*Also in 0.4.1:* John Deere GreenStar 3 cards: the grain moisture of each reading is matched as SMS
+matches it. Each moisture record goes to one reading at most, and a reading at the end of a run that takes no grain
+record keeps the moisture logged 18 s after it, also across a pause of the log. Fewer readings get 0 % moisture, so
+the limits of the moisture step come closer to those of SMS.
 
 *Changes in 0.4.0:* the steps are tabs across the top, as in OCVR: six steps, one card per tab, *Back* and
 *Next step* at the foot of each card and *n of 6 steps done* in the title bar (*n of 5* while step 5, Plots, is not

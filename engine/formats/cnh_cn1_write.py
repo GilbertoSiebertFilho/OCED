@@ -90,6 +90,8 @@ The totals of the Summary (area counter, bins, weight, kg x moisture), option to
                         ratio of display totals to its points is kept: a display that counted more area than its
                         readings still does on the written card).
     "original"          only the record counts change.
+    In "points" and "scaled" a reading whose raw count holds no value (65535, engine/formats/cnh_cn1.py FLOW_NA) is
+    in no calibration bin, as on the display's own bins: its second and its count are left out (it weighs 0 lb).
 The display totals are the display's own accumulators (they count records the log does not hold, on the display
 clock), so only "points" makes the Summary agree with the clean file. write_clean returns the Summary expected for the
 written card (the decoder's report["sms_summary"] of it: "expected_summary"), the clean file's own totals
@@ -530,7 +532,7 @@ def points_bins(hA, moisture, dur_s, curve, comp, offset):
     """The .tsh totals of a set of readings as the Summary weighs them (module docstring, totals="points"):
     (seconds[10] uint16, counts[10] uint32, kg, kg x sensor moisture) such that C.bins_wet_lb(seconds, counts, the
     average moisture, curve, comp) is the readings' wet mass (sum of flow x duration on `curve`), up to the bins'
-    whole seconds and counts."""
+    whole seconds and counts. A reading whose raw count holds no value (C.FLOW_NA) has no flow and is in no bin."""
     hA, M, d = (np.asarray(x, float) for x in (hA, moisture, dur_s))
     flow, _ = C.flow_lb_s(hA, M, curve, comp)
     wet = flow * d
@@ -541,6 +543,7 @@ def points_bins(hA, moisture, dur_s, curve, comp, offset):
     k = 1.0 + comp / 1e4 * (C.MOIST_REF - (C.MOIST_REF if m_avg is None else m_avg))
     last = C.curve_last_point(curve)
     seg = np.clip(np.floor(hA / C.RAW_STEP).astype(np.int64), 0, C.BINS - 1)
+    seg[hA == C.FLOW_NA] = -1                                       # no value: in no bin, as on the display
     secs = np.zeros(C.BINS, np.int64)
     cnts = np.zeros(C.BINS, np.int64)
     for i in range(C.BINS):
@@ -1016,10 +1019,11 @@ def _write_task(P, out_card, widths, factor, mode, totals, kw, warnings):
     fm = flow * (M - sh["offset"])
     FM0, FM1 = float(fm[a0].sum()), float(fm[a1].sum())
     seg = np.clip((hA // C.RAW_STEP).astype(np.int64), 0, C.BINS - 1)
-    nb0 = np.bincount(seg[a0], minlength=C.BINS)[:C.BINS].astype(float)
-    nb1 = np.bincount(seg[a1], minlength=C.BINS)[:C.BINS].astype(float)
-    sb0 = np.bincount(seg[a0], weights=hA[a0], minlength=C.BINS)[:C.BINS]
-    sb1 = np.bincount(seg[a1], weights=hA[a1], minlength=C.BINS)[:C.BINS]
+    b0, b1 = a0 & (hA != C.FLOW_NA), a1 & (hA != C.FLOW_NA)        # no value: in no bin, as on the display
+    nb0 = np.bincount(seg[b0], minlength=C.BINS)[:C.BINS].astype(float)
+    nb1 = np.bincount(seg[b1], minlength=C.BINS)[:C.BINS].astype(float)
+    sb0 = np.bincount(seg[b0], weights=hA[b0], minlength=C.BINS)[:C.BINS]
+    sb1 = np.bincount(seg[b1], weights=hA[b1], minlength=C.BINS)[:C.BINS]
 
     H0 = C.HDR
     tso = bytearray(so)

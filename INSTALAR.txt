@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.0 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.1 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -66,6 +66,19 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.1
+   - Cartão Case IH / New Holland: a contagem bruta de fluxo 65535 (0xFFFF, o "sem valor" do canal) passa a ser lida
+     como fluxo zero (0 lb/s), como o SMS, que não dá grão a essa leitura; antes ela era lida pela curva de
+     calibração estendida como um fluxo enorme. A leitura continua, com fluxo zero; o relatório da leitura conta
+     essas leituras e avisa. O cartão que o OCED escreve de volta deixa essas leituras fora das faixas de
+     calibração, e lá também elas pesam 0 lb. Muda os resultados de um cartão que tem essas contagens (o total do
+     monitor, o fator da balança calculado sobre ele e os limites 3-sigma da produtividade); os outros arquivos são
+     lidos como antes.
+   - Cartões John Deere GreenStar 3: a umidade de cada leitura é casada como o SMS casa. Cada registro de umidade
+     vai para no máximo uma leitura, e uma leitura no fim de uma passada que não pega registro de grão fica com a
+     umidade gravada 18 s depois dela, também depois de uma pausa do log. Menos leituras ficam com 0 % de umidade, e
+     os limites do passo de umidade ficam mais perto dos do SMS.
 
 Novidades da 0.4.0
    - Os passos agora são abas no alto da página, como no OCVR: seis passos, um cartão por aba, "Back" e
