@@ -36,7 +36,16 @@ edits' sends them (engine.replay.edit_keys stage 'import'), and on_edits merges 
 The work's own zone map (0.3.7, the field files of step 1): field_zone, used by every file without one of its own
 ('From the field files'); 'Use another for this file' gives a file its own, which wins. A small area (the plots,
 small_area: engine.clean.small_area.replay_part) is drawn on the replay of the cleaning: in step 4's and in the replay of
-step 5 (Plots), a player of its own without Edit points."""
+step 5 (Plots), a player of its own without Edit points.
+
+The machines' motion (0.4.2, engine/replay_motion.py): when the raw data of the work's file is John Deere Gen4 / G5
+display logs (.jdl, a folder or a zip, one zip per machine included), the player also draws every logged position of
+the machines, the header up or down, the tractor with its grain cart and the unloadings, in the app and in the replay
+file. motion_from gives (format, raw folder, unit ids) of the file; motion_source picks the .jdl logs only and the
+field and season of the units decoded. The logs are read once per folder and content (cache_resource, keyed by a
+signature of the .jdl files), the payload with its motion is cached as before. The readings played stay those of the
+file shown (the imported readings, or the cleaning's): the motion is a layer of the view, and nothing of the import or
+the cleaning reads it. Any other format, or logs that cannot be read: the replay of 0.4.1, without a message."""
 from __future__ import annotations
 
 import hashlib
@@ -84,9 +93,74 @@ def _record(record) -> dict | None:
         return None
 
 
+# ------------------------------------------------------------------------------------------------ the machines' motion
+JDL_FORMAT = "jd_jdl"              # engine/formats/jd_jdl.FORMAT_ID: the only raw format whose motion is read (0.4.2)
+
+
+def logs_signature(root: str) -> tuple:
+    """(number, total size, newest modification time) of the .jdl files under root: the cache key of the logs read
+    (a file added, removed or changed reads them again)."""
+    from engine.formats import jd_jdl
+    n = size = newest = 0
+    for p in jd_jdl._jdl_files(root):
+        try:
+            s_ = os.stat(p)
+        except OSError:
+            continue
+        n, size, newest = n + 1, size + s_.st_size, max(newest, s_.st_mtime_ns)
+    return n, size, newest
+
+
+def motion_source(fmt, root, unit_ids=None) -> tuple | None:
+    """(raw folder, its logs' signature, field, season, scopes) when the raw data of a file is John Deere Gen4 / G5
+    display logs (.jdl) that are at hand, else None (any other format, no folder, no .jdl in it): the replay then has
+    no motion. field / season: those of the most units the file was decoded from (engine.replay_motion.
+    scope_of_units); scopes: every (field, season) pair of them (scopes_of_units), the ones read."""
+    if str(fmt or "") != JDL_FORMAT or not root:
+        return None
+    try:
+        if not os.path.isdir(root):
+            return None
+        sig = logs_signature(root)
+    except OSError:
+        return None
+    if not sig[0]:
+        return None
+    from engine import replay_motion as rmo
+    field, season = rmo.scope_of_units(unit_ids)
+    return os.path.abspath(root), sig, field, season, rmo.scopes_of_units(unit_ids)
+
+
+@st.cache_resource(max_entries=2, show_spinner="Reading the machines' logs ...")
+def motion_units(root: str, sig: tuple, field, season, scopes=()) -> list:
+    """The machines of the field in a folder of .jdl logs (engine.replay_motion.load_units), read once per folder and
+    content and shared by every replay of the work (read only). scopes: every (field, season) pair of the units the
+    file was decoded from, each name read exactly (a field 'North' never takes in the machines of 'North East'; a
+    combine whose display used another name for the same field, when that name is one of the units', is read too);
+    none: the field and season of the most units."""
+    from engine import replay_motion as rmo
+    return rmo.load_units(root, field=field, season=season, log=lambda s_: None, exact=True, scopes=scopes or None)
+
+
+def with_motion(P: dict, motion) -> dict:
+    """P with the machines' motion of motion (motion_source's tuple) when it can be read, else P as it is (the replay
+    of 0.4.1: no error, no empty panel)."""
+    if not motion:
+        return P
+    try:
+        units = motion_units(*motion)
+        if not units:
+            return P
+        Q = dict(P)
+        rp.add_motion(Q, motion[0], field=motion[2], season=motion[3], units=units, log=lambda s_: None)
+        return Q if Q.get("motion") else P
+    except Exception:                                    # noqa: BLE001 - the replay plays without the motion
+        return P
+
+
 @st.cache_data(max_entries=6, show_spinner="Preparing the replay ...")
 def payload_of(path: str, stamp: float, kind: str, outline, steps, makes, hints, title, zone=None, record=None,
-               edit: bool = False, edits=None, small_area=None) -> dict:
+               edit: bool = False, edits=None, small_area=None, motion=None) -> dict:
     """The player's data (engine.replay.replay_payload, NaN made JSON-safe), cached by its inputs. zone: (zone map
     path, its fingerprint, class column) or None; record: (the cleaning record's path, its stamp) for the limits of
     the card and the edits by hand; edit: the replay of a cleaning that can be edited (every reading up to
@@ -95,7 +169,7 @@ def payload_of(path: str, stamp: float, kind: str, outline, steps, makes, hints,
     [, method, decoded file, interior m]) of the cleaning shown, whose polygons and shares the replay draws. With a
     method (0.3.8: the small area's record has one) they are grain / ground's, the figures of the table that leads
     (measure_all with the same decoded file and interior cut); without (a small area of 0.3.6), the cleaned map
-    average's."""
+    average's. motion: motion_source's tuple (the raw .jdl logs of the file) or None: the machines' motion."""
     SA = None
     if small_area and kind == "clean":
         try:
@@ -110,18 +184,21 @@ def payload_of(path: str, stamp: float, kind: str, outline, steps, makes, hints,
             SA = sarea.replay_part(M, M["n"])
         except Exception:                                # noqa: BLE001 - the replay plays without the small area
             SA = None
-    return rp._clean_floats(rp.replay_payload(path, kind=kind, outline=outline, title=title, makes=makes, hints=hints,
-                                              steps=steps, zones=zone[0] if zone else None,
-                                              zone_column=zone[2] if zone else None, record=_record(record),
-                                              edit=edit, max_bytes=rp.EDIT_MAX_BYTES if edit else rp.MAX_BYTES,
-                                              edits=edits if kind == "import" else None, small_area=SA))
+    P = rp.replay_payload(path, kind=kind, outline=outline, title=title, makes=makes, hints=hints, steps=steps,
+                          zones=zone[0] if zone else None, zone_column=zone[2] if zone else None,
+                          record=_record(record), edit=edit, max_bytes=rp.EDIT_MAX_BYTES if edit else rp.MAX_BYTES,
+                          edits=edits if kind == "import" else None, small_area=SA)
+    return rp._clean_floats(with_motion(P, motion))
 
 
 @st.cache_data(max_entries=6, show_spinner=False)
 def html_of(path: str, stamp: float, kind: str, outline, steps, makes, hints, title, embedded: bool,
-            zone=None, record=None, edit: bool = False, two_way: bool = False, edits=None, small_area=None) -> str:
-    """The player as one HTML document; two_way: the app's player with 'Edit points' (edit payloads only)."""
-    P = payload_of(path, stamp, kind, outline, steps, makes, hints, title, zone, record, edit, edits, small_area)
+            zone=None, record=None, edit: bool = False, two_way: bool = False, edits=None, small_area=None,
+            motion=None) -> str:
+    """The player as one HTML document; two_way: the app's player with 'Edit points' (edit payloads only); motion:
+    the machines' motion (motion_source). embedded=False is the 'Replay as a file (.html)' download."""
+    P = payload_of(path, stamp, kind, outline, steps, makes, hints, title, zone, record, edit, edits, small_area,
+                   motion)
     return rp.replay_html(P, height=HEIGHT if embedded else None, embedded=embedded, edit=bool(edit and two_way))
 
 
@@ -550,7 +627,7 @@ def makes_key(key: str, field: str | None = None) -> str:
 def section(path: str | None, key: str, kind: str = "import", outline=None, raw_root=None,
             steps: dict | None = None, title: str | None = None, label: str = "Play the harvest",
             field: str | None = None, record: str | None = None, on_edits=None, edits: dict | None = None,
-            field_zone: dict | None = None, on_field_column=None, small_area=None):
+            field_zone: dict | None = None, on_field_column=None, small_area=None, motion_from=None):
     """The folded section 'Play the harvest': opened, the player of the file (an import, or the flagged file of a
     cleaning: kind 'clean'), a make per combine to correct, and the replay as an HTML file to download. raw_root:
     the raw data's input folder (or a function that gives it, called only when the section is open) for the make
@@ -560,7 +637,9 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
     its marks (it writes the edits file and cleans again). edits (the imported readings, step 2): the file's edits
     file ({} none yet) with on_edits: Edit points removes or puts back readings, nothing is cleaned. field_zone: the
     work's zone map (step 1), on_field_column: a new class column for it. small_area: (flagged zip, polygon file,
-    fingerprint, rule[, method, decoded file, interior m]) of the cleaning shown (payload_of)."""
+    fingerprint, rule[, method, decoded file, interior m]) of the cleaning shown (payload_of). motion_from: (format,
+    raw folder, unit ids) of the file's raw data (or a function that gives them, called only when the section is
+    open): John Deere .jdl logs add the machines' motion (motion_source); anything else, none."""
     if not path or not os.path.exists(path):
         return
     refused = st.session_state.pop(msg_key(key), None)
@@ -586,8 +665,15 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
         edit = bool(callable(on_edits) and (kind == "clean" or edits is not None))
         eds = edits if (kind == "import" and edits is not None) else None
         sa = tuple(small_area) if (kind == "clean" and small_area) else None
+        mot = None
+        if motion_from is not None:
+            try:
+                src = motion_from() if callable(motion_from) else motion_from
+                mot = motion_source(*src) if src else None
+            except Exception:                            # noqa: BLE001 - no motion: the replay of the readings only
+                mot = None
         try:
-            P = payload_of(*args, zone, rec, edit, eds, sa)
+            P = payload_of(*args, zone, rec, edit, eds, sa, mot)
         except Exception as e:                           # shown, never a crash of the page
             st.error(f"The replay cannot be built from this file: {e}", icon=":material/error:")
             return
@@ -614,7 +700,11 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
                "speed or yield filter removed to keep it, then 'Reprocess with these edits'; the card of the "
                "reading under the cursor shows its data and its combine's limits.")
             + (" The small area is drawn in yellow: the square button at the right zooms to it (key A)."
-               if P.get("small_area") else ""))
+               if P.get("small_area") else "")
+            + (" The machines' motion is read from the raw .jdl logs of this work: every logged position, the header "
+               "up or down and, when the logs have them, the tractor taken as the grain cart and the unloadings (the ? "
+               "button of the player says how)."
+               if P.get("motion") else ""))
         if (P.get("zones") or {}).get("coverage_note"):
             st.warning("Management zone map: " + P["zones"]["coverage_note"] + ".", icon=":material/warning:")
         if edit and not (P.get("edit") or {}).get("ok"):
@@ -631,7 +721,7 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
             st.caption("This cleaning includes edits by hand: in the player a cross marks a reading removed by hand, "
                        "a ring one kept by hand, a diamond one whose fate moved with the limits.")
         if edit:
-            sent = mount_two_way(html_of(*args, True, zone, rec, edit, True, eds, sa), key)
+            sent = mount_two_way(html_of(*args, True, zone, rec, edit, True, eds, sa, mot), key)
             if sent:
                 # every reprocess loads the player again (its version counts the tries): after a cleaning that stopped
                 # the files are the same, and the frame would keep showing 'Reprocessing in the app ...'
@@ -644,12 +734,12 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
                 else:
                     on_edits(K)
         else:
-            st.iframe(html_of(*args, True, zone, rec, False, False, eds, sa), height=HEIGHT)
+            st.iframe(html_of(*args, True, zone, rec, False, False, eds, sa, mot), height=HEIGHT)
         c1, c2 = st.columns([1, 2], vertical_alignment="center")
         with c1:
             name = os.path.splitext(os.path.basename(path))[0] + "_replay.html"
             st.download_button("Replay as a file (.html)", data=lambda: html_of(*args, False, zone, rec, edit, False,
-                                                                                eds, sa),
+                                                                                eds, sa, mot),
                                file_name=name,
                                mime="text/html", key=f"replay_dl_{key}", icon=":material/download:",
                                help="The same player in one file: open it in a browser tab (full screen, a large "

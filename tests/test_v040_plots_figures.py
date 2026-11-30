@@ -125,13 +125,17 @@ def test_strips_layer_is_one_layer_for_both_maps():
 
 
 def test_the_small_area_rows_are_on_the_general_maps_colour_scale(field):
-    """Every reading drawn: its strip in rgba_of's colour of its dry yield (faint when kept; orange / purple / blue as
-    before for one removed or left out), the part inside the line in that colour (strong), 'v' its yield as the
-    general map's hover writes it (fmt_value: two decimals and bu/ac); the plot lines carry 'plot' and their sums."""
+    """Every reading drawn: its strip in rgba_of's colour of its dry yield (faint when kept; purple / blue as before
+    for one removed by hand or left out; 0.4.2: one the cleaning removed in the replay's grey when its strip reaches
+    into a polygon, its part inside too, orange outside), the part inside the line in that colour (strong), 'v' its
+    yield as the general map's hover writes it (fmt_value: two decimals and bu/ac); the plot lines carry 'plot' and
+    their sums."""
+    import replay_view
     import streamlit as st
-    ns = _app_defs({"st": st, "sarea": sa, "np": np, "pd": pd, "html": H}, "small_area_map_data", "SA_MAP_MARGIN_M",
-                   "SA_MAP_MAX", "SA_FILL", "SA_LINE", "SA_YIELD", "SA_STRIP_ALPHA", "ATTR_INFO",
-                   "rgba_of", "fmt_value")
+    ns = _app_defs({"st": st, "sarea": sa, "np": np, "pd": pd, "html": H, "replay_view": replay_view},
+                   "small_area_map_data", "SA_MAP_MARGIN_M", "SA_MAP_MAX", "SA_FILL", "SA_LINE", "SA_YIELD",
+                   "SA_STRIP_ALPHA", "ATTR_INFO", "rgba_of", "fmt_value", "SA_GREY", "SA_GREY_RGB", "SA_PART_GREY",
+                   "SA_FT2_PER_AC", "sa_replay_cards", "sa_reading_card", "_sa_n")
     fz = field["R"]["files"]["flagged_zip"]
     MD = ns["small_area_map_data"](fz, 0.0, field["four"], 0.0, "clip", "ground")
     M = sa.detail_of(fz, field["four"], "clip", margin_m=ns["SA_MAP_MARGIN_M"], method="ground")
@@ -141,19 +145,25 @@ def test_the_small_area_rows_are_on_the_general_maps_colour_scale(field):
     st_ = [str(M["ground_rows"][M["polygons"][k]["name"]]["status"][j]) for _c, k, j in rows]
     rgb = ns["rgba_of"](ys, "num", "RdYlGn", MD["lo"], MD["hi"], None)
     assert ns["ATTR_INFO"]["Yld_Vol_Dr"] == ("Dry yield", "bu/ac", "RdYlGn")
-    seen_kept = seen_removed = 0
+    touch = [bool(M["ground_rows"][M["polygons"][k]["name"]]["touch"][j]) for _c, k, j in rows]
+    seen_kept = seen_removed = seen_grey = 0
     for s in MD["strips"]:
         i = s["c"]
         assert s["v"] == ns["fmt_value"](ys[i], "bu/ac") and s["v"].endswith(" bu/ac")
         if st_[i] == "kept":
             assert s["rgb"] == [int(x) for x in rgb[i][:3]] + [ns["SA_STRIP_ALPHA"]] and s["line"] == [0, 0, 0, 0]
             seen_kept += 1
+        elif st_[i] == "removed" and touch[i]:
+            assert s["rgb"] == ns["SA_FILL"]["removed_in"] and s["line"] == ns["SA_LINE"]["removed_in"]
+            assert s["rgb"][:3] == ns["SA_GREY_RGB"]
+            seen_grey += 1
         elif st_[i] == "removed":
             assert s["rgb"] == ns["SA_FILL"]["removed"] and s["line"] == ns["SA_LINE"]["removed"]
             seen_removed += 1
-    assert seen_kept and seen_removed
+    assert seen_kept and seen_grey
     for q in MD["parts"]:
-        assert q["rgb"] == [int(x) for x in rgb[q["c"]]] and "line" not in q      # no outline: the general map's
+        want = (ns["SA_PART_GREY"] if st_[q["c"]] == "removed" else [int(x) for x in rgb[q["c"]]])
+        assert q["rgb"] == want and "line" not in q      # no outline: the general map's
     assert {x["plot"] for x in MD["lines"]} == {"North A", "Rate 120", "Check", "B&B <high>"}
     for x in MD["lines"]:
         assert x["hd"] == "none" and x["pd"] == "inline" and x["gg"].endswith(" bu/ac") and x["ck"]

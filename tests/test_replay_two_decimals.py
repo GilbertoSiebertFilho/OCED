@@ -3,7 +3,7 @@
 engine/replay_player.html), synthetic data only. The replay file stores each reading's yield (and the filtered yield
 of a cleaning) at 0.01 bu/ac (Y_Q, said in the file as y_q); a file of an older version (no y_q) is read at 0.1; the
 player writes the running bu/ac, the reading under the cursor, each combine's yield, the zones and the ramp's ends
-with two decimals, and moisture, speed and percent keep theirs.
+with two decimals; from 0.4.2 moisture, speed and percent have two decimals as well.
 
     python -m pytest -q tests/test_replay_two_decimals.py
 """
@@ -82,7 +82,8 @@ def test_the_player_writes_every_yield_with_two_decimals():
         h = fh.read()
     assert "const YQ = P.y_q || 0.1;" in h
     assert "y[i] = y[i] < 0 ? NaN : y[i] * YQ;" in h and 'c.yf = dq("yf", YQ);' in h
-    for s in ('$("y" + c.num).textContent = ok ? fmt(c.y[j], 2) : "—";',               # each combine's dry yield now
+    for s in ('const d = (v) => (v === v && v !== null && v !== undefined ? fmt(v, 2) : "—");',   # each combine's
+              'return { y: d(y), m: d(mo), s: d(sp), tag: "", cls: "", note: "" };',     # values now (panelVals, 0.4.2)
               '<b>${A > 0 ? fmt(B / A, 2) : "—"}</b><span>bu/ac so far<br>(area-weighted)</span>',  # the running bu/ac
               '<b>${fmt(A, 2)}</b><span>acres harvested</span>',                  # the area so far
               '<b>${fmt(B, 2)}</b><span>bushels (dry)</span>',                    # the bushels so far
@@ -92,8 +93,8 @@ def test_the_player_writes_every_yield_with_two_decimals():
               "<td><b>${zfmt(r.yield, 2)}</b></td><td>${zfmt(r.sd, 2)}</td>",         # the zone sheet
               "`<td>${by[z.label] ? fmt(by[z.label].yield, 2) : ",                    # per combine and zone
               "<b>${fmt(yv, 2)}</b> bu/ac${c.yf && Math.abs(c.yf[i] - c.y[i]) > 0.005 ? ` <i>(as filtered; "
-              "logged ${fmt(c.y[i], 2)})</i>`",                                         # the reading's card
-              '<span>${fmt(sc.lo, m === "yield" ? 2 : 1)}</span>',                    # the ramp's ends
+              "logged ${fmt(c.y[i], 2)} bu/ac)</i>`",                          # the reading's card (0.4.2: its unit)
+              '<span>${fmt(sc.lo, 2)} ${esc(unit)}</span>',                           # the ramp's ends (0.4.2: all)
               "if (fmt(R[k].yield, 2) !== fmt(f.yield, 2)) shown++;"):
         assert h.count(s) == 1, s
     # the running bu/ac is the area-weighted one (bushels over acres): its label says so (a tooltip does not show on a
@@ -101,11 +102,12 @@ def test_the_player_writes_every_yield_with_two_decimals():
     assert h.count('<div class="val" title="Area-weighted: the bushels harvested so far over the acres harvested so '
                    'far') == 1
     assert "in the second decimal" not in h and "fmt(A, 1)" not in h and "fmt(B, 0)" not in h
-    # no yield left with one decimal; moisture, speed and percent keep theirs
+    # no yield left with one decimal; from 0.4.2 moisture, speed and percent have two as well
     for s in ("fmt(c.y[j], 1)", "fmt(B / A, 1)", "fmt(fieldY, 1)", "zfmt(r.yield, 1)", "zfmt(r.sd, 1)",
               "fmt(by[z.label].yield, 1)", "fmt(yv, 1)", "fmt(c.y[i], 1)", "fmt(R[k].yield, 1)"):
         assert s not in h, s
-    assert 'fmt(c.m[j], 1)' in h and 'fmt(c.s[j], 1)' in h and 'fmt(pct, 1) + " %"' in h
+    assert 'fmt(c.m[j], 1)' not in h and 'fmt(c.s[j], 1)' not in h and 'fmt(pct, 1)' not in h
+    assert 'fmt(pct, 2) + " %"' in h and h.count("<b>${fmt(pct, 2)} %</b><span>of the harvest</span>") == 1
 
 
 def test_a_replay_file_still_opens(field, tmp_path):

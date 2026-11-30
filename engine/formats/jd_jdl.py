@@ -459,17 +459,20 @@ def _gnss_logged(rec_fields, n, absolute):
     return out
 
 
-def decode_file(path, meta: FileMeta | None = None) -> FileData:
+def decode_file(path, meta: FileMeta | None = None, extra=()) -> FileData:
     """Decode the data blocks of one .jdl (only the channels in WANT, the GNSS, the header ends and the section states).
     What the first record of a stream carries into the file (the last value of the log before it) is kept apart, in
-    carry / ends_carry / gnss_carry: SMS reads every file on its own and starts from those values."""
+    carry / ends_carry / gnss_carry: SMS reads every file on its own and starts from those values.
+    extra: more (ddi, unit) channels to decode beside WANT, for a side output that never enters the readings (the
+    harvest replay's motion, engine/replay_motion.py); empty (the default) is the decode of the readings, unchanged."""
     frames, warn = _read_frames(path)
     if meta is None:
         meta = next((x for x in (_parse_definitions(p, path) for p in frames[:3]) if x is not None), None)
         if meta is None:
             raise JdlError(f"{os.path.basename(path)}: no definition frame")
     ref = int(meta.ref_ms)
-    want = {cid: c for cid, c in meta.channels.items() if (c[0], c[1]) in WANT}
+    keys = WANT | set(extra) if extra else WANT
+    want = {cid: c for cid, c in meta.channels.items() if (c[0], c[1]) in keys}
     S = {}
     G, E = [], []
     CW = {}

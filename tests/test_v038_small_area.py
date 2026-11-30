@@ -64,6 +64,12 @@ def clean(tmp_path_factory):
     return {"R": R, "poly": poly, "dir": d, "shp": shp}
 
 
+# the definitions small_area_map_data needs from app/oced.py (0.4.2: the replay's card of a reading, the grey)
+SA_MAP_DEFS = ("SA_MAP_MARGIN_M", "SA_MAP_MAX", "SA_FILL", "SA_LINE", "SA_YIELD", "SA_STRIP_ALPHA", "ATTR_INFO",
+               "rgba_of", "fmt_value", "SA_GREY", "SA_GREY_RGB", "SA_PART_GREY", "SA_FT2_PER_AC", "sa_replay_cards",
+               "sa_reading_card", "_sa_n")
+
+
 def _app_defs(ns, *names):
     """Functions and module-level constants of app/oced.py by name, run into `ns`, without running the page."""
     tree = ast.parse(open(APP, encoding="utf-8").read())
@@ -194,10 +200,10 @@ def test_the_map_hover_and_the_card_keep_the_name_as_it_is(clean, tmp_path):
     import html as H
 
     import pandas as pd
+    import replay_view
     import streamlit as st
-    ns = _app_defs({"st": st, "sarea": sa, "np": np, "pd": pd, "html": H}, "small_area_map_data", "SA_MAP_MARGIN_M",
-                   "SA_MAP_MAX", "SA_FILL", "SA_LINE", "SA_YIELD", "SA_STRIP_ALPHA", "ATTR_INFO",
-                   "rgba_of", "fmt_value")
+    ns = _app_defs({"st": st, "sarea": sa, "np": np, "pd": pd, "html": H, "replay_view": replay_view},
+                   "small_area_map_data", *SA_MAP_DEFS, "sa_card_html")
     G = gpd.read_file(clean["poly"])
     G["name"] = ["Rate <120 & up", "B&B"]
     poly = str(tmp_path / "odd names.geojson")
@@ -218,6 +224,14 @@ def test_the_map_hover_and_the_card_keep_the_name_as_it_is(clean, tmp_path):
                          for x in L)
     titles = [c["title"] for c in MD["cards"]]
     assert "Polygon Rate <120 & up" in titles and "Polygon B&B" in titles
+    # 0.4.2: the card is html, every text escaped once there (the replay's small area line and the small area's
+    # lines name the polygon as it is)
+    rc = next(c for c in MD["cards"] if c.get("rows") and "Rate <120 & up" in " ".join(r["text"] for r in c["rows"]))
+    h = ns["sa_card_html"](rc)
+    assert "<b>Rate &lt;120 &amp; up</b>" in h and "Rate <120" not in h
+    assert H.unescape(h).count("Rate <120 & up") >= 3
+    hp = ns["sa_card_html"](next(c for c in MD["cards"] if c["title"] == "Polygon B&B"))
+    assert "Polygon B&amp;B" in hp and "<li>" in hp
 
 
 # ------------------------------------------------------------------------------------------------ before / after
@@ -270,6 +284,13 @@ def _sa_chart(at):
     raise AssertionError("no small area map")
 
 
+def _card(at) -> str:
+    """The html of the small area's card under the map (unescaped), '' when none is shown."""
+    import html as H
+    return " ".join(H.unescape(str(h.proto.body)) for h in at.get("html")
+                    if '<div class="oced-sa-card"' in str(h.proto.body))
+
+
 def _layer(spec, lid):
     return next(L for L in spec["layers"] if L.get("id") == lid)["data"]
 
@@ -318,20 +339,26 @@ def test_app_short_hover_card_on_click_replay_and_before_after(clean, tmp_path, 
     s = next(x for x in strips if x["shl"] == "Inside P1" and x["st"] == "kept by the cleaning")
     at.session_state[f"sa_pick_{ks}"] = {"sig": sig, "c": s["c"]}
     _run(at)
-    md = " ".join(m.value for m in at.markdown)
+    md = _card(at)
     assert "Grain counted" in md and "Its part of the ground" in md and "SMS's query" in md
     assert "Polygon P1" in md and "Cleaned map average" in md
+    # 0.4.2: the replay's card of the reading leads (its lines in its order), then the small area's lines
+    labels = [x.split("</span>")[0] for x in md.split('<div class="cr"><span>')[1:]]
+    assert labels[:6] == ["Dry yield", "Moisture", "Speed", "Swath width", "Small area", "State"], labels
+    assert labels[6:] == ["Inside P1", "Area inside", "Part of P1"], labels
+    assert "3-sigma limits of this combine" in md and "bu/ac" in md and " mph" in md and "distance <b>" in md
+    assert "<span>State</span><span>Kept</span>" in md and "% of its strip inside · grain / ground <b>" in md
     # the polygon's line: grain / ground's sum and the cleaned map average's, labelled
     at.session_state[f"sa_pick_{ks}"] = {"sig": sig, "c": lines[0]["c"]}
     _run(at)
-    md = " ".join(m.value for m in at.markdown)
+    md = _card(at)
     p1 = S0["polygons"][0]
-    assert "**Polygon P1**" in md and f"= {p1['ground']['dry_yield_bu_ac']:,.2f} bu/ac" in md
+    assert "<b>Polygon P1</b>" in md and f"= {p1['ground']['dry_yield_bu_ac']:,.2f} bu/ac" in md
     assert "cleaned map average: " in md
     # a pick of another map (its signature) is not shown
     at.session_state[f"sa_pick_{ks}"] = {"sig": "other", "c": lines[0]["c"]}
     _run(at)
-    assert "**Polygon P1**" not in " ".join(m.value for m in at.markdown)
+    assert "<b>Polygon P1</b>" not in _card(at)
     at.session_state[f"sa_pick_{ks}"] = None
     # the replay: the polygons with grain / ground, the figure of the table that leads
     C0 = at.session_state["cleaned"][tag]

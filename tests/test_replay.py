@@ -77,7 +77,7 @@ def test_file_order_does_not_matter(tmp_path, two):
 
 
 def test_quantisation_round_trip(two, P2):
-    """Every column back within its quantum: 1e-7 deg, 0.1 s, 0.1 bu/ac, 0.01 % and mph, 1 cm."""
+    """Every column back within its quantum: 1e-7 deg, 0.1 s, 0.01 bu/ac, 0.01 % and mph, 1 cm."""
     df = two["df"]
     from tests.synthetic import _lonlat
     lon, lat = _lonlat(df["x"].to_numpy(), df["y"].to_numpy())
@@ -86,7 +86,7 @@ def test_quantisation_round_trip(two, P2):
         c = _cols(P2, C)
         assert np.max(np.abs(c["lon"] - lon[r])) <= 1.01e-7
         assert np.max(np.abs(c["lat"] - lat[r])) <= 1.01e-7
-        assert np.max(np.abs(c["y"] - df["Yld_Vol_Dr"].to_numpy()[r])) <= 0.0501
+        assert np.max(np.abs(c["y"] - df["Yld_Vol_Dr"].to_numpy()[r])) <= 0.00501
         assert np.max(np.abs(c["m"] - df["Moisture__"].to_numpy()[r])) <= 0.00501
         assert np.max(np.abs(c["s"] - df["Speed_mph_"].to_numpy()[r])) <= 0.00501
         assert np.max(np.abs(c["w"] - df["Swth_Wdth_"].to_numpy()[r] * 0.3048)) <= 0.00501

@@ -35,11 +35,12 @@ then NOT shown working together). The player says which. No clock time is ever m
 Idle time: a gap of more than IDLE_GAP_S between two readings of a combine breaks its activity; a time when no combine
 works for more than IDLE_SKIP_S is skipped in playback when 'skip idle time' is on (the clock keeps the real time).
 
-Size: every column is quantised (positions 1e-7 deg, about 1 cm; direction 0.1 deg; width, offset and distance 1 cm;
-yield 0.01 bu/ac, Y_Q (0.1 before 0.4.0: the player reads P['y_q'], 0.1 when a file has none); moisture and speed
-0.01), delta coded and written as zig-zag LEB128 varints in base64: about 12 to 13 bytes a reading, 130,000 readings
-in about 2 MB. Above max_bytes the readings are thinned (every k-th of each combine, the distance of the readings
-skipped added to the one kept), and the player says so.
+Size: every column is quantised (positions 1e-7 deg, about 1 cm; direction 0.1 deg; width and distance 0.01 ft, WD_Q
+(0.01 m before 0.4.2: the player reads P['wd_q']); offset 0.01 m; yield 0.01 bu/ac, Y_Q (0.1 before 0.4.0: the player
+reads P['y_q'], 0.1 when a file has none); moisture and speed 0.01), delta coded and written as zig-zag LEB128
+varints in base64: about 12 to 13 bytes a reading, 130,000 readings in about 2 MB. Above max_bytes the readings
+are thinned (every k-th of each combine, the distance of the readings skipped added to the one kept), and the
+player says so.
 
 The make of a combine (make_of): a John Deere display log (.jdl, a GreenStar 3 card) whose serial is a John Deere PIN
 (1H0...) is a John Deere; a Case IH / New Holland card tells the make in its combine folder (COMBINES/<id>/<id>.agp:
@@ -98,6 +99,8 @@ UNMARKABLE = {"S0": "cut by the import range (S0), which edits by hand cannot ch
               "S1": "cut by the clip to the boundary (S1), which edits by hand cannot change",
               "S2": "cut by the swath step (S2, Optimize Swath Widths), which edits by hand cannot change"}
 FT = 0.3048
+WD_Q = 0.01 * FT           # the quantum of the strips' width and distance (m): 0.01 ft, so the second decimal in feet
+                           # (the card, the player) is the value's own; 0.01 m before 0.4.2 (a 40 ft header read 39.99)
 PALETTE_CAT = ["#FFC20E", "#00E5FF", "#FF4FA3", "#76FF03", "#FF8F00", "#B388FF", "#FFFFFF", "#00B373", "#FF5252",
                "#90A4AE", "#1DE9B6", "#F4FF81"]          # the app's categorical palette (app/oced.py PALETTE_CAT)
 UTC_FORMATS = ("jd_jdl", "jd_gs3_rcd")                   # the decoders that write UTC times (engine/difm.py)
@@ -549,7 +552,7 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
             with np.errstate(divide="ignore", invalid="ignore"):
                 card["sf"] = (np.where(d_log > 0, spd * d_opt / d_log, spd), 0.01)        # S4: after the swath step
         if wcol == "Wdth_Opt" and det.get("width_ft"):
-            card["wl"] = (_num(g, det["width_ft"]) * FT, 0.01)                          # the logged width (m)
+            card["wl"] = (_num(g, det["width_ft"]) * FT, WD_Q)                          # the logged width (m)
         base = {"yf": yld, "sf": spd, "wl": wid_m}
         card = {k: v for k, v in card.items()
                 if not np.allclose(np.nan_to_num(v[0], nan=-1.0), np.nan_to_num(base[k], nan=-1.0), atol=1e-9)}
@@ -648,7 +651,7 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
             "t": _q(t_m - t_lo, 0.1, missing=0),                     # deciseconds since the first reading
             "lon": _q(lon[idx] - lon0, 1e-7, missing=0), "lat": _q(lat[idx] - lat0, 1e-7, missing=0),
             "dir": _q(ang, 0.1, missing=0),
-            "w": _q(w, 0.01, missing=0, lo=0), "d": _q(d, 0.01, missing=0, lo=0),
+            "w": _q(w, WD_Q, missing=0, lo=0), "d": _q(d, WD_Q, missing=0, lo=0),
             "off": _q(oo, 0.01, missing=0),
             "y": _q(yld[idx], Y_Q, lo=0), "m": _q(moi[idx], 0.01, lo=0), "s": _q(spd[idx], 0.01, lo=0),
             "f": flags,
@@ -739,7 +742,7 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
     P = {
         "v": FORMAT_VERSION, "kind": kind, "title": title or os.path.splitext(os.path.basename(path))[0],
         "file": os.path.basename(path), "n_file": int(n_file), "n": int(n_used), "thin": int(thin),
-        "t0": float(t_lo), "t_end": round(t_hi - t_lo, 1), "y_q": Y_Q,
+        "t0": float(t_lo), "t_end": round(t_hi - t_lo, 1), "y_q": Y_Q, "wd_q": WD_Q,
         "basis": basis, "idle": [[round(a - t_lo, 1), round(b - t_lo, 1)] for a, b in gaps],
         "idle_gap_s": IDLE_GAP_S, "idle_skip_s": IDLE_SKIP_S, "sms_rect": bool(sms_out),
         "src_fmt": src_fmt, "center": [lon0, lat0],
@@ -837,6 +840,275 @@ def limits_shared(R: dict | None, combines: list) -> bool:
     groups = {str(r.get("group")) for r in (((R or {}).get("sms3sigma") or {}).get("steps") or [])
               if not (r.get("lo") is None and r.get("hi") is None)}
     return len({str(m) for m in combines}) > 1 and any(str(m) not in groups for m in combines) and len(groups) == 1
+
+
+# ------------------------------------------------------------------------------------------------- the card, in Python
+# The player's card of a reading (replay_player.html cardHtml) written here too, for a map of the app that is not the
+# player (the small area's map, 0.4.2): the same lines in the same words, from the same columns and the same values as
+# replay_payload sends them (quantised the same way), the limits of limits_of and the state of the player's stateText.
+CARD_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")          # datetime.weekday() order
+CARD_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+CARD_CUT = {"S0": "cut by the import range (S0): edits by hand cannot change it",
+            "S1": "cut by the clip to the boundary (S1): edits by hand cannot change it",
+            "S2": "cut by the swath step (S2, Optimize Swath Widths): edits by hand cannot change it"}
+
+
+def player_grey() -> str:
+    """The grey the player paints a removed reading with (replay_player.html, const GREY), read from the player."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "replay_player.html"), encoding="utf-8") as fh:
+        m = re.search(r'const GREY = "(#[0-9A-Fa-f]{6})"', fh.read())
+    if not m:
+        raise ValueError("replay_player.html: no 'const GREY' colour")
+    return m.group(1).upper()
+
+
+def _cfmt(v, d: int = 2) -> str:
+    """The player's fmt: en-US thousands, d decimals; '—' for none."""
+    if v is None:
+        return "—"
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return "—"
+    return f"{x:,.{d}f}" if math.isfinite(x) else "—"
+
+
+def _cq(v, scale) -> float:
+    """A value as the payload sends it (_q with lo 0: clipped at 0, rounded to `scale`), NaN for none."""
+    v = float(v)
+    return float(np.round(max(v, 0.0) / scale) * scale) if math.isfinite(v) else float("nan")
+
+
+def _ord(k: str) -> float:
+    """The player's ORD: the order of a step code (S5a after S5, before S5b)."""
+    m = re.fullmatch(r"S(\d)([a-z]?)", str(k or ""))
+    return (int(m.group(1)) + ((ord(m.group(2)) - 96) / 10 if m.group(2) else 0)) if m else 0.0
+
+
+def _clock_text(secs: float, t_lo: float, has_clock: bool) -> str:
+    """The card's 'date · time' (the player's clockParts: the clock written as UTC; no clock: the time since the
+    first reading)."""
+    if not math.isfinite(secs):
+        return ""
+    t = round((secs - t_lo) / 0.1) * 0.1
+    if not has_clock:
+        s = int(math.floor(t))
+        return f"{s // 3600:02d}:{(s // 60) % 60:02d}:{s % 60:02d}"
+    d = _dt.datetime(1970, 1, 1) + _dt.timedelta(milliseconds=math.floor((t_lo + t) * 1000))
+    return (f"{CARD_DAYS[d.weekday()]} {d.day} {CARD_MONTHS[d.month - 1]} {d.year} · "
+            f"{d.hour:02d}:{d.minute:02d}:{d.second:02d}")
+
+
+def _card_combines(g) -> tuple:
+    """What the card's head needs of a flagged file, as the player numbers its combines: the columns detected, each
+    reading's time (reading_times) and its basis, the readings with a position and a time, each reading's machine and
+    the combines in the order they start (the player's numbers 1, 2, ...)."""
+    fields = [c for c in g.columns if c != "geometry"]
+    det = yield_clean.detect_columns(fields)
+    n_file = len(g)
+    lon = g.geometry.x.to_numpy(float) if n_file else np.zeros(0)
+    lat = g.geometry.y.to_numpy(float) if n_file else np.zeros(0)
+    ok = np.isfinite(lon) & np.isfinite(lat) & (np.abs(lat) <= 90) & (np.abs(lon) <= 180)
+    src_fmt = None
+    if "Src_Fmt" in g:
+        u = pd.unique(_text(g["Src_Fmt"]))
+        src_fmt = str(u[0]) if len(u) == 1 else None
+    secs, basis = reading_times(g, det, src_fmt)
+    ok &= np.isfinite(secs)
+    mcol = det.get("machine")
+    machines = _text(g[mcol]) if mcol else np.full(n_file, "", object)
+    combos = sorted(pd.unique(machines[ok]) if ok.any() else [],
+                    key=lambda m: (float(np.nanmin(secs[ok & (machines == m)])), str(m)))
+    return det, secs, basis, ok, machines, list(combos)
+
+
+def card_heads(g) -> dict:
+    """The head of the player's card for a reading that is not a row of the flagged file g (a reading the import left
+    out, 0.4.2): {"combines": {machine: {"num", "color", "name"}} (the player's number, colour and short name of each
+    combine of g), "has_clock": the player writes a date and a clock (not the time since the first reading),
+    "src_fmt": the decoder of the file (one for all its rows, else None): its clock, clock_of_text}."""
+    _det, _secs, basis, _ok, _m, combos = _card_combines(g)
+    src_fmt = None
+    if "Src_Fmt" in g:
+        u = pd.unique(_text(g["Src_Fmt"]))
+        src_fmt = str(u[0]) if len(u) == 1 else None
+    return {"combines": {m: {"num": i + 1, "color": PALETTE_CAT[i % len(PALETTE_CAT)],
+                             "name": _short_name(m) if m else "Combine"} for i, m in enumerate(combos)},
+            "has_clock": basis.get("kind") != "order", "src_fmt": src_fmt}
+
+
+def clock_of_text(text, has_clock: bool = True, src_fmt: str | None = None) -> str:
+    """A reading's time as text (a decoded reading's, '2026-01-02 03:04:05.0') in the card's 'date · time' (the
+    player's clockParts) on the clock of the readings' cards: a file of a decoder that writes UTC (UTC_FORMATS:
+    src_fmt, the flagged file's Src_Fmt) is moved to this computer's clock time hour by hour, as reading_times moves
+    the flagged readings; any other, the clock as written. The text as it is when it is no date or the player writes
+    no clock."""
+    t = str(text or "").strip()
+    if not t or not has_clock:
+        return t
+    try:
+        d = pd.Timestamp(t)
+    except (ValueError, TypeError):
+        return t
+    if pd.isna(d):
+        return t
+    if d.tzinfo is not None:
+        d = d.tz_convert("UTC").tz_localize(None)
+    if str(src_fmt or "") in UTC_FORMATS:                 # reading_times: UTC -> this computer's clock, per hour
+        secs = d.value / 1e9
+        d = d + pd.Timedelta(hours=_clock_offset_h(math.floor(secs / 3600.0) * 3600.0))
+    d = d.round("100ms")                                  # the player rounds a reading's time to 0.1 s
+    return (f"{CARD_DAYS[d.weekday()]} {d.day} {CARD_MONTHS[d.month - 1]} {d.year} · "
+            f"{d.hour:02d}:{d.minute:02d}:{d.second:02d}")
+
+
+def reading_cards(g, rows, record: dict | None = None, steps: dict | None = None) -> dict:
+    """The player's card of readings of a flagged file (cardHtml), for the file rows `rows`: {row: {"num", "color",
+    "name" (the combine's number, colour and short name, as the player numbers them), "clock" (date · time),
+    "rows": [{"label", "html", "text"}]}}: Dry yield (as filtered by S5, the logged one beside it when they differ,
+    ▼ / ▲ when outside a limit of a filter it reached, the 3-sigma limits of its combine), Moisture and Speed the same
+    way, Swath width · distance, State (the player's stateText). record: the cleaning record (limits and step
+    names); steps: {Rem_By code: name} (else from the record). The small area's and the zone's lines are the
+    caller's. The same words as the player's, the logged yield and speed beside the filtered ones with their unit
+    (0.4.2: the player writes it too). Pure."""
+    rows = [int(r) for r in rows]
+    if not rows:
+        return {}
+    fields = [c for c in g.columns if c != "geometry"]
+    n_file = len(g)
+    det, secs, basis, ok, machines, combos = _card_combines(g)
+    ycol = det.get("yield")
+    yld, moi, spd = _num(g, ycol), _num(g, det.get("moisture")), _num(g, det.get("speed_mph"))
+    dur = _num(g, det.get("duration_s"))
+    wcol = "Wdth_Opt" if "Wdth_Opt" in g else det.get("width_ft")
+    wid_m = _num(g, wcol) * FT
+    dcol = det.get("distance_ft")
+    dist_m = (_num(g, dcol) if dcol else spd * 1.46667 * dur) * FT
+    yf = yld * np.nan_to_num(_num(g, "Swath_Scl"), nan=1.0) if ("Swath_Scl" in g and ycol) else None
+    sf = None
+    if "Dist_Opt" in g and dcol:
+        d_log, d_opt = _num(g, dcol), _num(g, "Dist_Opt")
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sf = np.where(d_log > 0, spd * d_opt / d_log, spd)
+    wl = _num(g, det["width_ft"]) * FT if (wcol == "Wdth_Opt" and det.get("width_ft")) else None
+    fated = "Keep" in fields and "Rem_By" in fields
+    keep = pd.to_numeric(g["Keep"], errors="coerce").fillna(1).to_numpy(int) if fated else np.ones(n_file, int)
+    remby = _text(g["Rem_By"]) if fated else np.full(n_file, "", object)
+    man = _text(g["Man_Edit"]) if fated and "Man_Edit" in g else None
+    rauto = _text(g["Rem_Auto"]) if man is not None and "Rem_Auto" in g else None
+    num = {m: i + 1 for i, m in enumerate(combos)}
+    ids = [m or "Combine" for m in combos]
+    LIM = limits_of(record, ids)
+    lim_all = limits_shared(record, ids)
+    names = dict(STEP_NAMES)
+    names.update(steps or (step_names_of(record) if record else {}))
+
+    def step_name(c):
+        return names.get(c) or names.get(c[:2]) or c
+
+    t_lo = float(np.nanmin(secs[ok])) if ok.any() else 0.0
+    has_clock = basis.get("kind") != "order"
+
+    def lim_keys(cid, attr):
+        L_ = LIM.get(cid) or {}
+        return sorted((k for k in L_ if attr in str(L_[k][2] or "")), key=_ord)
+
+    def lim_txt(cid, attr):
+        parts = []
+        for k in lim_keys(cid, attr):
+            l_ = LIM[cid][k]
+            lo = (f"{_cfmt(l_[4]['v'])} ({l_[4]['why']})" if len(l_) > 4 and l_[4] else _cfmt(l_[0]))
+            parts.append(f"{lo} – {_cfmt(l_[1])} ({k})")
+        if not parts:
+            return ""
+        return (("3-sigma limits of all the combines (one group)" if lim_all else "3-sigma limits of this combine")
+                + ": " + ", ".join(parts))
+
+    def out_txt(cid, code, v, attr):
+        if not math.isfinite(v):
+            return ""
+        oc = _ord(code)
+        for k in lim_keys(cid, attr):
+            if code and not (oc >= 3 and _ord(k) <= oc):
+                continue
+            lo, hi = LIM[cid][k][0], LIM[cid][k][1]
+            if lo is not None and v < lo:
+                return f"▼ below {k}"
+            if hi is not None and v > hi:
+                return f"▲ above {k}"
+        return ""
+
+    def state_txt(i, code):
+        if not fated:
+            return ""
+        st_ = EDIT_STATES.get(str(man[i]), 0) if man is not None else 0
+        ra = (str(rauto[i]) if rauto is not None else str(remby[i])) if man is not None else code
+        auto = (f" (the automatic cleaning: {'removed by ' + step_name(ra) if ra else 'kept'})"
+                if man is not None else "")
+        moved = man is not None and st_ == 0 and ra != str(remby[i])
+        if st_ == 1 or code == "SM":
+            return "Removed by hand" + auto
+        if st_ == 2:
+            return "Kept by hand" + auto
+        if st_ == 3:
+            return "Asked in the edits file, not applied: " + (CARD_CUT.get(code[:2]) or step_name(code))
+        if keep[i] == 1:
+            return ("Kept: came back when the limits moved" if moved else "Kept") + (auto if moved else "")
+        return "Removed by " + step_name(code) + (
+            (" (its fate moved with the limits" + (": the automatic cleaning removed it by " + step_name(ra) if ra
+                                                  else ": the automatic cleaning kept it") + ")") if moved else "")
+
+    E = _html.escape
+    out = {}
+    for i in rows:
+        if not 0 <= i < n_file:
+            continue
+        m = machines[i]
+        cid = m or "Combine"
+        code = str(remby[i]) if keep[i] != 1 else ""
+        y_log = _cq(yld[i], Y_Q)
+        y_f = _cq(yf[i], Y_Q) if yf is not None else None
+        yv = y_f if y_f is not None else y_log
+        s_log = _cq(spd[i], 0.01)
+        s_f = _cq(sf[i], 0.01) if sf is not None else None
+        sv = s_f if s_f is not None else s_log
+        mv = _cq(moi[i], 0.01)
+        w, d_ = _cq(wid_m[i], WD_Q), _cq(dist_m[i], WD_Q)
+        w_l = _cq(wl[i], WD_Q) if wl is not None else None
+        R_ = []
+
+        def differs(a, b):
+            return a is not None and math.isfinite(a) and math.isfinite(b) and abs(a - b) > 0.005
+
+        def row(label, val, unit, note="", out_="", lim=""):
+            h = (f"<b>{E(val)}</b> {E(unit)}" + (f" <i>{E(note)}</i>" if note else "")
+                 + (f' <b class="out">{E(out_)}</b>' if out_ else "")
+                 + (f' <span class="lim">{E(lim)}</span>' if lim else ""))
+            t = (f"{val} {unit}" + (f" {note}" if note else "") + (f" {out_}" if out_ else "")
+                 + (f" · {lim}" if lim else ""))
+            R_.append({"label": label, "html": h, "text": t})
+
+        row("Dry yield", _cfmt(yv), "bu/ac",
+            f"(as filtered; logged {_cfmt(y_log)} bu/ac)" if differs(y_f, y_log) else "",
+            out_txt(cid, code, yv, "yield") if fated else "", lim_txt(cid, "yield") if fated else "")
+        row("Moisture", _cfmt(mv), "%", "", out_txt(cid, code, mv, "moisture") if fated else "",
+            lim_txt(cid, "moisture") if fated else "")
+        row("Speed", _cfmt(sv), "mph",
+            f"(after the swath step; logged {_cfmt(s_log)} mph)" if differs(s_f, s_log) else "",
+            out_txt(cid, code, sv, "speed") if fated else "", lim_txt(cid, "speed") if fated else "")
+        wn = f"(logged {_cfmt(w_l / FT)} ft)" if differs(w_l, w) else ""
+        R_.append({"label": "Swath width",
+                   "html": f"<b>{_cfmt(w / FT)}</b> ft" + (f" <i>{E(wn)}</i>" if wn else "")
+                           + f" · distance <b>{_cfmt(d_ / FT)}</b> ft",
+                   "text": f"{_cfmt(w / FT)} ft" + (f" {wn}" if wn else "") + f" · distance {_cfmt(d_ / FT)} ft"})
+        st_t = state_txt(i, code)
+        if st_t:
+            R_.append({"label": "State", "html": E(st_t), "text": st_t})
+        k = num.get(m)
+        out[i] = {"num": k, "color": PALETTE_CAT[(k - 1) % len(PALETTE_CAT)] if k else "#90A4AE",
+                  "name": _short_name(m) if m else "Combine", "clock": _clock_text(float(secs[i]), t_lo, has_clock),
+                  "rows": R_}
+    return out
 
 
 def manual_part(R: dict | None, man, rauto, remby) -> dict:
@@ -1117,7 +1389,8 @@ def payload_columns(P: dict, C: dict) -> dict:
     n = C["n_shown"]
     raw = {k: decode_varint(v, n).astype(float) for k, v in C["data"].items()}
     out = {"t": raw["t"] * 0.1, "lon": P["center"][0] + raw["lon"] * 1e-7, "lat": P["center"][1] + raw["lat"] * 1e-7,
-           "dir": raw["dir"] * 0.1, "w": raw["w"] * 0.01, "d": raw["d"] * 0.01, "off": raw["off"] * 0.01,
+           "dir": raw["dir"] * 0.1, "w": raw["w"] * P.get("wd_q", 0.01), "d": raw["d"] * P.get("wd_q", 0.01),
+           "off": raw["off"] * 0.01,
            "f": raw["f"].astype(np.int64)}
     for k, sc in (("y", P.get("y_q", 0.1)), ("m", 0.01), ("s", 0.01)):
         out[k] = np.where(raw[k] < 0, np.nan, raw[k] * sc)
@@ -1241,21 +1514,61 @@ def _clean_floats(o):
 def build(path: str, out: str | None = None, boundary: str | None = None, raw: str | None = None,
           makes: dict | None = None, title: str | None = None, height: int | None = None,
           max_bytes: int = MAX_BYTES, kind: str = "auto", zones=None, zone_column: str | None = None,
-          zone_csv: str | None = None) -> dict:
+          zone_csv: str | None = None, motion: str | None = None, motion_field: str | None = None) -> dict:
     """The payload of a file (with the boundary rings of a polygon file, the make hints of raw data, the step names
     of a cleaning record found beside a flagged file, a management zone map) and, with out, the standalone HTML
-    written there; with zone_csv (and a zone map) the table of the management zones (zones.write_csv)."""
+    written there; with zone_csv (and a zone map) the table of the management zones (zones.write_csv). motion: a
+    folder of raw John Deere .jdl logs of the same field: the payload then carries P['motion']
+    (engine/replay_motion.py: every logged position, the header state, the tractors with their carts, the
+    unloadings) and its timeline covers the machines' whole time in the field."""
     outline = boundary_rings(boundary) if boundary else None
     hints = make_hints(raw) if raw else {}
     steps = steps_of_record(path)
-    P = _clean_floats(replay_payload(path, kind=kind, outline=outline, title=title, makes=makes, hints=hints,
-                                     steps=steps, max_bytes=max_bytes, zones=zones, zone_column=zone_column))
+    P = replay_payload(path, kind=kind, outline=outline, title=title, makes=makes, hints=hints,
+                       steps=steps, max_bytes=max_bytes, zones=zones, zone_column=zone_column)
+    if motion:
+        add_motion(P, motion, field=motion_field)
+    P = _clean_floats(P)
     if out:
         with open(out, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(replay_html(P, height=height))
     if zone_csv and P.get("zones"):
         from engine import zones as zones_mod
         zones_mod.write_csv(P["zones"]["stats"], zone_csv, raw=P["zones"]["raw"])
+    return P
+
+
+def add_motion(P: dict, root: str, field: str | None = None, log=print, season: int | None = None,
+               units: list | None = None) -> dict:
+    """P['motion'] from the raw logs under root (engine/replay_motion.motion_part; field / season: the display's
+    field name and the harvest year, units: the logs already read by replay_motion.load_units), the end of the
+    timeline moved to the last machine's last moment in the field and the idle gaps made again: a time is idle only
+    when no combine harvests and no machine moves or unloads (IDLE_SKIP_S). Changes P in place and returns it; P is
+    left as it was when the logs hold no machine of the field. The readings (P['combines']) are never changed: the
+    motion is a layer of the view only."""
+    from engine import replay_motion
+    M = replay_motion.motion_part(root, P, field=field, log=log, season=season, units=units)
+    if not M:
+        return P
+    P["motion"] = M
+    P["t_end"] = max(float(P.get("t_end") or 0.0), float(M["t_end"]))
+    ivs = sorted([list(r) for C in P["combines"] for r in C["runs"]] + [list(r) for r in M["active"]])
+    gaps, cur = [], None
+    for a, b in ivs:
+        a, b = max(0.0, a), min(P["t_end"], b)
+        if b < a:
+            continue
+        if cur is None:
+            cur = [a, b]
+        elif a > cur[1]:
+            if a - cur[1] > IDLE_SKIP_S:
+                gaps.append([cur[1], a])
+            cur = [a, b]
+        else:
+            cur[1] = max(cur[1], b)
+    if cur is not None and P["t_end"] - cur[1] > IDLE_SKIP_S:
+        gaps.append([round(cur[1], 1), P["t_end"]])
+    P["idle"] = gaps
     return P
 
 
@@ -1325,6 +1638,11 @@ def main(argv=None) -> int:
     ap.add_argument("--zone-column", default=None, help="the column of the zone map that holds the zones (default: "
                                                         "the best candidate, such as 'zone')")
     ap.add_argument("--zone-csv", default=None, help="write the table of the management zones (zone_yield.csv) here")
+    ap.add_argument("--motion", default=None, help="a folder of the raw John Deere .jdl logs of the same field: every "
+                                                  "logged position, the header state, the tractors with their grain "
+                                                  "carts and the unloadings (engine/replay_motion.py)")
+    ap.add_argument("--motion-field", default=None, help="the display's field name in those logs (default: the field "
+                                                        "of the most files of the latest season)")
     a = ap.parse_args(argv)
     if (a.zone_column or a.zone_csv) and not a.zones:
         ap.error("--zone-column and --zone-csv need --zones")
@@ -1345,7 +1663,8 @@ def main(argv=None) -> int:
             makes.setdefault(m, star)
     try:
         P = build(a.input, a.out, boundary=a.boundary, raw=a.raw, makes=makes, title=a.title, kind=a.kind,
-                  max_bytes=int(a.max_mb * 1e6), zones=a.zones, zone_column=a.zone_column, zone_csv=a.zone_csv)
+                  max_bytes=int(a.max_mb * 1e6), zones=a.zones, zone_column=a.zone_column, zone_csv=a.zone_csv,
+                  motion=a.motion, motion_field=a.motion_field)
     except ValueError as e:                                     # a zone map that cannot be used: the reason, no trace
         if not a.zones:
             raise
@@ -1355,6 +1674,13 @@ def main(argv=None) -> int:
           f"thin {P['thin']}, {os.path.getsize(a.out) / 1e6:.2f} MB")
     for C in P["combines"]:
         print(f"  #{C['num']} {C['id']}: {C['n']:,} readings, {MAKES[C['make']]['label']} ({C['make_why']})")
+    MO = P.get("motion")
+    if MO:
+        F = MO["field"]
+        print(f"  motion: {len(MO['units'])} machine(s); {F['unloads']} unloadings ({F['on_the_go']} on the go, "
+              f"{F['stopped']} stopped) from {MO['auger_source']}")
+        for n_ in MO["notes"]:
+            print(f"    note: {n_}")
     Z = P.get("zones")
     if Z:
         A = Z["agreement"]

@@ -66,11 +66,12 @@ html, body { margin: 0; height: 100%; background: #E9EEF2; color: var(--text); f
 .cmb { border: 1px solid var(--rule); border-radius: 11px; padding: 7px 9px 6px; margin-bottom: 6px; background: #fff;
   transition: border-color .15s, box-shadow .15s; }
 .cmb.followed { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(0,156,222,.18); }
-.cmb .top { display: flex; align-items: center; gap: 8px; }
+.cmb .top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 .num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 800;
   color: #0B1B33; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); flex: none; }
 .cname { font-weight: 700; font-size: 13.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cmake { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmake { display: block; font-size: 11.5px; line-height: 1.3; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }   /* the model line wraps, never cut */
+.cmb .top > .cmake { flex: 1 0 100%; padding-left: 32px; margin-top: 1px; }   /* its own line under the name, the card's width */
 .cmake .swatch { display: inline-block; vertical-align: -1px; margin-right: 5px; }
 .cmb .top > .cmid { flex: 1; min-width: 0; }
 .swatch { width: 10px; height: 10px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); flex: none; }
@@ -301,7 +302,46 @@ canvas.zchart { width: 100%; height: 92px; display: block; margin: 2px 0 6px; }
   #epanel { max-height: 36%; }
   .rp-card { width: calc(100% - 20px); }
   .rp-legend .lchips.eds { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+  .rp-legend .mleg { display: none; }
 }
+/* ---- the machines' motion (P.motion, raw logs): tank, time budget, tractors, unloadings, help */
+.mline { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11.5px; color: var(--muted); }
+.vnote { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.vnote[hidden] { display: none; }
+.vnote .vt { font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px;
+  color: #00358E; background: #E3ECFA; white-space: nowrap; }
+.vnote .vt.rev { color: #7A2E00; background: #FFE3D1; }
+.vnote .vt.nolog { color: #4B5563; background: #EEF1F5; }
+.mline b { color: var(--text); font-variant-numeric: tabular-nums; }
+.tank { flex: 1; height: 7px; background: #E5ECF5; border-radius: 99px; overflow: hidden; min-width: 40px; }
+.tank i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #C99A3B, #E9C463); border-radius: 99px; }
+.budget { display: flex; height: 6px; border-radius: 99px; overflow: hidden; margin: 6px 0 3px; background: #EEF1F5; }
+.budget i { display: block; height: 100%; }
+.bleg { display: flex; flex-wrap: wrap; gap: 1px 9px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bleg > span { display: inline-block; max-width: 100%; white-space: normal; }
+.bleg b, .bleg em { white-space: nowrap; font-style: normal; }
+.bleg .sq { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 4px; vertical-align: 0; }
+.state.unload { color: #fff; background: var(--blue); }
+.state.up { color: #00358E; background: #E3ECFA; }
+.state.rev { color: #7A2E00; background: #FFE3D1; }
+.state.left { color: #4B5563; background: #EEF1F5; }
+.utab { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; margin: 2px 0 4px; }
+.utab th, .utab td { padding: 3px 3px; text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.utab td.tm { white-space: normal; }          /* a duration may break between its parts (msxNb: '7 min' | '17.40 s'), never inside one */
+.utab th .thn { display: block; font-weight: 500; white-space: nowrap; }
+.utab th { font-size: 10.5px; color: var(--muted); font-weight: 700; }
+.utab th:first-child, .utab td:first-child { text-align: left; }
+.utab tfoot td { font-weight: 800; border-bottom: 0; }
+.mk { display: inline-block; width: 9px; height: 9px; vertical-align: -1px; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.mk.go { border-radius: 50%; background: var(--blue); }
+.mk.st { border-radius: 1px; background: var(--navy); }
+#rp-help { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(15,23,42,.38); }
+#rp-help[hidden] { display: none; }
+#rp-help .zcard h3 { margin-top: 14px; }
+#rp-help .zcard p, #rp-help .zcard li { font-size: 12.5px; line-height: 1.45; color: var(--text); }
+#rp-help .zcard ul { color: var(--text); }
+.tag-m { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: #00358E;
+  background: #E6F5FC; border-radius: 99px; padding: 1px 6px; margin-left: 4px; }
 </style>
 </head>
 <body>
@@ -324,6 +364,7 @@ canvas.zchart { width: 100%; height: 92px; display: block; margin: 2px 0 6px; }
       <button class="tbtn" id="b-full" title="Full screen (F)" aria-label="Full screen"></button>
       <button class="tbtn" id="b-tall" title="Taller / shorter" aria-label="Taller or shorter"></button>
       <button class="tbtn" id="b-panel" title="Combines and legend" aria-label="Combines and legend"></button>
+      <button class="tbtn" id="b-help" title="What the drawings mean (H)" aria-label="Help" hidden></button>
     </div>
     <div class="grp glass">
       <button class="tbtn" id="b-zin" title="Zoom in (+)" aria-label="Zoom in"></button>
@@ -336,9 +377,11 @@ canvas.zchart { width: 100%; height: 92px; display: block; margin: 2px 0 6px; }
     <!--zones--><div class="seg ptabs" id="ptabs-c"><button data-t="combines" class="on">Combines</button><button data-t="zones">Zones</button></div><!--/zones-->
     <div class="ph"><span>Combines</span><span id="ncomb"></span></div>
     <div id="cmbs"></div>
+    <div id="trks"></div>
     <div class="ph" style="margin-top:10px"><span id="sofar-t">So far</span><span id="pct"></span></div>
     <div class="prog"><i id="progbar"></i></div>
     <div class="tot" id="tot"></div>
+    <div id="unl"></div>
     <div class="small" id="thinnote"></div>
   </div>
   <!--zones--><div class="rp-zpanel glass" id="zpanel" hidden>
@@ -379,6 +422,7 @@ canvas.zchart { width: 100%; height: 92px; display: block; margin: 2px 0 6px; }
       <div class="spacer only-wide"></div>
       <button class="chip" id="t-idle" title="Skip the times when no combine works (nights, pauses)"><span class="dot"></span>Skip idle time</button>
       <button class="chip" id="t-ahead" title="Show the whole track ahead, faint"><span class="dot"></span>Track ahead</button>
+      <button class="chip" id="t-tpath" title="Draw the path each tractor has driven so far, as a thin line" hidden><span class="dot"></span>Tractor path</button>
       <!--zones--><button class="chip" id="t-zb" title="The borders of the management zones over the yield map" hidden><span class="dot"></span>Zone borders</button><!--/zones-->
       <select class="sel" id="follow" aria-label="Follow a combine" title="The view travels with the combine"></select>
     </div>
@@ -392,6 +436,7 @@ canvas.zchart { width: 100%; height: 92px; display: block; margin: 2px 0 6px; }
   <div class="rp-scale" id="scale"><span id="scale-t"></span><i id="scale-i"></i></div>
   <div class="toast" id="toast"></div>
   <!--zones--><div id="rp-zcard" hidden role="dialog" aria-modal="true" aria-labelledby="zcard-t"><div class="zcard" id="zcard"></div></div><!--/zones-->
+  <div id="rp-help" hidden role="dialog" aria-modal="true" aria-labelledby="help-t"><div class="zcard" id="helpcard"></div></div>
   <pre id="rp-stats"></pre>
 </div>
 <script id="rp-data" type="application/json">__PAYLOAD__</script>
@@ -438,23 +483,27 @@ $("b-full").innerHTML = I.full; $("b-tall").innerHTML = I.tall; $("b-panel").inn
 
 /* ------------------------------------------------------------------ the data */
 function decode(s, n) {
-  // zig-zag LEB128 varints of the deltas (engine/replay.py _varint), or "=v" for a constant column
+  // zig-zag LEB128 varints of the deltas (engine/replay.py _varint), or "=v" for a constant column; "~...": the
+  // machines' motion (engine/replay_motion.encode_runs), where a delta 0 is followed by the length of its run
   const out = new Float64Array(n);
   if (!s) return out;
   if (s[0] === "=") { out.fill(+s.slice(1)); return out; }
-  const bin = atob(s);
-  let cur = 0, mul = 1, acc = 0, k = 0;
+  const runs = s[0] === "~", bin = atob(runs ? s.slice(1) : s);
+  let cur = 0, mul = 1, acc = 0, k = 0, wantLen = false;
   for (let i = 0; i < bin.length && k < n; i++) {
     const b = bin.charCodeAt(i);
     cur += (b & 127) * mul;
     if (b & 128) { mul *= 128; continue; }
-    acc += (cur % 2) ? -(cur + 1) / 2 : cur / 2;
-    out[k++] = acc; cur = 0; mul = 1;
+    if (wantLen) { const e = Math.min(n, k + cur); while (k < e) out[k++] = acc; wantLen = false; }
+    else if (runs && cur === 0) wantLen = true;
+    else { acc += (cur % 2) ? -(cur + 1) / 2 : cur / 2; out[k++] = acc; }
+    cur = 0; mul = 1;
   }
   return out;
 }
 const LAT0 = P.center[1], LON0 = P.center[0];
 const YQ = P.y_q || 0.1;                    // the yield's quantum (bu/ac): 0.01 from 0.4.0, 0.1 in an older file
+const WDQ = P.wd_q || 0.01;                 // the strips' width and distance quantum (m): 0.01 ft from 0.4.2, else 0.01 m
 const K_GROUND = 1 / Math.cos(LAT0 * Math.PI / 180);          // ground metres -> Web Mercator metres
 const mx = (lon) => lon * Math.PI / 180 * R_EARTH;
 const my = (lat) => R_EARTH * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
@@ -466,7 +515,7 @@ const C = P.combines.map((c) => {
     f = decode(d.f, n), zb = d.zb ? decode(d.zb, n) : null;   // zb: management zone x 2 + border flag
   const X = new Float64Array(n), Y = new Float64Array(n), Q = new Float64Array(n * 8), A = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    t[i] *= 0.1; dir[i] *= 0.1; w[i] *= 0.01; dist[i] *= 0.01; off[i] *= 0.01;
+    t[i] *= 0.1; dir[i] *= 0.1; w[i] *= WDQ; dist[i] *= WDQ; off[i] *= 0.01;
     y[i] = y[i] < 0 ? NaN : y[i] * YQ; m[i] = m[i] < 0 ? NaN : m[i] * 0.01; s[i] = s[i] < 0 ? NaN : s[i] * 0.01;
     X[i] = mx(LON0 + lo[i] * 1e-7); Y[i] = my(LAT0 + la[i] * 1e-7);
   }
@@ -524,11 +573,191 @@ const KIND = P.kind;
 const FONT = getComputedStyle(document.documentElement).getPropertyValue("--font") || "sans-serif";
 const FORCE_RASTER = /raster=1/.test(location.hash);
 
+/* ------------------------------------------------------------------ the machines' motion (P.motion, from the raw logs)
+   engine/replay_motion.py: every logged position of every machine on a 0.2 s grid, already smoothed and held still
+   while stopped. A combine: its front axle (the point the display places it by; it steers with the rear wheels, so it
+   pivots about this axle), its body heading (the display's own, perpendicular to the logged cutter bar), the header
+   state (some section on: the monitor counts area), the unloading auger and the tank's fill. A tractor: the joint of
+   its two frames, the heading of each frame and of the grain cart it pulls (each part trails the one ahead of it).
+   Between two samples the position is interpolated and the heading follows the shorter arc. */
+const MO = P.motion || null;
+const F_REC = 1, F_AUG = 2, F_STOP = 4, F_REV = 8, F_EST = 16, F_HIDE = 32, F_NOLOG = 64;
+const DEG = Math.PI / 180;
+/* ---- the tyres: how far each wheel has rolled on the ground (m, backwards negative), from the logged motion, so the
+   tread turns with it. An axle centre rolls its own path along its frame's heading (backing up: negative); a wheel d
+   metres to the right of it rolls that minus d times the frame's turn (radians), so in a turn the outer wheels roll
+   farther than the inner ones. The combine's rear wheels are steered: each rolls the path of its own point. The wheel
+   centres are those of the drawings (m): */
+const CMB_W = { front_d: 2.16, rear_a: 5.27, rear_d: 1.73 };          // from the front axle
+const TRK_W = { inner: 1.25, outer: 1.97, cart: 2.01 };                 // from the axle centres
+function unwrapA(H) { const n = H.length, U = new Float64Array(n); if (n) U[0] = H[0]; for (let i = 1; i < n; i++) U[i] = U[i - 1] + ((((H[i] - H[i - 1]) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI; return U; }
+function rollOf(u, px, py, hd, steered) {
+  // the signed path of one point (mercator x, y of sample i) rolling along hd(i); a hidden stretch or a jump adds nothing
+  const n = u.n, F = u.F, R = new Float64Array(n);
+  let x0 = px(0), y0 = py(0);
+  for (let i = 1; i < n; i++) {
+    const x = px(i), y = py(i), dx = x - x0, dy = y - y0; x0 = x; y0 = y;
+    const along = (dx * Math.sin(hd(i)) + dy * Math.cos(hd(i))) / K_GROUND, d = Math.hypot(dx, dy) / K_GROUND;
+    R[i] = R[i - 1] + (((F[i] | F[i - 1]) & F_HIDE) || d > 15 ? 0 : steered ? (along < 0 ? -d : d) : along);
+  }
+  return R;
+}
+/* a tractor's geometry (m): its own (the cart length the display stores in its file), else the motion's defaults */
+function cartGeom(u) { return (u && u.geom) || (MO.geometry || {}).tractor || { a: 1.0, b: 1.93, c: 0.5, L: 5.79, front: 1.93 }; }
+function rollPrep(o) {
+  const X = o.X, Y = o.Y, H = o.H, K = K_GROUND, sin = Math.sin, cos = Math.cos;
+  const ws = (k) => Array.from({ length: k }, () => ({ last: NaN, blur: false }));
+  if (o.n < 2) return;
+  if (o.kind === "combine") {
+    const a = CMB_W.rear_a * K, d = CMB_W.rear_d * K;
+    o.R0 = rollOf(o, (i) => X[i], (i) => Y[i], (i) => H[i], false);
+    o.HU = unwrapA(H);
+    o.RL = rollOf(o, (i) => X[i] - a * sin(H[i]) - d * cos(H[i]), (i) => Y[i] - a * cos(H[i]) + d * sin(H[i]), (i) => H[i], true);
+    o.RRt = rollOf(o, (i) => X[i] - a * sin(H[i]) + d * cos(H[i]), (i) => Y[i] - a * cos(H[i]) - d * sin(H[i]), (i) => H[i], true);
+    o.roll = new Float64Array(4); o.ws = ws(4);
+  } else if (o.HR) {
+    const G = cartGeom(o), HR = o.HR, HC = o.HC;
+    const f = G.front * K, b = G.b * K, bc = (G.b + G.c) * K, L = G.L * K;
+    o.RF = rollOf(o, (i) => X[i] + f * sin(H[i]), (i) => Y[i] + f * cos(H[i]), (i) => H[i], false);
+    o.RR = rollOf(o, (i) => X[i] - b * sin(HR[i]), (i) => Y[i] - b * cos(HR[i]), (i) => HR[i], false);
+    o.RC = rollOf(o, (i) => X[i] - bc * sin(HR[i]) - L * sin(HC[i]), (i) => Y[i] - bc * cos(HR[i]) - L * cos(HC[i]), (i) => HC[i], false);
+    o.HU = unwrapA(H); o.HRU = unwrapA(HR); o.HCU = unwrapA(HC);
+    o.rollF = new Float64Array(4); o.rollR = new Float64Array(4); o.rollC = new Float64Array(2);
+    o.wsF = ws(4); o.wsR = ws(4); o.wsC = ws(2);
+  }
+}
+/* a unit's drawn samples: every u.dt seconds from u.t0, except at its cuts ([i, s]: after sample i the time jumps s
+   seconds more: a night, hidden, left out of the file; samples i and i + 1 are both hidden). tOf: the time of sample
+   i; rOf: the (fractional) sample at time t. No allocation. */
+function tOf(u, i) {
+  let t = u.t0 + i * u.dt; const K = u.cuts;
+  if (K) for (let q = 0; q < K.length && K[q][0] < i; q++) t += K[q][1];
+  return t;
+}
+function rOf(u, t) {
+  const K = u.cuts; let acc = 0;
+  if (K) for (let q = 0; q < K.length; q++) {
+    const i = K[q][0], s = K[q][1], ti = u.t0 + i * u.dt + acc;
+    if (t <= ti) break;
+    if (t < ti + u.dt + s) return i + (t - ti) / (u.dt + s);
+    acc += s;
+  }
+  return (t - u.t0 - acc) / u.dt;
+}
+function atT(u, A, t) {             // the value of a per-sample array at time t (held at the ends), no allocation
+  let r = rOf(u, t); if (!(r > 0)) r = 0; if (r > u.n - 1) r = u.n - 1;
+  const i = Math.min(u.n - 2, Math.floor(r)), k = r - i;
+  return A[i] + (A[i + 1] - A[i]) * k;
+}
+function rollCombine(u, t) {        // the four wheels in the drawing's order: rear left, rear right, front left, front right
+  const r = u.roll, R = atT(u, u.R0, t), h = atT(u, u.HU, t), d = CMB_W.front_d;
+  r[0] = atT(u, u.RL, t); r[1] = atT(u, u.RRt, t); r[2] = R + d * h; r[3] = R - d * h;
+  return r;
+}
+function rollTractor(u, t) {        // the duals: left inner, left outer, right inner, right outer; the cart: left, right
+  const a = TRK_W.inner, b = TRK_W.outer, c = TRK_W.cart;
+  let R = atT(u, u.RF, t), h = atT(u, u.HU, t);
+  u.rollF[0] = R + a * h; u.rollF[1] = R + b * h; u.rollF[2] = R - a * h; u.rollF[3] = R - b * h;
+  R = atT(u, u.RR, t); h = atT(u, u.HRU, t);
+  u.rollR[0] = R + a * h; u.rollR[1] = R + b * h; u.rollR[2] = R - a * h; u.rollR[3] = R - b * h;
+  R = atT(u, u.RC, t); h = atT(u, u.HCU, t);
+  u.rollC[0] = R + c * h; u.rollC[1] = R - c * h;
+}
+/* the ground speed of a combine from its 5 Hz positions (its front axle along its heading over 0.8 s; backing up:
+   negative), m/s; NaN where nothing is logged */
+function groundSpeed(u, t) {
+  if (!u || !u.R0) return NaN;
+  const a = Math.max(u.t0, t - 0.4), b = Math.min(u.t1, t + 0.4);
+  return b > a ? (atT(u, u.R0, b) - atT(u, u.R0, a)) / (b - a) : 0;
+}
+const MU = !MO ? [] : MO.units.map((u) => {
+  const n = u.n, d = u.data;
+  const lo = decode(d.lon, n), la = decode(d.lat, n), h = decode(d.h, n), f = decode(d.f, n);
+  const X = new Float64Array(n), Y = new Float64Array(n), H = new Float64Array(n), F = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { X[i] = mx(LON0 + lo[i] * 1e-7); Y[i] = my(LAT0 + la[i] * 1e-7); H[i] = h[i] * 0.1 * DEG; F[i] = f[i]; }
+  const o = Object.assign({}, u, { X, Y, H, F });
+  o.t1 = tOf(o, n - 1);
+  if (d.hr) {
+    const a = decode(d.hr, n), b = decode(d.hc, n); o.HR = new Float64Array(n); o.HC = new Float64Array(n);
+    for (let i = 0; i < n; i++) { o.HR[i] = a[i] * 0.1 * DEG; o.HC[i] = b[i] * 0.1 * DEG; }
+  }
+  if (u.tank && u.tank.n) {
+    const tt = decode(u.tank.t, u.tank.n), vv = decode(u.tank.v, u.tank.n);
+    const q = u.tank.q || 0.1;
+    for (let i = 0; i < tt.length; i++) { tt[i] = u.t0 + tt[i] * 0.1; vv[i] *= q; }
+    o.TT = tt; o.TV = vv;
+  }
+  // runs (s) shown and moving: the timeline's lanes; the path every second: the 'Tractor path' line
+  const runsOf = (test) => { const r = []; let a = -1; for (let i = 0; i <= n; i++) { const on = i < n && test(F[i]); if (on && a < 0) a = i; else if (!on && a >= 0) { r.push([tOf(o, a), tOf(o, i)]); a = -1; } } return r; };
+  // a logging gap (F_NOLOG held still, F_EST an estimated path) is no record: neither in the field's lane nor moving
+  // nor stopped, as in the time budgets
+  const GAP = F_NOLOG | F_EST;
+  o.shownRuns = runsOf((v) => !(v & F_HIDE) && !(v & GAP));
+  o.moveRuns = runsOf((v) => !(v & F_HIDE) && !(v & F_STOP) && !(v & GAP));
+  o.nologRuns = runsOf((v) => !(v & F_HIDE) && !!(v & GAP));
+  const step = Math.max(1, Math.round(1 / u.dt)), m = Math.ceil(n / step);
+  o.PX = new Float64Array(m); o.PY = new Float64Array(m); o.PF = new Uint8Array(m);
+  for (let k = 0, prev = -1; k < m; k++) {       // a hidden sample between two path points breaks the path there
+    const i = Math.min(n - 1, k * step); let f = F[i];
+    for (let j = prev + 1; j < i; j++) if (F[j] & F_HIDE) { f |= F_HIDE; break; }
+    o.PX[k] = X[i]; o.PY[k] = Y[i]; o.PF[k] = f; prev = i;
+  }
+  o.pstep = step;
+  rollPrep(o);
+  return o;
+});
+const TRK = MU.filter((u) => u.kind === "tractor");
+const UNL = MO ? (MO.unloads || []).slice().sort((a, b) => a.t0 - b.t0) : [];
+UNL.forEach((e, k) => { e.k = k + 1; });
+const angLerp = (a, b, k) => a + ((((b - a) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
+const angDiff = (a, b) => ((((a - b) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+function poseAt(u, t) {
+  if (!u || !u.n) return null;
+  const r = rOf(u, t);
+  if (!(r >= 0) || r > u.n - 1) return null;
+  const i = Math.max(0, Math.min(u.n - 2, Math.floor(r))), j = Math.min(u.n - 1, i + 1), k = u.n > 1 ? r - i : 0;
+  const near = k < 0.5 ? i : j, f = u.F[near];
+  const p = { X: u.X[i] + (u.X[j] - u.X[i]) * k, Y: u.Y[i] + (u.Y[j] - u.Y[i]) * k, h: angLerp(u.H[i], u.H[j], k), f, i: near };
+  if ((u.F[i] & F_STOP) && (u.F[j] & F_STOP)) { p.X = u.X[i]; p.Y = u.Y[i]; p.h = u.H[i]; }     // still: no creeping between samples
+  if (u.HR) { p.hr = angLerp(u.HR[i], u.HR[j], k); p.hc = angLerp(u.HC[i], u.HC[j], k); }
+  return p;
+}
+function tankAt(u, t) {
+  if (!u || !u.TT || !u.TT.length || t < u.TT[0]) return NaN;
+  let lo = 0, hi = u.TT.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (u.TT[m] <= t) lo = m; else hi = m - 1; }
+  return u.TV[lo];
+}
+/* the counted unloading of a combine at t (tol: the drawn samples' spacing, so a thinned track's flag at an edge counts) */
+function unloadAt(num, t, tol = 0) { for (const e of UNL) { if (e.combine === num && t >= e.t0 - tol && t <= e.t1 + 0.2 + tol) return e; if (e.t0 - tol > t) break; } return null; }
+function cartBusy(tnum, t) { for (const e of UNL) { if (e.tractor === tnum && t >= e.t0 && t <= e.t1 + 0.2) return e; if (e.t0 > t) break; } return null; }
+C.forEach((c) => { c.mo = MU.find((u) => u.kind === "combine" && u.num === c.num) || null; });
+const SPOUT = MO && MO.geometry && MO.geometry.spout ? MO.geometry.spout : { fwd_m: 0.5, left_m: 9.5 };
+const JD = { body: "#367C2B", dark: "#24561C", accent: "#FFDE00", rim: "#FFDE00", roof: "#2E6B25" };
+const TRK_LANE = "#00358E";             // the tractors' lanes on the timeline (the drawing keeps its make's colours)
+/* a logging gap on a machine's lane: a dotted grey line, no bar (no record: not stopped, not moving) */
+function nologLane(u, y, X, laneH) {
+  if (!u.nologRuns || !u.nologRuns.length) return;
+  tg.save(); tg.strokeStyle = "#8A94A3"; tg.lineWidth = 1; tg.setLineDash([2, 2]);
+  for (const [a, b] of u.nologRuns) { const xa = X(tToU(a)), xb = X(tToU(b)); tg.beginPath(); tg.moveTo(xa, y + laneH / 2); tg.lineTo(Math.max(xa + 1, xb), y + laneH / 2); tg.stroke(); }
+  tg.restore();
+}
+// durations: the real value, seconds with two decimals (the motion is on a 0.2 s grid, so they are exact): '3 min
+// 05.60 s'; after minutes the seconds have two digits, and from an hour on the hours are written: '1 h 04 min 05.80 s'
+const secTxt = (r) => (r / 100).toFixed(2);
+const sec2 = (r) => secTxt(r).padStart(5, "0");
+const hm = (s) => { if (!(s === s)) return "—"; const d = Math.round(s * 100), h = Math.floor(d / 360000), m = Math.floor((d - h * 360000) / 6000), r = d - h * 360000 - m * 6000;
+  return `${h} h ${String(m).padStart(2, "0")} min ${sec2(r)} s`; };
+const msx = (s) => { if (!(s === s)) return "—"; const d = Math.round(s * 100), m = Math.floor(d / 6000), r = d - m * 6000;
+  return m >= 60 ? hm(s) : m ? `${m} min ${sec2(r)} s` : `${secTxt(r)} s`; };
+/* a duration whose number and unit stay together (non-breaking spaces): it breaks only between its parts */
+const msxNb = (s) => msx(s).replace(/(\d) /g, "$1\u00a0");
+
 /* ------------------------------------------------------------------ management zones (P.zones: an imported zone map)
    The zone map is the user's own (OCED never builds one). Each reading carries its management zone and whether it is
    on a border (zb). The running numbers of each zone are prefix sums over the readings of that zone, combine by
    combine, read at the reading each combine has reached: right after any seek, at any speed. Their columns are rounded
-   (1 cm, 0.01 bu/ac), so each combine-zone sum is scaled by its exact total over the timeline (P.zones.cells): at the
+   (width and distance 0.01 ft, yield 0.01 bu/ac), so each combine-zone sum is scaled by its exact total over the timeline (P.zones.cells): at the
    end they are the final statistics computed in Python. */
 const ZM = P.zones || null, HAS_Z = !!(ZM && ZM.classes && ZM.classes.length);
 const ZK = HAS_Z ? ZM.classes.length : 0;
@@ -1176,33 +1405,48 @@ function shade(hex, k) {
   return `rgb(${f(r)},${f(g)},${f(b)})`;
 }
 function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
-function drawCombine(g, c, M, W, detail, working, phase, alpha, steer, night) {
+function drawCombine(g, c, M, W, detail, working, phase, alpha, steer, night, opt) {
   // Top view of a combine harvester, in metres; forward = -y; the reading's point (the centre of the cutter bar) at the
   // origin; W = the header width (the swath on the ground). Colours of the make only: no logo, no lettering.
-  const hw = W / 2, body = M.body, hd = M.header;
+  // opt (the machines' motion, P.motion): ext = the header this much farther ahead (the machine's own distance from
+  // the front axle to the cutter bar, the front axle staying at y = 3.27), raised = every section off (the header
+  // drawn lifted: faded, a dashed outline and its shadow off the ground), auger = [x, y] of the spout when the
+  // unloading auger is out, tank = the grain tank's fill (%) when logged
+  opt = opt || {};
+  const hw = W / 2, body = M.body, hd = M.header, ext = opt.ext || 0, raised = !!opt.raised;
+  const ha = raised ? alpha * 0.5 : alpha;
   g.globalAlpha = alpha;
   // ---- the work lights at night: two soft beams ahead of the header
   if (night && detail) {
+    g.save(); if (ext) g.translate(0, -ext);
     const lg = g.createRadialGradient(0, -1.2, 0.5, 0, -6, hw + 4);
     lg.addColorStop(0, "rgba(255,246,214,0.42)"); lg.addColorStop(1, "rgba(255,246,214,0)");
     g.fillStyle = lg; g.beginPath(); g.moveTo(-hw + 0.5, -1.3); g.lineTo(-hw - 2.5, -9); g.lineTo(hw + 2.5, -9); g.lineTo(hw - 0.5, -1.3); g.closePath(); g.fill();
+    g.restore();
   }
   // ---- the soft shadow on the ground (the sun at the upper left)
   g.save(); g.translate(0.75, 0.95);
   g.shadowColor = "rgba(0,0,0,0.45)"; g.shadowBlur = detail ? 22 : 8; g.fillStyle = "rgba(0,0,0,0.20)";
-  g.beginPath(); g.rect(-hw, -1.2, W, 2.5); rr(g, -1.75, 1.3, 3.5, 9.1, 0.6); g.rect(-2.6, 2.3, 5.2, 2.0); g.rect(-2.0, 7.9, 4.0, 1.3); g.fill();
+  g.beginPath(); rr(g, -1.75, 1.3, 3.5, 9.1, 0.6); g.rect(-2.6, 2.3, 5.2, 2.0); g.rect(-2.0, 7.9, 4.0, 1.3); g.rect(-0.85, 0.9 - ext, 1.7, 1.8 + ext); g.fill();
+  g.restore();
+  g.save(); g.translate(raised ? 1.5 : 0.75, raised ? 1.9 : 0.95);                 // the header's shadow: off the ground when raised
+  g.shadowColor = "rgba(0,0,0,0.45)"; g.shadowBlur = detail ? (raised ? 30 : 22) : 8; g.fillStyle = raised ? "rgba(0,0,0,0.13)" : "rgba(0,0,0,0.20)";
+  g.beginPath(); g.rect(-hw, -1.2 - ext, W, 2.5); g.fill();
   g.restore();
   g.shadowBlur = 0; g.shadowColor = "transparent";
-  // ---- wheels: the small rear steering wheels and the big front drive wheels
-  wheel(g, -2.02, 7.85, 0.58, 1.38, M, -steer, detail, -1);
-  wheel(g, 1.44, 7.85, 0.58, 1.38, M, -steer, detail, 1);
-  wheel(g, -2.62, 2.2, 0.92, 2.15, M, 0, detail, -1);
-  wheel(g, 1.70, 2.2, 0.92, 2.15, M, 0, detail, 1);
+  // ---- wheels: the small rear steering wheels and the big front drive wheels, each turned by the distance it rolled
+  // (opt.roll; without it, the gallery: by the reel's phase)
+  const rl = opt.roll, ws = opt.ws || NO_WS, d0 = phase * 0.43;
+  wheel(g, -2.02, 7.85, 0.58, 1.38, M, -steer, detail, -1, rl ? rl[0] : d0, ws[0]);
+  wheel(g, 1.44, 7.85, 0.58, 1.38, M, -steer, detail, 1, rl ? rl[1] : d0, ws[1]);
+  wheel(g, -2.62, 2.2, 0.92, 2.15, M, 0, detail, -1, rl ? rl[2] : d0, ws[2]);
+  wheel(g, 1.70, 2.2, 0.92, 2.15, M, 0, detail, 1, rl ? rl[3] : d0, ws[3]);
   // ---- the feeder house
   const fg = g.createLinearGradient(-0.8, 0, 0.8, 0); fg.addColorStop(0, shade(body, -0.42)); fg.addColorStop(0.5, shade(body, -0.18)); fg.addColorStop(1, shade(body, -0.45));
-  g.fillStyle = fg; rr(g, -0.8, 0.95, 1.6, 1.75, 0.14); g.fill();
-  if (detail) { g.strokeStyle = "rgba(0,0,0,0.28)"; g.lineWidth = 0.045; g.beginPath(); for (let k = 0; k < 5; k++) { g.moveTo(-0.7, 1.2 + k * 0.32); g.lineTo(0.7, 1.2 + k * 0.32); } g.stroke(); }
+  g.fillStyle = fg; rr(g, -0.8, 0.95 - ext, 1.6, 1.75 + ext, 0.14); g.fill();
+  if (detail) { g.strokeStyle = "rgba(0,0,0,0.28)"; g.lineWidth = 0.045; g.beginPath(); for (let y = 1.2 - ext; y < 2.6; y += 0.32) { g.moveTo(-0.7, y); g.lineTo(0.7, y); } g.stroke(); }
   // ---- the header
+  g.save(); if (ext) g.translate(0, -ext); g.globalAlpha = ha;
   const hg = g.createLinearGradient(0, -0.7, 0, 1.4); hg.addColorStop(0, shade(hd, 0.16)); hg.addColorStop(0.55, hd); hg.addColorStop(1, shade(hd, -0.3));
   g.fillStyle = hg; rr(g, -hw, -0.62, W, 1.98, 0.22); g.fill();
   g.strokeStyle = shade(hd, -0.45); g.lineWidth = 0.05; g.stroke();
@@ -1244,7 +1488,7 @@ function drawCombine(g, c, M, W, detail, working, phase, alpha, steer, night) {
   for (let k = 0; k < nb; k++) {
     const a = phase + k * 2 * Math.PI / nb, up = Math.sin(a), yy = rc - Math.cos(a) * rad;
     if (up < 0 && !detail) continue;
-    g.globalAlpha = alpha * (up >= 0 ? 1 : 0.38);
+    g.globalAlpha = ha * (up >= 0 ? 1 : 0.38);
     g.fillStyle = up >= 0 ? M.reel : shade(M.reel, -0.4);
     g.fillRect(x0r + 0.05, yy - 0.055, wr - 0.1, 0.11);
     if (detail && up >= 0) {
@@ -1253,12 +1497,35 @@ function drawCombine(g, c, M, W, detail, working, phase, alpha, steer, night) {
       g.stroke();
     }
   }
-  g.globalAlpha = alpha;
+  g.globalAlpha = ha;
   const arms = [x0r, x0r + wr];
   for (let x = x0r + 4.6; x < x0r + wr - 2.0; x += 4.6) arms.push(x);
   for (const x of arms) { g.fillStyle = shade(hd, -0.3); rr(g, x - 0.06, rc - rad - 0.05, 0.12, 2 * rad + 0.75, 0.05); g.fill(); }
-  // ---- the unloading auger, folded along the left side, with its spout
-  if (detail) {
+  if (raised) {                       // lifted: a dashed light outline and small arrows on the end panels
+    g.globalAlpha = alpha; g.setLineDash([0.45, 0.3]); g.strokeStyle = "rgba(255,255,255,0.95)"; g.lineWidth = 0.14;
+    rr(g, -hw - 0.1, -0.75, W + 0.2, 2.2, 0.28); g.stroke(); g.setLineDash([]);
+    g.fillStyle = "rgba(255,255,255,0.95)";
+    for (const sg of [-1, 1]) { const x = sg * (hw - 1.2); g.beginPath(); g.moveTo(x, -0.45); g.lineTo(x + 0.55, 0.35); g.lineTo(x - 0.55, 0.35); g.closePath(); g.fill(); }
+  }
+  g.restore(); g.globalAlpha = alpha;
+  // ---- the unloading auger: out to the left with the grain falling from its spout, or folded along the left side
+  if (opt.auger) {
+    const ax = -1.86, ay = 4.25, [tx, ty] = opt.auger, L_ = Math.hypot(tx - ax, ty - ay), an = Math.atan2(ty - ay, tx - ax);
+    g.save(); g.translate(ax, ay); g.rotate(an);
+    g.fillStyle = "rgba(0,0,0,0.22)"; rr(g, 0.4, 0.55, L_, 0.5, 0.25); g.fill();             // its shadow
+    const ag = g.createLinearGradient(0, -0.25, 0, 0.25); ag.addColorStop(0, shade(body, 0.2)); ag.addColorStop(0.5, shade(body, -0.05)); ag.addColorStop(1, shade(body, -0.42));
+    g.fillStyle = ag; rr(g, -0.1, -0.24, L_ + 0.1, 0.48, 0.22); g.fill();
+    g.strokeStyle = shade(body, -0.5); g.lineWidth = 0.05; g.stroke();
+    g.fillStyle = M.accent; g.fillRect(L_ * 0.18, -0.25, 0.1, 0.5); g.fillRect(L_ * 0.55, -0.25, 0.1, 0.5);
+    g.fillStyle = "#2A2E33"; rr(g, L_ - 0.35, -0.36, 0.62, 0.72, 0.16); g.fill();           // the spout
+    g.restore();
+    const fall = (phase * 2.2) % 1;                                                           // the grain falling into the cart
+    for (let k = 0; k < (opt.grain === false ? 0 : 18); k++) {                              // none: the auger on, no grain
+      const a = k * 2.399 + phase * 0.7, r = 0.15 + ((k * 0.137 + fall) % 1) * 1.15;
+      g.fillStyle = k % 3 ? "rgba(246,214,120,0.9)" : "rgba(196,150,60,0.9)";
+      g.beginPath(); g.arc(tx + Math.cos(a) * r, ty + Math.sin(a) * r * 0.8, 0.09 + 0.05 * (k % 2), 0, Math.PI * 2); g.fill();
+    }
+  } else if (detail) {
     const ag = g.createLinearGradient(-2.12, 0, -1.66, 0); ag.addColorStop(0, shade(body, -0.35)); ag.addColorStop(0.45, shade(body, 0.18)); ag.addColorStop(1, shade(body, -0.4));
     g.fillStyle = ag; rr(g, -2.12, 2.85, 0.46, 6.5, 0.22); g.fill();
     g.strokeStyle = "rgba(0,0,0,0.3)"; g.lineWidth = 0.035; g.beginPath(); for (const y of [4.5, 6.2, 7.9]) { g.moveTo(-2.12, y); g.lineTo(-1.66, y); } g.stroke();
@@ -1288,11 +1555,12 @@ function drawCombine(g, c, M, W, detail, working, phase, alpha, steer, night) {
   g.fillStyle = "#2E271C"; rr(g, -1.5, 4.42, 3.0, 2.62, 0.22); g.fill();                        // inside the tank
   const gr = g.createRadialGradient(-0.25, 5.55, 0.15, 0, 5.75, 1.75);
   gr.addColorStop(0, "#FBE7A1"); gr.addColorStop(0.45, "#E9C463"); gr.addColorStop(0.85, "#C99A3B"); gr.addColorStop(1, "#A97D2C");
-  g.fillStyle = gr; rr(g, -1.44, 4.48, 2.88, 2.5, 0.5); g.fill();
-  if (detail) {                                                                                // the kernels catching the light
+  const tk = opt.tank === undefined || opt.tank === null || opt.tank !== opt.tank ? 1 : Math.max(0, Math.min(1, opt.tank / 82)), sk = Math.sqrt(tk);
+  if (tk > 0.01) { g.fillStyle = gr; rr(g, -1.44 * sk, 5.73 - 1.25 * sk, 2.88 * sk, 2.5 * sk, 0.5 * sk); g.fill(); }
+  if (detail && tk > 0.35) {                                                                                // the kernels catching the light
     for (let k = 0; k < 46; k++) {
       const a = k * 2.399, r2 = 0.12 + Math.sqrt(k / 46) * 1.05;
-      const x = Math.cos(a) * r2 * 1.15, y = 5.73 + Math.sin(a) * r2 * 0.95;
+      const x = Math.cos(a) * r2 * 1.15 * sk, y = 5.73 + Math.sin(a) * r2 * 0.95 * sk;
       g.fillStyle = k % 3 ? "rgba(255,250,225,0.55)" : "rgba(140,98,30,0.45)";
       g.fillRect(x, y, 0.06, 0.06);
     }
@@ -1349,21 +1617,62 @@ function drawCombine(g, c, M, W, detail, working, phase, alpha, steer, night) {
   }
   g.globalAlpha = 1;
 }
-function wheel(g, x, y, w, h, M, steer, detail, side) {
+/* A tyre seen from above: the top of its tread. Rolling forwards, the tread on top moves forwards with the machine's
+   ground speed (and the lugs bunch up where the tyre turns away from the eye); backing up, backwards; stopped, still.
+   dist: the metres this wheel has rolled; each lug sits at the angle dist / radius round the tyre. ws: the wheel's
+   state from one frame to the next: when a lug would move more than about half a lug between two frames (fast
+   playback) the eye would see it strobe, so the tread is drawn smeared instead (back at a third of a lug). */
+const LUG_M = 0.27;          // the spacing of the lugs round an ag tyre, each side of the chevron (m)
+const TYRE = { pm: 0 };      // css px per metre of the drawing being drawn: no lugs when they would be under 3 px apart
+const TYRE_G = new Map();    // gradients by tyre size, made once (a gradient is in the drawing's own metres)
+function tyreGrads(g, w, h) {
+  const key = Math.round(w * 1000) * 100000 + Math.round(h * 1000); let o = TYRE_G.get(key); if (o) return o;
+  const cyl = g.createLinearGradient(0, -h / 2, 0, h / 2);        // the tread, a cylinder: dark where it turns away
+  cyl.addColorStop(0, "#07080A"); cyl.addColorStop(0.2, "#1A1D20"); cyl.addColorStop(0.5, "#2D3135"); cyl.addColorStop(0.8, "#1A1D20"); cyl.addColorStop(1, "#07080A");
+  const sw = g.createLinearGradient(-w / 2, 0, w / 2, 0);         // the shoulders
+  sw.addColorStop(0, "rgba(0,0,0,0.6)"); sw.addColorStop(0.13, "rgba(0,0,0,0)"); sw.addColorStop(0.87, "rgba(0,0,0,0)"); sw.addColorStop(1, "rgba(0,0,0,0.6)");
+  const bl = g.createLinearGradient(0, -h / 2, 0, h / 2);         // the lugs smeared: a soft band, fading at the ends
+  bl.addColorStop(0, "rgba(112,119,126,0)"); bl.addColorStop(0.25, "rgba(112,119,126,0.28)"); bl.addColorStop(0.5, "rgba(122,129,136,0.40)"); bl.addColorStop(0.75, "rgba(112,119,126,0.28)"); bl.addColorStop(1, "rgba(112,119,126,0)");
+  o = { cyl, sw, bl }; TYRE_G.set(key, o); return o;
+}
+function wheel(g, x, y, w, h, M, steer, detail, side, dist, ws) {
   g.save(); g.translate(x + w / 2, y + h / 2); if (steer) g.rotate(steer);
-  const tg = g.createLinearGradient(-w / 2, 0, w / 2, 0); tg.addColorStop(0, "#111315"); tg.addColorStop(0.5, "#2B2F33"); tg.addColorStop(1, "#111315");
-  g.fillStyle = tg; rr(g, -w / 2, -h / 2, w, h, Math.min(w, h) * 0.3); g.fill();
-  if (detail) {                         // the lugs of the tread
-    g.strokeStyle = "#454A4F"; g.lineWidth = 0.075; g.beginPath();
-    const n = Math.round(h / 0.2);
-    for (let k = 1; k < n; k++) { const yy = -h / 2 + k * h / n; g.moveTo(-w / 2 + 0.06, yy - 0.06); g.lineTo(-0.04, yy + 0.04); g.moveTo(0.04, yy + 0.04 - 0.1); g.lineTo(w / 2 - 0.06, yy - 0.06 - 0.1); }
-    g.stroke();
+  const G_ = tyreGrads(g, w, h), hw = w / 2, R = h / 2, cr = Math.min(w, h) * 0.3;
+  g.fillStyle = G_.cyl; rr(g, -hw, -R, w, h, cr); g.fill();
+  const N = Math.max(8, Math.round(2 * Math.PI * R / LUG_M)), dA = 2 * Math.PI / N, pitch = R * dA;
+  if (dist === dist && pitch * TYRE.pm >= 3) {
+    let blur = false;
+    if (ws) {
+      const adv = Math.abs(dist - ws.last); ws.last = dist;
+      ws.blur = adv === adv && (ws.blur ? adv > pitch / 3 : adv > pitch / 2); blur = ws.blur;
+    }
+    g.save(); g.clip();                                   // the tread inside the tyre's outline
+    if (blur) {
+      g.fillStyle = G_.bl; g.fillRect(-hw + 0.05, -R, hw - 0.08, h); g.fillRect(0.03, -R, hw - 0.08, h);
+    } else {
+      // the chevron's arms, from each shoulder to the centre, the right ones half a lug on; the centre end ahead of the
+      // shoulder end (the chevron points forwards on top of the tyre); foreshortened by the angle round the tyre
+      const ph = dist / R, tk = 0.048, sl = 0.1;
+      g.fillStyle = "#565C62"; g.beginPath();
+      for (let half = 0; half < 2; half++) {
+        const off = ph + half * dA / 2, xs = half ? hw - 0.05 : -hw + 0.05, xc = half ? 0.035 : -0.035;
+        for (let th = off + Math.ceil((-1.5 - off) / dA) * dA; th < 1.5; th += dA) {
+          const c = Math.cos(th); if (c < 0.2) continue;                // edge-on: a sliver, not drawn
+          const yc = -R * Math.sin(th), a = sl * c, b = tk * c;
+          g.moveTo(xs, yc + a - b); g.lineTo(xc, yc - a - b); g.lineTo(xc, yc - a + b); g.lineTo(xs, yc + a + b); g.closePath();
+        }
+      }
+      g.fill();
+    }
+    g.restore();
   }
+  g.fillStyle = G_.sw; g.fillRect(-hw, -R + cr, 0.13 * w, h - 2 * cr); g.fillRect(hw - 0.13 * w, -R + cr, 0.13 * w, h - 2 * cr);   // the shoulders
   // the rim and the hub, seen on the outer side of the wheel
   g.fillStyle = M.rim; rr(g, side * (w / 2) - (side > 0 ? 0.16 : 0), -h * 0.3, 0.16, h * 0.6, 0.05); g.fill();
   g.fillStyle = shade(M.rim, -0.35); g.beginPath(); g.arc(side * (w / 2) + side * 0.02, 0, Math.min(0.14, w * 0.2), 0, Math.PI * 2); g.fill();
   g.restore();
 }
+const NO_WS = [null, null, null, null];
 function drawBadge(g, x, y, r, c, alpha) {
   g.globalAlpha = alpha;
   g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.arc(x + 0.6, y + 1, r + 1.5, 0, Math.PI * 2); g.fill();
@@ -1373,8 +1682,8 @@ function drawBadge(g, x, y, r, c, alpha) {
   g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(c.num), x, y + 0.5);
   g.globalAlpha = 1;
 }
-function drawTag(g, x, y, c, alpha) {
-  const txt = c.name, font = `700 12px ${getComputedStyle(root).getPropertyValue("--font")}`;
+function drawTag(g, x, y, c, alpha, extra) {
+  const txt = extra ? c.name + " · " + extra : c.name, font = `700 12px ${getComputedStyle(root).getPropertyValue("--font")}`;
   g.font = font; const w = g.measureText(txt).width + 26, h = 21;
   g.globalAlpha = alpha;
   g.fillStyle = "rgba(255,255,255,0.95)"; rr(g, x, y - h / 2, w, h, 10.5); g.fill();
@@ -1383,6 +1692,178 @@ function drawTag(g, x, y, c, alpha) {
   g.strokeStyle = "rgba(0,0,0,0.35)"; g.lineWidth = 1; g.stroke();
   g.fillStyle = "#1F2937"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(txt, x + 19, y + 0.5);
   g.globalAlpha = 1;
+}
+
+/* the tractor with its grain cart (top view, metres, forward = -y). The 9R is articulated: the front frame (engine,
+   cab, front duals) and the rear frame (rear duals, drawbar) turn about the joint at the origin of both drawings; the
+   cart's drawing has its axle at the origin. John Deere colours on the tractor; the cart's make is not in the logs:
+   neutral grey. */
+function duals(g, x, y, w, h, side, M, detail, rl, ws, k) {      // rl[k], rl[k + 1]: the inner and the outer wheel
+  wheel(g, x - w / 2, y - h / 2, w, h, M, 0, detail, side, rl ? rl[k] : NaN, ws ? ws[k] : null);
+  wheel(g, x + side * (w + 0.1) - w / 2, y - h / 2, w, h, M, 0, detail, side, rl ? rl[k + 1] : NaN, ws ? ws[k + 1] : null);
+}
+function drawTractorFront(g, M, detail, alpha, night, front, rl, ws) {
+  g.globalAlpha = alpha;
+  g.save(); g.translate(0.7, 0.9); g.fillStyle = "rgba(0,0,0,0.2)"; g.shadowColor = "rgba(0,0,0,0.4)"; g.shadowBlur = detail ? 16 : 6;
+  g.beginPath(); g.rect(-0.85, -front - 2.25, 1.7, front + 2.2); g.rect(-2.35, -front - 1.0, 4.7, 2.0); g.fill(); g.restore();
+  g.shadowBlur = 0; g.shadowColor = "transparent";
+  if (night && detail) {
+    const lg = g.createRadialGradient(0, -front - 2.2, 0.4, 0, -front - 7, 6);
+    lg.addColorStop(0, "rgba(255,246,214,0.4)"); lg.addColorStop(1, "rgba(255,246,214,0)");
+    g.fillStyle = lg; g.beginPath(); g.moveTo(-0.8, -front - 2.2); g.lineTo(-3.2, -front - 9); g.lineTo(3.2, -front - 9); g.lineTo(0.8, -front - 2.2); g.closePath(); g.fill();
+  }
+  duals(g, -1.25, -front, 0.62, 1.95, -1, M, detail, rl, ws, 0); duals(g, 1.25, -front, 0.62, 1.95, 1, M, detail, rl, ws, 2);
+  g.fillStyle = shade(M.body, -0.15);                                                             // fenders over the front duals
+  for (const sg of [-1, 1]) { rr(g, sg > 0 ? 0.92 : -2.62, -front - 1.15, 1.7, 0.42, 0.12); g.fill(); }
+  const hg = g.createLinearGradient(-0.8, 0, 0.8, 0); hg.addColorStop(0, shade(M.body, -0.3)); hg.addColorStop(0.5, shade(M.body, 0.12)); hg.addColorStop(1, shade(M.body, -0.32));
+  g.fillStyle = hg; rr(g, -0.8, -front - 2.25, 1.6, front + 1.25, 0.35); g.fill(); g.strokeStyle = shade(M.body, -0.5); g.lineWidth = 0.05; g.stroke();
+  g.fillStyle = "#1E2420"; rr(g, -0.62, -front - 2.25, 1.24, 0.26, 0.1); g.fill();               // the grille
+  if (detail) {
+    g.fillStyle = M.accent; g.fillRect(-0.82, -front - 1.4, 0.08, 1.2); g.fillRect(0.74, -front - 1.4, 0.08, 1.2);   // the make's stripe
+    g.fillStyle = "#3C4045"; g.beginPath(); g.arc(0.42, -front + 0.35, 0.17, 0, Math.PI * 2); g.fill();            // the exhaust
+    g.fillStyle = "#0E0F10"; g.beginPath(); g.arc(0.42, -front + 0.35, 0.09, 0, Math.PI * 2); g.fill();
+    g.fillStyle = night ? "#FFFBE6" : "rgba(255,255,255,0.85)"; g.fillRect(-0.55, -front - 2.18, 0.26, 0.1); g.fillRect(0.29, -front - 2.18, 0.26, 0.1);
+  }
+  // the cab on the front frame, just ahead of the joint
+  const gl = g.createLinearGradient(-1.0, -1.9, 1.0, 0); gl.addColorStop(0, "#26516B"); gl.addColorStop(0.5, "#14334A"); gl.addColorStop(1, "#0A1824");
+  g.fillStyle = gl; rr(g, -1.02, -1.95, 2.04, 1.95, 0.38); g.fill(); g.strokeStyle = "rgba(0,0,0,0.5)"; g.lineWidth = 0.05; g.stroke();
+  const rg = g.createLinearGradient(0, -1.8, 0, 0); rg.addColorStop(0, shade(M.roof, 0.22)); rg.addColorStop(1, shade(M.roof, -0.15));
+  g.fillStyle = rg; rr(g, -0.9, -1.8, 1.8, 1.62, 0.32); g.fill(); g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = 0.04; g.stroke();
+  if (detail) {
+    g.fillStyle = "rgba(190,230,250,0.35)"; g.beginPath(); g.moveTo(-0.86, -1.88); g.lineTo(0.2, -1.88); g.lineTo(-0.45, -1.25); g.lineTo(-0.93, -1.25); g.closePath(); g.fill();
+    g.fillStyle = "rgba(255,170,0,0.75)"; g.beginPath(); g.arc(0.6, -0.45, 0.1, 0, Math.PI * 2); g.fill();          // the beacon
+    for (const sg of [-1, 1]) { g.fillStyle = "#1F2225"; rr(g, sg > 0 ? 1.0 : -1.22, -1.75, 0.22, 0.4, 0.06); g.fill(); }
+  }
+  g.globalAlpha = 1;
+}
+function drawTractorRear(g, M, detail, alpha, b, c, rl, ws) {
+  g.globalAlpha = alpha;
+  g.save(); g.translate(0.7, 0.9); g.fillStyle = "rgba(0,0,0,0.2)"; g.shadowColor = "rgba(0,0,0,0.4)"; g.shadowBlur = detail ? 16 : 6;
+  g.beginPath(); g.rect(-0.8, 0.1, 1.6, b + 0.6); g.rect(-2.35, b - 1.0, 4.7, 2.0); g.fill(); g.restore();
+  g.shadowBlur = 0; g.shadowColor = "transparent";
+  duals(g, -1.25, b, 0.62, 1.95, -1, M, detail, rl, ws, 0); duals(g, 1.25, b, 0.62, 1.95, 1, M, detail, rl, ws, 2);
+  g.fillStyle = "#3A3F45"; rr(g, -0.17, b + 0.1, 0.34, c + 0.25, 0.08); g.fill();                                   // the drawbar
+  const bg = g.createLinearGradient(-0.85, 0, 0.85, 0); bg.addColorStop(0, shade(M.body, -0.32)); bg.addColorStop(0.5, shade(M.body, 0.08)); bg.addColorStop(1, shade(M.body, -0.34));
+  g.fillStyle = bg; rr(g, -0.85, 0.12, 1.7, b + 0.45, 0.3); g.fill(); g.strokeStyle = shade(M.body, -0.5); g.lineWidth = 0.05; g.stroke();
+  g.fillStyle = shade(M.body, -0.15);
+  for (const sg of [-1, 1]) { rr(g, sg > 0 ? 0.92 : -2.62, b - 1.15, 1.7, 0.42, 0.12); g.fill(); }
+  if (detail) { g.fillStyle = "rgba(255,90,40,0.9)"; g.fillRect(-0.75, b + 0.48, 0.2, 0.09); g.fillRect(0.55, b + 0.48, 0.2, 0.09); }
+  g.fillStyle = "#1E2420"; g.beginPath(); g.arc(0, 0, 0.42, 0, Math.PI * 2); g.fill();                              // the joint
+  g.fillStyle = "#5C646B"; g.beginPath(); g.arc(0, 0, 0.2, 0, Math.PI * 2); g.fill();
+  g.globalAlpha = 1;
+}
+function drawCart(g, detail, alpha, phase, filling, rl, ws) {
+  // a 1,100 bu class grain cart: a hopper of about 5.4 x 3.4 m, two flotation tyres, the auger folded at the front left
+  const body = "#5D6770";
+  g.globalAlpha = alpha;
+  g.save(); g.translate(0.7, 0.9); g.fillStyle = "rgba(0,0,0,0.22)"; g.shadowColor = "rgba(0,0,0,0.4)"; g.shadowBlur = detail ? 16 : 6;
+  g.beginPath(); rr(g, -1.75, -3.35, 3.5, 5.5, 0.4); g.rect(-2.35, -1.05, 4.7, 2.1); g.fill(); g.restore();
+  g.shadowBlur = 0; g.shadowColor = "transparent";
+  const tyre = { rim: "#AEB4BA" };
+  wheel(g, -2.4, -1.0, 0.78, 2.0, tyre, 0, detail, -1, rl ? rl[0] : NaN, ws ? ws[0] : null);
+  wheel(g, 1.62, -1.0, 0.78, 2.0, tyre, 0, detail, 1, rl ? rl[1] : NaN, ws ? ws[1] : null);
+  const hg = g.createLinearGradient(-1.7, 0, 1.7, 0); hg.addColorStop(0, shade(body, -0.3)); hg.addColorStop(0.5, shade(body, 0.15)); hg.addColorStop(1, shade(body, -0.32));
+  g.fillStyle = hg; rr(g, -1.7, -3.3, 3.4, 5.4, 0.3); g.fill(); g.strokeStyle = shade(body, -0.5); g.lineWidth = 0.06; g.stroke();
+  g.fillStyle = "#2C2A24"; rr(g, -1.42, -3.0, 2.84, 4.8, 0.22); g.fill();                                             // inside the hopper
+  const gr = g.createRadialGradient(0, -0.6, 0.2, 0, -0.6, 2.6); gr.addColorStop(0, "#F1D98C"); gr.addColorStop(0.6, "#D9B354"); gr.addColorStop(1, "#B48A35");
+  g.fillStyle = gr; g.globalAlpha = alpha * 0.85; rr(g, -1.3, -2.85, 2.6, 4.5, 0.6); g.fill(); g.globalAlpha = alpha;
+  if (filling && detail) {                                   // the grain landing in the cart
+    for (let k = 0; k < 10; k++) { const a = k * 2.4 + phase, r = 0.3 + (k * 0.21 + phase * 0.9) % 1.2; g.fillStyle = "rgba(255,240,190,0.55)"; g.beginPath(); g.arc(Math.cos(a) * r * 0.8, -0.6 + Math.sin(a) * r, 0.1, 0, Math.PI * 2); g.fill(); }
+  }
+  g.fillStyle = "#3A3F45"; rr(g, -1.62, -3.75, 0.5, 1.0, 0.18); g.fill();                                            // the folded auger
+  g.fillStyle = "#24282C"; g.beginPath(); g.arc(-1.37, -3.7, 0.24, 0, Math.PI * 2); g.fill();
+  g.globalAlpha = 1;
+}
+function drawTractorUnit(u, s, pxPerM, night) {
+  const st = tractorState(u, S.t); u.ts = st;
+  if (!st.show) return null;
+  const p = st.p, G = cartGeom(u);
+  const trueLen = 16.0 * pxPerM, k = trueLen < MIN_PX ? MIN_PX / trueLen : 1, pm = pxPerM * k, detail = trueLen * k >= 64;
+  const jx = (p.X - S.cx) * s + S.W / 2, jy = (S.cy - p.Y) * s + S.H / 2;
+  if (jx < -300 || jy < -300 || jx > S.W + 300 || jy > S.H + 300) return st;
+  const hbx = jx - Math.sin(p.hr) * (G.b + G.c) * pm, hby = jy + Math.cos(p.hr) * (G.b + G.c) * pm;     // the drawbar pin
+  const cx = hbx - Math.sin(p.hc) * G.L * pm, cy = hby + Math.cos(p.hc) * G.L * pm;                     // the cart axle
+  const alpha = st.left ? 0.55 : st.nolog || st.est ? 0.4 : 1, busy = cartBusy(u.num, S.t);
+  if (u.RF) rollTractor(u, S.t);
+  TYRE.pm = pm;
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(p.hc); ctx.scale(pm, pm); drawCart(ctx, detail, alpha, performance.now() / 1000 * 3, !!busy && S.playing, u.rollC, u.wsC); ctx.restore();
+  ctx.globalAlpha = alpha; ctx.strokeStyle = "#2E3338"; ctx.lineWidth = Math.max(1.5, 0.22 * pm); ctx.lineCap = "round";   // the tongue
+  const fx = cx + Math.sin(p.hc) * 3.3 * pm, fy = cy - Math.cos(p.hc) * 3.3 * pm;
+  ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(hbx, hby); ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.save(); ctx.translate(jx, jy); ctx.rotate(p.hr); ctx.scale(pm, pm); drawTractorRear(ctx, JD, detail, alpha, G.b, G.c, u.rollR, u.wsR); ctx.restore();
+  ctx.save(); ctx.translate(jx, jy); ctx.rotate(p.h); ctx.scale(pm, pm); drawTractorFront(ctx, JD, detail, alpha, night, G.front, u.rollF, u.wsF); ctx.restore();
+  const bx = jx + Math.sin(p.h) * 1.0 * pm, by = jy - Math.cos(p.h) * 1.0 * pm, br = Math.max(7, Math.min(12, 0.55 * pm));
+  const fake = { num: "T" + (TRK.length > 1 ? u.num : ""), color: JD.accent, name: u.name };
+  const lab = st.left ? "left the field" : st.nolog ? "no log" : st.est ? "no log, estimated path" : busy ? "beside combine " + busy.combine : st.rev ? "reversing" : st.still ? "stopped" : "";
+  addLabel(bx, by, br, fake, alpha, "tractor (as the cart)" + (lab ? " · " + lab : ""), true);
+  return st;
+}
+function drawTractorPath(u, s) {
+  const last = Math.min(u.PX.length - 1, Math.floor(rOf(u, S.t) / u.pstep));
+  if (last < 1) return;
+  const ox = S.W / 2 - S.cx * s, oy = S.H / 2 + S.cy * s;
+  for (const est of [false, true]) {
+    ctx.beginPath(); let pen = false;
+    for (let k = 0; k <= last; k++) {
+      const f = u.PF[k], on = !(f & F_HIDE) && (!!(f & F_EST) === est);
+      if (!on) { pen = false; continue; }
+      const x = u.PX[k] * s + ox, y = oy - u.PY[k] * s;
+      if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
+    }
+    ctx.setLineDash(est ? [6, 5] : []); ctx.lineWidth = 3.2; ctx.strokeStyle = "rgba(20,30,20,0.45)"; ctx.stroke();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = "rgba(255,222,0,0.95)"; ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+
+/* ---- the badges and the name tags, drawn after every machine: a badge stays on its machine; a tag starts at the upper
+   right of it and moves (up, then to the left side, then down) until it covers no badge and no other tag. A pool of
+   label records, reused from frame to frame. */
+const LABELS = { n: 0, a: [] };
+function addLabel(bx, by, br, c, alpha, extra, tag, dx, dy) {
+  let L_ = LABELS.a[LABELS.n]; if (!L_) { L_ = {}; LABELS.a.push(L_); }
+  LABELS.n++;
+  L_.bx = bx; L_.by = by; L_.br = br; L_.c = c; L_.alpha = alpha; L_.extra = extra; L_.tag = tag;
+  L_.dx = dx === undefined ? 26 : dx; L_.dy = dy === undefined ? -30 : dy; L_.tx = 0; L_.ty = 0; L_.tw = 0;
+}
+function hitsLabel(x0, y0, x1, y1, upto) {        // a box against every badge and the tags placed before 'upto'
+  for (let k = 0; k < LABELS.n; k++) {
+    const q = LABELS.a[k], r = q.br + 3;
+    if (x0 < q.bx + r && x1 > q.bx - r && y0 < q.by + r && y1 > q.by - r) return true;
+    if (k < upto && q.tag && x0 < q.tx + q.tw + 3 && x1 > q.tx - 3 && y0 < q.ty + 13 && y1 > q.ty - 13) return true;
+  }
+  return false;
+}
+function placeLabels() {
+  ctx.font = `700 12px ${FONT}`;
+  for (let k = 0; k < LABELS.n; k++) {
+    const q = LABELS.a[k]; if (!q.tag) continue;
+    q.tw = ctx.measureText(q.extra ? q.c.name + " · " + q.extra : q.c.name).width + 26;
+    let ok = false;
+    for (let side = 0; side < 2 && !ok; side++) {
+      const tx = side ? q.bx - q.dx - q.tw : q.bx + q.dx;
+      for (let step = 0; step < 24 && !ok; step++) {
+        const ty = q.by + q.dy + (step < 12 ? -25 * step : 25 * (step - 11));
+        if (!hitsLabel(tx, ty - 11, tx + q.tw, ty + 11, k)) { q.tx = tx; q.ty = ty; q.side = side; ok = true; }
+      }
+    }
+    if (!ok) { q.tx = q.bx + q.dx; q.ty = q.by + q.dy; q.side = 0; }
+  }
+  for (let k = 0; k < LABELS.n; k++) {
+    const q = LABELS.a[k]; if (!q.tag) continue;
+    ctx.globalAlpha = q.alpha * 0.9; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(q.bx, q.by); ctx.lineTo(q.side ? q.tx + q.tw : q.tx, q.ty); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  for (let k = 0; k < LABELS.n; k++) { const q = LABELS.a[k]; if (q.tag) drawTag(ctx, q.tx, q.ty, q.c, q.alpha, q.extra); }
+  for (let k = 0; k < LABELS.n; k++) { const q = LABELS.a[k]; drawBadge(ctx, q.bx, q.by, q.br, q.c, q.alpha); }
+}
+/* a combine without logged motion (the readings only): its wheels roll the path drawn, frame by frame */
+function rollLegacy(c, m) {
+  if (!c.lroll) { c.lroll = new Float64Array(4); c.lws = [{ last: NaN, blur: false }, { last: NaN, blur: false }, { last: NaN, blur: false }, { last: NaN, blur: false }]; c.lD = 0; c.lH = 0; c.lX = m.X; c.lY = m.Y; c.lA = c.ang; }
+  const d = Math.hypot(m.X - c.lX, m.Y - c.lY) / K_GROUND;
+  if (d < 30) { c.lD += d; c.lH += angDiff(c.ang * DEG, c.lA * DEG); }
+  c.lX = m.X; c.lY = m.Y; c.lA = c.ang;
+  const r = c.lroll, f = CMB_W.front_d; r[0] = c.lD; r[1] = c.lD; r[2] = c.lD + f * c.lH; r[3] = c.lD - f * c.lH;
+  return r;
 }
 
 /* chaff behind the spreader (world coordinates, so it stays where it fell) */
@@ -1432,7 +1913,7 @@ function drawGallery(now) {
     const sc = Math.min((cw - 24) / 13.0, (ch - 58) / 12.6);
     const M = MAKES[k], fake = { num: i + 1, color: PALETTE[i % PALETTE.length] };
     const y0 = cy - ch / 2 + 10 + 1.7 * sc;                     // the cutter bar: the divider tips 10 px below the cell top
-    ctx.save(); ctx.translate(cx, y0); ctx.scale(sc, sc);
+    ctx.save(); ctx.translate(cx, y0); ctx.scale(sc, sc); TYRE.pm = sc;
     drawCombine(ctx, fake, M, 12.19, true, true, ph + i, 1, 0.12 * Math.sin(ph * 0.3 + i), false);
     ctx.restore();
     drawBadge(ctx, cx, y0 + 2.95 * sc, Math.max(7, Math.min(13, 0.62 * sc)), fake, 1);
@@ -1453,21 +1934,47 @@ let lastFrame = 0, raf = 0, frames = 0;
 const stats = { frames: 0, drawMs: 0, maxDraw: 0, fps: 0, groundRepaints: 0, lastRepaintMs: 0, n: C.reduce((a, c) => a + c.n, 0) };
 function machineState(c, t) {
   const i = c.idx;
-  if (i < 0) return { show: false };
-  const last = i >= c.n - 1;
-  let X = c.X[i], Y = c.Y[i], a = c.dir[i], w = c.w[i], working = false, frac = 0;
-  if (!last) {
-    const gap = c.t[i + 1] - c.t[i];
-    if (gap <= P.idle_gap_s && gap > 0) {
-      frac = Math.min(1, Math.max(0, (t - c.t[i]) / gap));
-      X = c.X[i] + (c.X[i + 1] - c.X[i]) * frac; Y = c.Y[i] + (c.Y[i + 1] - c.Y[i]) * frac;
-      let da = ((c.dir[i + 1] - c.dir[i] + 540) % 360) - 180; a = c.dir[i] + da * frac;
-      w = c.w[i] + (c.w[i + 1] - c.w[i]) * frac;
-      working = true;
+  let base = null;
+  if (i >= 0) {
+    const last = i >= c.n - 1;
+    let X = c.X[i], Y = c.Y[i], a = c.dir[i], w = c.w[i], working = false, frac = 0;
+    if (!last) {
+      const gap = c.t[i + 1] - c.t[i];
+      if (gap <= P.idle_gap_s && gap > 0) {
+        frac = Math.min(1, Math.max(0, (t - c.t[i]) / gap));
+        X = c.X[i] + (c.X[i + 1] - c.X[i]) * frac; Y = c.Y[i] + (c.Y[i + 1] - c.Y[i]) * frac;
+        let da = ((c.dir[i + 1] - c.dir[i] + 540) % 360) - 180; a = c.dir[i] + da * frac;
+        w = c.w[i] + (c.w[i + 1] - c.w[i]) * frac;
+        working = true;
+      }
     }
+    if (!(w > 0)) w = c.w.find((v) => v > 0) || 9;
+    base = { show: true, X, Y, a, w, working, frac, done: last && t > c.t[i] + 2, i };
   }
-  if (!(w > 0)) w = c.w.find((v) => v > 0) || 9;
-  return { show: true, X, Y, a, w, working, frac, done: last && t > c.t[i] + 2, i };
+  if (!c.mo) return base || { show: false };
+  // the logged motion: the drawing's front axle (3.27 m behind its origin) on the machine's front axle
+  const u = c.mo;
+  let p = poseAt(u, t), left = false;
+  if (!p && t > u.t1) { p = poseAt(u, u.t1); left = true; }
+  const w = base ? base.w : (c.w.find((v) => v > 0) || 9);
+  // a reading now but no shown sample of the motion (logs not read for it, or a gap): drawn from its readings, as
+  // without the motion (fb: the panel and the chip then follow the readings too)
+  if ((!p || (p.f & F_HIDE) || left) && base && base.working) return Object.assign(base, { fb: true });
+  if (!p || (p.f & F_HIDE)) return { show: false, i, w, working: false, frac: 0, before: !p && t < u.t0 };
+  const k = 3.27 * K_GROUND, rec = !left && !!(p.f & F_REC);
+  return { show: true, X: p.X + Math.sin(p.h) * k, Y: p.Y + Math.cos(p.h) * k, a: p.h / DEG, w,
+    working: !!(base && base.working) && rec, frac: base ? base.frac : 0, i, done: left, left, rec,
+    still: !!(p.f & F_STOP), rev: !!(p.f & F_REV), est: !left && !!(p.f & F_EST), nolog: !left && !!(p.f & F_NOLOG), auger: !left && !!(p.f & F_AUG), mo: p,
+    // grain moves only inside a counted unloading; an auger run with no grain or shorter than the minimum: none
+    grain: !left && !!(p.f & F_AUG) && !!unloadAt(c.num, t, u.dt || 0) };
+}
+function tractorState(u, t) {
+  let p = poseAt(u, t), left = false;
+  if (!p && t > u.t1) { p = poseAt(u, u.t1); left = true; }
+  if (!p || (p.f & F_HIDE)) return { show: false, before: t < u.t0 };
+  const k = 4.4 * K_GROUND;                 // follow: the view centred on the joint
+  return { show: true, X: p.X + Math.sin(p.h) * k, Y: p.Y + Math.cos(p.h) * k, a: p.h / DEG, p, left, still: !!(p.f & F_STOP),
+    rev: !!(p.f & F_REV), est: !left && !!(p.f & F_EST), nolog: !left && !!(p.f & F_NOLOG) };
 }
 function frame(now) {
   raf = 0;
@@ -1493,7 +2000,7 @@ function frame(now) {
   }
   // follow
   if (S.follow > 0) {
-    const c = C[S.follow - 1], m = machineState(c, S.t);
+    const m = S.follow > 100 ? tractorState(TRK[S.follow - 101], S.t) : machineState(C[S.follow - 1], S.t);
     if (m.show && !fly) {
       const s = scaleAt(S.z), k = 1 - Math.pow(0.0015, dt);
       const [tx, ty] = followTarget(m);
@@ -1536,24 +2043,47 @@ function frame(now) {
   // the machines
   const hour = HAS_CLOCK ? new Date((P.t0 + S.t) * 1000).getUTCHours() : 12, night = hour >= 20 || hour < 6;
   const order = C.slice().sort((a, b) => (a.ms && a.ms.working ? 1 : 0) - (b.ms && b.ms.working ? 1 : 0));
-  const placed = [];
+  LABELS.n = 0;
+  // the tractors with their carts, under the combines (an auger out reaches over the cart)
+  if (TRK.length && !S.edit) {
+    if (S.tpath) for (const u of TRK) drawTractorPath(u, s);
+    for (const u of TRK) drawTractorUnit(u, s, pxPerM, night);
+  }
   for (const c of order) {
     const m = c.ms; if (!m || !m.show || S.edit) continue;
     const M = MAKES[c.make] || MAKES.generic;
-    // heading: eased towards the travel direction, never jumping
-    if (c.ang === null || !S.playing) c.ang = m.a;
-    else { const da = ((m.a - c.ang + 540) % 360) - 180; c.ang += da * Math.min(1, dt * 7); }
-    const target = (m.working ? (((m.a - (c.prevA ?? m.a) + 540) % 360) - 180) : 0);
-    c.prevA = m.a; c.steer += (Math.max(-0.5, Math.min(0.5, target * 0.25)) - c.steer) * Math.min(1, dt * 4);
-    if (S.playing && m.working) { c.reel += dt * 4.2; emitChaff(c, m.X, m.Y, c.ang * Math.PI / 180, dt); }
+    const cutting = m.mo ? m.rec && !m.still : m.working;        // the header down and moving: reel, chaff
+    if (m.mo) {
+      // the logged body heading, as it is (smoothed in the engine); the rear wheels steered by the turn the log shows
+      c.ang = m.a;
+      const p0 = poseAt(c.mo, S.t - 0.6), p1 = poseAt(c.mo, S.t + 0.6);
+      let target = c.steer;
+      if (p0 && p1) {
+        const v = Math.hypot(p1.X - p0.X, p1.Y - p0.Y) / K_GROUND / 1.2 * (m.rev ? -1 : 1);
+        if (Math.abs(v) > 0.15) target = Math.max(-0.6, Math.min(0.6, Math.atan(angDiff(p1.h, p0.h) / 1.2 * 5.27 / v)));
+      }
+      c.steer += (target - c.steer) * (S.playing ? Math.min(1, dt * 6) : 1);
+    } else {
+      // heading: eased towards the travel direction, never jumping
+      if (c.ang === null || !S.playing) c.ang = m.a;
+      else { const da = ((m.a - c.ang + 540) % 360) - 180; c.ang += da * Math.min(1, dt * 7); }
+      const target = (m.working ? (((m.a - (c.prevA ?? m.a) + 540) % 360) - 180) : 0);
+      c.prevA = m.a; c.steer += (Math.max(-0.5, Math.min(0.5, target * 0.25)) - c.steer) * Math.min(1, dt * 4);
+    }
+    if (S.playing && cutting) { c.reel += dt * 4.2; emitChaff(c, m.X, m.Y, c.ang * Math.PI / 180, dt); }
+    if (S.playing && m.auger) c.reel += dt * 1.5;
     const sx = (m.X - S.cx) * s + S.W / 2, sy = (S.cy - m.Y) * s + S.H / 2;
     if (sx < -200 || sy < -200 || sx > S.W + 200 || sy > S.H + 200) continue;
     const trueLen = LEN_M * pxPerM, k = trueLen < MIN_PX ? MIN_PX / trueLen : 1;
     const detail = trueLen * k >= 64;
-    const alpha = m.done ? 0.55 : 1;
+    const alpha = m.done ? 0.55 : m.nolog || m.est ? 0.4 : 1;  // no log: faint (where it was last logged, or estimated)
     ctx.save(); ctx.translate(sx, sy); ctx.rotate(c.ang * Math.PI / 180); ctx.scale(pxPerM * k, pxPerM * k);
     const Wm = c.hdrW;
-    drawCombine(ctx, c, M, Wm, detail, m.working && S.playing, c.reel, alpha, c.steer, night);
+    const opt = m.mo ? { ext: Math.max(0, (c.mo.header_m || 3.27) - 3.27), raised: !m.rec,
+      auger: m.auger ? [-SPOUT.left_m, 3.27 - SPOUT.fwd_m - 0.6] : null, grain: !!m.grain, tank: tankAt(c.mo, S.t),
+      roll: c.mo.R0 ? rollCombine(c.mo, S.t) : null, ws: c.mo.ws } : { roll: rollLegacy(c, m), ws: c.lws };
+    TYRE.pm = pxPerM * k;
+    drawCombine(ctx, c, M, Wm, detail, cutting && S.playing, c.reel, alpha, c.steer, night, opt);
     ctx.restore();
     // the badge on the cab roof and the name tag, upright
     const roof = 2.9 * pxPerM * k, a = c.ang * Math.PI / 180;
@@ -1563,18 +2093,11 @@ function frame(now) {
       // the name tag outside the machine (top right of the circle around it), joined to the badge by a line
       const cxm = sx - Math.sin(a) * 4.4 * pxPerM * k, cym = sy + Math.cos(a) * 4.4 * pxPerM * k;
       const Rm = Math.max(Math.min(c.hdrW, 14) / 2 + 0.6, 6.4) * pxPerM * k * 0.92;
-      const tx = cxm + Rm * 0.72;
-      let ty = cym - Rm * 0.72 - 6;
-      // tags of machines close together: moved up until they no longer cover one another
-      ctx.font = `700 12px ${FONT}`; const tw = ctx.measureText(c.name).width + 26;
-      for (let guard = 0; guard < 12 && placed.some((r) => tx < r[0] + r[2] && tx + tw > r[0] && ty - 12 < r[1] + 12 && ty + 12 > r[1] - 12); guard++) ty -= 25;
-      placed.push([tx, ty, tw]);
-      ctx.globalAlpha = alpha * 0.9; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke(); ctx.globalAlpha = 1;
-      drawTag(ctx, tx, ty, c, alpha);
-    }
-    drawBadge(ctx, bx, by, br, c, alpha);
+      const extra = !m.mo ? "" : m.left ? "left the field" : m.nolog ? "no log" : m.est ? "no log, estimated path" : m.auger ? (m.grain ? "unloading" : "auger on, no grain") : m.rev ? "reversing" : !m.rec ? (m.still ? "stopped" : "header up") : "";
+      addLabel(bx, by, br, c, alpha, extra, true, cxm + Rm * 0.72 - bx, cym - Rm * 0.72 - 6 - by);
+    } else addLabel(bx, by, br, c, alpha, "", false);
   }
+  placeLabels();
   ctx.globalAlpha = 1;
   // the scale bar
   scaleBar(pxPerM);
@@ -1600,7 +2123,8 @@ function drawTimeline() {
   if (tl.width !== Math.round(w * DPR)) { tl.width = Math.round(w * DPR); tl.height = Math.round(h * DPR); }
   tg.setTransform(DPR, 0, 0, DPR, 0, 0); tg.clearRect(0, 0, w, h);
   const x0 = 6, x1 = w - 6, X = (u) => x0 + u * (x1 - x0);
-  const laneTop = 17, laneH = Math.max(3, Math.min(7, (h - laneTop - 8) / Math.max(1, C.length) - 1.5));
+  const nLanes = C.length + TRK.length;
+  const laneTop = 17, laneH = Math.max(3, Math.min(7, (h - laneTop - 8) / Math.max(1, nLanes) - 1.5));
   // day marks
   tg.font = `700 10.5px ${getComputedStyle(root).getPropertyValue("--font")}`; tg.textBaseline = "top";
   if (HAS_CLOCK) {
@@ -1626,9 +2150,33 @@ function drawTimeline() {
   // one lane per combine: who worked when
   C.forEach((c, k) => {
     const y = laneTop + k * (laneH + 1.5);
+    if (c.mo) {                              // in the field, the header up or stopped: the lane faint
+      tg.globalAlpha = 0.32; tg.fillStyle = c.color;
+      for (const [a, b] of c.mo.shownRuns) { const xa = X(tToU(a)), xb = X(tToU(b)); tg.fillRect(xa, y + laneH * 0.25, Math.max(1, xb - xa), laneH * 0.5); }
+      tg.globalAlpha = 1;
+      nologLane(c.mo, y, X, laneH);
+    }
     tg.fillStyle = c.color;
     for (const [a, b] of c.runs) { const xa = X(tToU(a)), xb = X(tToU(b)); tg.fillRect(xa, y, Math.max(1.2, xb - xa), laneH); }
   });
+  TRK.forEach((u, k) => {
+    const y = laneTop + (C.length + k) * (laneH + 1.5);
+    tg.globalAlpha = 0.32; tg.fillStyle = TRK_LANE;
+    for (const [a, b] of u.shownRuns) { const xa = X(tToU(a)), xb = X(tToU(b)); tg.fillRect(xa, y + laneH * 0.25, Math.max(1, xb - xa), laneH * 0.5); }
+    tg.globalAlpha = 1; tg.fillStyle = TRK_LANE;
+    for (const [a, b] of u.moveRuns) { const xa = X(tToU(a)), xb = X(tToU(b)); tg.fillRect(xa, y, Math.max(1, xb - xa), laneH); }
+    nologLane(u, y, X, laneH);
+  });
+  TL_MARKS.length = 0;
+  for (const e of UNL) {                   // the unloadings: a disc on the go, a square stopped
+    const k = C.findIndex((c) => c.num === e.combine); if (k < 0) continue;
+    const x = X(tToU((e.t0 + e.t1) / 2)), y = laneTop + k * (laneH + 1.5) + laneH / 2, r = Math.max(3.2, laneH * 0.62);
+    tg.lineWidth = 1.5; tg.strokeStyle = "#fff";
+    if (e.kind === "go") { tg.fillStyle = "#009CDE"; tg.beginPath(); tg.arc(x, y, r, 0, Math.PI * 2); tg.fill(); tg.stroke(); }
+    else { tg.fillStyle = "#00358E"; tg.fillRect(x - r, y - r, 2 * r, 2 * r); tg.strokeRect(x - r, y - r, 2 * r, 2 * r); }
+    if (e.doubts && e.doubts.length) { tg.fillStyle = "#F5A623"; tg.beginPath(); tg.arc(x + r, y - r, 1.8, 0, Math.PI * 2); tg.fill(); }
+    TL_MARKS.push([x, y, e]);
+  }
   // played part and the playhead
   const xp = X(tToU(S.t));
   tg.fillStyle = "rgba(0,53,142,0.10)"; tg.fillRect(x0, laneTop - 3, xp - x0, h - laneTop - 2);
@@ -1636,6 +2184,7 @@ function drawTimeline() {
   tg.beginPath(); tg.arc(xp, 12, 6, 0, Math.PI * 2); tg.fillStyle = "#fff"; tg.fill(); tg.lineWidth = 3; tg.strokeStyle = "#00358E"; tg.stroke();
 }
 let tlDrag = false;
+const TL_MARKS = [];
 function tlU(ev) { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - r.left - 6) / (r.width - 12))); }
 tl.addEventListener("pointerdown", (ev) => { tlDrag = true; tl.setPointerCapture(ev.pointerId); seek(uToT(tlU(ev))); tip(ev); });
 tl.addEventListener("pointermove", (ev) => { if (tlDrag) seek(uToT(tlU(ev))); tip(ev); });
@@ -1643,11 +2192,20 @@ tl.addEventListener("pointerup", () => { tlDrag = false; });
 tl.addEventListener("pointerleave", () => { if (!tlDrag) $("tltip").classList.remove("show"); });
 function tip(ev) {
   const u = tlU(ev), r = tl.getBoundingClientRect(), el = $("tltip");
-  el.textContent = shortClock(uToT(u)); el.style.left = Math.max(60, Math.min(r.width - 60, ev.clientX - r.left)) + "px"; el.classList.add("show");
+  let txt = shortClock(uToT(u));
+  const px = ev.clientX - r.left, py = ev.clientY - r.top;
+  let best = null;
+  for (const [x, y, e] of TL_MARKS) { const d = Math.hypot(x - px, (y - py) * 0.5); if (d < 7 && (!best || d < best[0])) best = [d, e]; }
+  if (best) { const e = best[1], c = C.find((q) => q.num === e.combine); txt = `Unloading ${e.k} · combine ${e.combine}${c ? " " + c.name : ""} · ${e.kind === "go" ? "on the go" : "stopped"} · ${msx(e.dur_s)}${e.unloaded_bu !== undefined ? " · " + fmt(e.unloaded_bu, 2) + " bu" : ""}${e.doubts && e.doubts.length ? " · doubtful" : ""}`; }
+  el.textContent = txt; el.style.left = Math.max(110, Math.min(r.width - 110, px)) + "px"; el.classList.add("show");
 }
 
 /* ------------------------------------------------------------------ the panel, the legend, the clock */
+function modelOf(c) { return c.model || (c.mo && c.mo.model) || ""; }
 function makeChip(M) { return `<span class="swatch" style="background:${M.body};box-shadow:inset -4px 0 0 ${M.accent}"></span>`; }
+/* a part of the model line kept whole (non-breaking spaces): the line wraps between its parts ('John Deere ·' |
+   'X9 1000'), and only a part longer than the card breaks inside (.cmake overflow-wrap) */
+function nbsp(s) { return esc(s).replace(/ /g, " "); }
 function buildPanel() {
   $("ncomb").textContent = C.length + (C.length === 1 ? " combine" : " combines");
   $("cmbs").innerHTML = C.map((c) => {
@@ -1655,11 +2213,17 @@ function buildPanel() {
     const mk = c.make === "generic" ? "Make not known" : M.label;
     return `<div class="cmb" id="cmb${c.num}" title="${esc(c.id)}: ${esc(mk)} (${esc(c.make_why)})">
       <div class="top"><span class="num" style="background:${c.color}">${c.num}</span>
-        <div class="cmid"><div class="cname">${esc(c.name)}</div><div class="cmake" title="${esc(mk)}${c.model ? " · " + esc(c.model) : ""}">${makeChip(M)}${esc(mk)}${c.model ? " · " + esc(c.model) : ""}</div></div>
-        <span class="state wait" id="st${c.num}">Waiting</span></div>
+        <div class="cmid"><div class="cname">${esc(c.name)}</div></div>
+        <span class="state wait" id="st${c.num}">Waiting</span>
+        <div class="cmake" title="${esc(mk)}${modelOf(c) ? " · " + esc(modelOf(c)) : ""}">${makeChip(M)}${nbsp(mk)}${modelOf(c) ? " · " + nbsp(modelOf(c)) : ""}</div></div>
       <div class="vals"><div class="val" title="Dry yield now"><b id="y${c.num}">—</b><span>bu/ac</span></div><div class="val" title="Moisture now"><b id="m${c.num}">—</b><span>%</span></div><div class="val" title="Speed now"><b id="s${c.num}">—</b><span>mph</span></div></div>
-      <div class="foot"><span id="a${c.num}">0.0 ac</span>${HAS_Z ? `<span class="czone" id="cz${c.num}"></span>` : ""}<button class="linkbtn" data-f="${c.num}">Follow</button></div></div>`;
+      ${c.mo ? `<div class="vnote" id="vn${c.num}" hidden><span class="vt" id="vt${c.num}">header up</span><span id="vx${c.num}"></span></div>` : ""}
+      ${c.mo ? combineMotionHtml(c) : ""}
+      <div class="foot"><span id="a${c.num}">0.00 ac</span>${HAS_Z ? `<span class="czone" id="cz${c.num}"></span>` : ""}<button class="linkbtn" data-f="${c.num}">Follow</button></div></div>`;
   }).join("");
+  $("trks").innerHTML = TRK.map((u) => tractorHtml(u)).join("");
+  $("trks").querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => setFollow(S.follow === +b.dataset.f ? 0 : +b.dataset.f)));
+  $("unl").innerHTML = MO ? unloadTableHtml(false) : "";
   $("cmbs").querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => setFollow(S.follow === +b.dataset.f ? 0 : +b.dataset.f)));
   const tn = [];
   if (P.thin > 1) tn.push(`Showing 1 in ${P.thin} readings (${fmt(C.reduce((a, c) => a + c.n, 0), 0)} of ${fmt(P.n, 0)}): the file is too large to carry every one.`);
@@ -1667,24 +2231,249 @@ function buildPanel() {
   if (MAN && MAN.summary) tn.push("This cleaning includes edits by hand: " + manLine());
   $("thinnote").textContent = tn.join(" ");
 }
+/* ---- the machines' motion in the panel: the tank, the time of each combine's day, the tractors, the unloadings */
+const MS_MPH = 3600 / 1609.344;
+const BUD_COL = { harvest: "#00358E", up: "#009CDE", stop: "#AEB6BF", nolog: "#E3E8EF", move: "#00358E", beside: "#FFDE00" };
+const pctOf = (a, b) => (b > 0 ? 100 * a / b : NaN);
+function budgetBar(parts, day) {
+  return `<div class="budget">${parts.map(([, v, col]) => `<i style="width:${Math.max(0, pctOf(v, day)).toFixed(3)}%;background:${col}"></i>`).join("")}</div>` +
+    `<div class="bleg">${parts.filter((q) => q[1] > 0).map(([l, v, col]) => `<span title="${esc(l)}: ${msx(v)}, ${fmt(pctOf(v, day), 2)} % of its time in the field"><i class="sq" style="background:${col}"></i>${esc(l)} <b>${msxNb(v)}</b> <em>${fmt(pctOf(v, day), 2)} %</em></span>`).join("")}</div>`;
+}
+/* What a combine's panel shows (dry yield, moisture, speed; with the machines' motion the tag under them). Without
+   the motion (a file with no raw .jdl logs): the reading the combine has reached, as before. With it: the reading's
+   values only while the monitor records (area counting on); otherwise there is no reading now, so the dry yield and
+   the moisture show a dash and never the last reading logged, and the speed is live from the 5 Hz positions
+   (negative backing up); a logging gap has no speed either: held still ('no log') or moved, its path an estimated
+   curve ('no log, estimated path': the header state is not known, so it is not called header up), and a combine
+   not in the field neither. */
+function panelVals(hasMo, m, y, mo, sp, live) {
+  const d = (v) => (v === v && v !== null && v !== undefined ? fmt(v, 2) : "—");
+  if (!hasMo || (m.show && m.rec && !m.left)) return { y: d(y), m: d(mo), s: d(sp), tag: "", cls: "", note: "" };
+  const inField = !!m.show && !m.left, gap = !!(m.nolog || m.est);
+  const v = inField && !gap ? live : NaN, rev = v < 0;
+  return { y: "—", m: "—", s: d(v),
+    tag: !inField ? "" : m.nolog ? "no log" : m.est ? "no log · estimated path" : rev ? "header up · reverse" : "header up",
+    cls: gap ? "nolog" : rev ? "rev" : "",
+    note: !inField ? "" : m.nolog ? "no position logged: no record" :
+      m.est ? "no position logged: the path drawn is estimated, no record" : "speed from the positions" };
+}
+function combineMotionHtml(c) {
+  const B = (MO.budgets || []).find((b) => b.combine === c.num);
+  let h = "";
+  if (c.mo.TT) h += `<div class="mline" title="The grain tank's fill, as the combine's display logged it"><span>Tank</span><span class="tank"><i id="tk${c.num}"></i></span><b id="tkv${c.num}">—</b></div>`;
+  if (B) {
+    h += budgetBar([["Harvesting", B.harvesting_s, BUD_COL.harvest], ["Header up, moving", B.header_up_moving_s, BUD_COL.up],
+      ["Stopped", B.stopped_s, BUD_COL.stop], ["No log", B.no_log_s, BUD_COL.nolog]], B.day_s);
+    h += B.unloads_known === false ? `<div class="mline"><span>Unloadings: <b>not known</b> from these logs</span></div>` :
+      `<div class="mline"><span>Unloadings <b>${B.unloads}</b>: <span class="mk go"></span> <b>${B.on_the_go}</b> on the go · <span class="mk st"></span> <b>${B.stopped_unloads}</b> stopped${B.auger_no_grain ? ` · auger on, no grain <b>${B.auger_no_grain}</b>` : ""}</span></div>`;
+  }
+  return h;
+}
+function tractorHtml(u) {
+  const B = (MO.tractor_budgets || []).find((b) => b.tractor === u.num);
+  const chip = `<span class="swatch" style="background:${JD.body};box-shadow:inset -4px 0 0 ${JD.accent}"></span>`;
+  return `<div class="cmb" id="trk${u.num}" title="${esc(u.id)}: a machine of these logs with no grain-flow channel, in the field while the combines were: taken as the tractor with the grain cart">
+    <div class="top"><span class="num" style="background:${JD.accent}">T${TRK.length > 1 ? u.num : ""}</span>
+      <div class="cmid"><div class="cname">${esc(u.name)}</div></div>
+      <span class="state wait" id="tst${u.num}">Waiting</span>
+      <div class="cmake">${chip}${nbsp(u.model || "Model not in the file")} · ${nbsp("tractor (as the cart)")}</div></div>` +
+    (B ? budgetBar([["Moving", B.moving_s, BUD_COL.move], ["Stopped", B.stopped_s, BUD_COL.stop], ["No log", B.no_log_s || 0, BUD_COL.nolog]], B.day_s) +
+      `<div class="mline"><span>Beside a combine <b>${msxNb(B.beside_combine_s)}</b> · served <b>${B.unloads_served}</b> unloadings</span></div>` : "") +
+    `<div class="foot"><span>Tractor: no yield, not in the cleaning</span><button class="linkbtn" data-f="${100 + u.num}">Follow</button></div></div>`;
+}
+/* the unloadings are known when the combines log their unloading channel or a tractor of these logs was beside them
+   (an older payload, without the flag: known) */
+const UNL_KNOWN = !!MO && (MO.field || {}).known !== false;
+/* a tractor with the grain cart in these logs: only then is there a cart to wait for (the Waited column, its text) */
+const CART = TRK.length > 0;
+const NOGRAIN = MO ? (MO.auger_no_grain || []).slice().sort((a, b) => a.t0 - b.t0) : [];
+const AUG_MEASURED = !!MO && /^measured/.test(MO.auger_kind || "");
+/* the test weights the unloadings' bushels are worked out with: logged, or 60.00 lb/bu assumed */
+function twText() {
+  const Bs = (MO.budgets || []).slice().sort((a, b) => a.combine - b.combine);
+  const seen = new Map();
+  for (const b of Bs) {
+    if (!(b.tw_lb > 0)) continue;
+    const k = `${fmt(b.tw_lb, 2)} lb/bu ${b.tw_assumed ? "assumed (none in the logs)" : "logged"}`;
+    if (!seen.has(k)) seen.set(k, []);
+    seen.get(k).push(b.combine);
+  }
+  if (!seen.size) return "the test weight";
+  const all = seen.size === 1;
+  return "the test weight, " + [...seen].map(([k, cs]) => all ? k : `${k} on combine${cs.length > 1 ? "s" : ""} ${cs.join(", ")}`).join("; ");
+}
+function unloadTableHtml(big) {
+  if (!UNL_KNOWN) return `<div class="ph" style="margin-top:10px"><span>Unloading</span><span>not known</span></div>
+    <div class="small">Unloadings: not known from these logs (no unloading channel and no tractor with a grain cart in them).</div>`;
+  const Bs = MO.budgets || [], F = MO.field || {};
+  // a combine whose unloadings are not known (no unloading channel, no tractor of these logs beside it): dashes
+  const nk = (b, v) => b.unloads_known === false ? "—" : v;
+  const row = (b) => { const c = C.find((q) => q.num === b.combine) || {};
+    return `<tr><td><span class="num" style="display:inline-grid;width:18px;height:18px;font-size:10.5px;border-width:1.5px;background:${c.color || "#ccc"}">${b.combine}</span>${big ? " " + esc(c.name || "") : ""}</td><td>${nk(b, b.unloads)}</td><td>${nk(b, b.on_the_go)}</td><td>${nk(b, b.stopped_unloads)}</td>` +
+      `<td class="tm">${nk(b, msxNb(b.stopped_unloading_s))}</td>${CART ? `<td class="tm">${nk(b, msxNb(b.waited_for_cart_s))}</td>` : ""}<td>${nk(b, fmt(b.unloaded_bu, 2))}</td>${big ? `<td>${nk(b, fmt(b.unloaded_kg, 2))}</td>` : ""}</tr>`; };
+  const nd = UNL.filter((e) => e.doubts && e.doubts.length).length;
+  const unknownTxt = Bs.some((b) => b.unloads_known === false) ? " A dash: not known for that combine (no unloading channel in its logs and no tractor of these logs beside it)." : "";
+  return `<div class="ph" style="margin-top:10px"><span>Unloading</span><span>${UNL.length} in the field</span></div>
+    <table class="utab"><thead><tr><th>Combine</th><th title="Unloadings">All</th><th title="On the go"><span class="mk go"></span></th><th title="Stopped"><span class="mk st"></span></th>
+      <th title="Time the combine stood still while unloading">Stood</th>${CART ? `<th title="Before a stopped unloading: the time the combine stood still before the cart came beside it">Waited</th>` : ""}<th title="Grain moved: the tank's own mass estimate (wet) over the test weight; not a weighed load">bu<span class="thn">(tank est., wet)</span></th>${big ? "<th>kg<span class=\"thn\">(tank est.)</span></th>" : ""}</tr></thead>
+    <tbody>${Bs.slice().sort((a, b) => a.combine - b.combine).map(row).join("")}</tbody>
+    <tfoot><tr><td>Field</td><td>${F.unloads}</td><td>${F.on_the_go}</td><td>${F.stopped}</td><td class="tm">${msxNb(F.stopped_unloading_s)}</td>${CART ? `<td class="tm">${msxNb(F.waited_for_cart_s)}</td>` : ""}<td>${fmt(F.unloaded_bu, 2)}</td>${big ? `<td>${fmt(F.unloaded_kg, 2)}</td>` : ""}</tr></tfoot></table>
+    <div class="small">When each unloading happened: ${esc(MO.auger_kind || "")}${big ? " (" + esc(MO.auger_source) + ")" : ""}. bu: the tank's own mass estimate (wet) over ${esc(twText())}: an estimate of the display, not a weighed load and not a second harvest total (the harvest's bushels are the readings'). ${CART ? "The cart beside the combine and the waiting: from the positions (inferred)." : "No tractor is in these logs: the cart is not known."}${unknownTxt} ${nd ?`<b>${nd} doubtful</b> (an orange dot on the timeline${big ? ", listed below" : "; see Help, the ? button"}).` : "No doubtful case."}${NOGRAIN.length ? ` The auger on with no grain moved (${NOGRAIN.length}): not counted.` : ""}${big ? "" : " Help (the ? button) says how."}</div>`;
+}
+/* the state chip of a combine with its motion (class, text): a logging gap is 'No log', also where its path is an
+   estimated curve (nothing is known then: not header up, not stopped) */
+function combineChip(m) {
+  return !m.show ? (m.before ? ["wait", "Not here yet"] : ["wait", "No log"]) : m.left ? ["left", "Left the field"] :
+    m.nolog ? ["wait", "No log"] : m.est ? ["wait", "No log (estimated path)"] : m.auger ? (m.grain ? ["unload", m.still ? "Unloading, still" : "Unloading"] : ["up", "Auger on, no grain"]) :
+    m.rev ? ["rev", "Reversing"] : m.rec ? ["work", m.still ? "Harvesting, still" : "Harvesting"] : m.still ? ["idle", "Stopped"] : ["up", "Header up"];
+}
+function tractorChip(st, busy) {
+  return !st.show ? ["wait", st.before ? "Not here yet" : "No log"] : st.left ? ["left", "Left the field"] : st.nolog ? ["wait", "No log"] :
+    st.est ? ["wait", "No log (estimated path)"] : busy ? ["unload", "Beside combine " + busy.combine] :
+    st.rev ? ["rev", "Reversing"] : st.still ? ["idle", "Stopped"] : ["work", "Moving"];
+}
+function motionUi(c, m) {
+  const st = $("st" + c.num);
+  const state = combineChip(m);
+  st.className = "state " + state[0]; st.textContent = state[1];
+  if (c.mo.TT) {
+    const v = m.nolog || m.est || !m.show ? NaN : tankAt(c.mo, S.t);   // no log: nothing known, no frozen value
+    $("tk" + c.num).style.width = (v === v ? Math.max(0, Math.min(100, v)) : 0).toFixed(1) + "%";
+    $("tkv" + c.num).textContent = v === v ? fmt(v, 2) + " %" : "—";
+  }
+}
+function tractorUi(u) {
+  const st = tractorState(u, S.t), el = $("tst" + u.num); if (!el) return;
+  const busy = st.show && !st.left ? cartBusy(u.num, S.t) : null;
+  const s_ = tractorChip(st, busy);
+  el.className = "state " + s_[0]; el.textContent = s_[1];
+}
+function motionLegend() {
+  if (!MO) return "";
+  return `<div class="small mleg">Header up = <b>area counting off</b> (the monitor's sections), not a height sensor · <span class="mk go"></span> unloading on the go · <span class="mk st"></span> stopped · <b>?</b> help</div>`;
+}
+function openHelp() { $("helpcard").innerHTML = helpHtml(); $("rp-help").hidden = false; $("help-x").addEventListener("click", closeHelp); }
+function closeHelp() { $("rp-help").hidden = true; }
+/* the tank's estimate against the flow sensor, per combine (kg; % of the flow sensor's grain) */
+function tankVsFlow(b) {
+  const bal = b.unloaded_kg + b.tank_kg_end - b.tank_kg_start, dU = b.unloaded_kg - b.flow_kg, dB = bal - b.flow_kg;
+  return { bal, dU, dB, pU: b.flow_kg > 0 ? 100 * dU / b.flow_kg : NaN, pB: b.flow_kg > 0 ? 100 * dB / b.flow_kg : NaN };
+}
+/* the check of the auger channel against the unloadings the positions alone find (engine/replay_motion._unloads),
+   written from its numbers: 'the same ones' only when every combine's are the same (found = detected = position) */
+function positionCheckText() {
+  const Q = (MO.checks || {}).position_only || [];
+  if (!AUG_MEASURED || !(MO.geometry || {}).spout || !MO.geometry.spout.measured || !Q.length) return "";
+  const N = Q.map((q) => {
+    const found = q.found !== undefined ? q.found : q.matched;
+    return { c: q.combine, det: q.n_detected, pos: q.n_position, found,
+      missed: q.missed !== undefined ? q.missed : q.n_detected - found, extra: q.extra !== undefined ? q.extra : Math.max(0, q.n_position - found) };
+  }).sort((a, b) => a.c - b.c);
+  const rule = `Found from the positions alone (a cart there for ${fmt(MO.constants.beside_min_s, 2)} s or more), against the unloadings of the unloading channel: `;
+  if (N.every((q) => q.found === q.det && q.det === q.pos && !q.missed && !q.extra))
+    return rule + `the same ones (${N.map((q) => `${q.det} on combine ${q.c}`).join(", ")}).`;
+  return rule + N.map((q) => `combine ${q.c}: ${q.found} of its ${q.det} found, ${q.missed} missed, ${q.extra} extra`).join("; ") +
+    " (the counts are the channel's; an extra one is a cart beside the combine with no unloading then).";
+}
+function helpHtml() {
+  const G = MO.geometry || {}, sp = G.spout || {}, tv = TRK.length ? (TRK[0].cart_vs_display || null) : null;
+  const est = MU.some((u) => Array.prototype.some.call(u.F, (v) => v & F_EST));
+  const Bs = (MO.budgets || []).slice().sort((a, b) => a.combine - b.combine);
+  const doubt = UNL.filter((e) => e.doubts && e.doubts.length);
+  // the tank's estimate against the flow sensor: the combines whose logs have both
+  const plausB = Bs.filter((b) => b.flow_kg !== undefined && b.tank_kg_start !== undefined);
+  const plaus = plausB.map((b) => { const c = C.find((q) => q.num === b.combine) || {}; const q = tankVsFlow(b);
+    return `<tr><td>${b.combine} ${esc(c.name || "")}</td><td>${fmt(b.flow_kg, 2)}</td><td>${fmt(b.tank_kg_start, 2)} → ${fmt(b.tank_kg_end, 2)}</td><td>${fmt(b.unloaded_kg, 2)}</td><td>${b.unloads}</td>` +
+      `<td>${fmt(q.dU, 2)} (${fmt(q.pU, 2)} %)</td><td>${fmt(q.bal, 2)}</td><td>${fmt(q.dB, 2)} (${fmt(q.pB, 2)} %)</td><td>${fmt(b.tank_kg_max, 2)}</td></tr>`; }).join("");
+  const QS = plausB.map(tankVsFlow).filter((q) => q.pB === q.pB), rng = (k) => QS.length ? [Math.min(...QS.map((q) => q[k])), Math.max(...QS.map((q) => q[k]))] : [NaN, NaN];
+  const rU = rng("pU"), rB = rng("pB"), stp = plausB.map((b) => b.tank_kg_step).filter((v) => v > 0);
+  // the start of an unloading: its time, and its day too when the harvest spans more than one day
+  const dayOf = (t) => Math.floor((P.t0 + t) / 86400);
+  const multiDay = HAS_CLOCK && new Set(UNL.concat(NOGRAIN).map((e) => dayOf(e.t0))).size > 1;
+  const startOf = (t) => multiDay ? shortClock(t) : (shortClock(t).split(" · ")[1] || shortClock(t));
+  const cname = (n) => { const c = C.find((q) => q.num === n) || {}; return `${n} ${esc(c.name || "")}`; };
+  const ev = UNL.map((e) =>
+    `<tr><td>${e.k}</td><td>${cname(e.combine)}</td><td>${esc(startOf(e.t0))}</td><td>${e.kind === "go" ? '<span class="mk go"></span> on the go' : '<span class="mk st"></span> stopped'}</td>` +
+      `<td>${msx(e.dur_s)}</td><td>${fmt(100 * e.moving_frac, 2)} %</td><td>${e.tank_pct_before !== undefined ? fmt(e.tank_pct_before, 2) + " → " + fmt(e.tank_pct_after, 2) + " %" : "—"}</td>` +
+      `<td>${e.tank_kg_before !== undefined ? fmt(e.tank_kg_before, 2) + " → " + fmt(e.tank_kg_after, 2) : "—"}</td><td>${e.unloaded_kg !== undefined ? fmt(e.unloaded_kg, 2) : "—"}</td>` +
+      `<td>${e.unloaded_bu !== undefined ? fmt(e.unloaded_bu, 2) : "—"}</td>${CART ? `<td>${e.cart_left_m !== undefined ? fmt(e.cart_left_m, 2) + " / " + fmt(e.cart_fwd_m, 2) : "—"}</td>` : ""}` +
+      `<td>${CART ? (e.waited_for_cart_s !== undefined ? msx(e.waited_for_cart_s) : "") : (e.stood_before_s !== undefined ? msx(e.stood_before_s) : "")}</td></tr>`).join("");
+  const ng = NOGRAIN.map((e) => `<tr><td>${cname(e.combine)}</td><td>${esc(startOf(e.t0))}</td><td>${msx(e.dur_s)}</td>` +
+    `<td>${e.tank_pct_before !== undefined ? fmt(e.tank_pct_before, 2) + " → " + fmt(e.tank_pct_after, 2) + " %" : "—"}</td><td>${e.unloaded_kg !== undefined ? fmt(e.unloaded_kg, 2) : "—"}</td></tr>`).join("");
+  const models = [...new Set(TRK.map((u) => u.model || "not in the file"))].join(", ");
+  const cartL = TRK.length && TRK[0].geom && TRK[0].geom.L_source === "file" ? ", read from its file: " + fmt(TRK[0].geom.L, 2) + " m" : TRK.length ? " (not in its file: a typical cart's " + fmt(cartGeom(TRK[0]).L, 2) + " m)" : "";
+  const tractorPart = !TRK.length ? "" : `<h3>The tractor${TRK.length > 1 ? "s" : ""} taken as the grain cart</h3><ul>
+      <li>A machine of these logs with no grain-flow channel that was in the field while the combines were is taken as the tractor with the grain cart: the logs do not say what it pulls. Its track is its receiver's (measured). It is drawn as an articulated 4WD tractor in John Deere colours whatever its model (in the file: ${esc(models)}): its rear frame, the drawbar and the cart each follow the path behind the part ahead of them, so the cart cuts the corners (computed, with the cart length the display is set up with${cartL}${tv ? `; against the display's own placement of the cart: ${fmt(tv.rms_m, 2)} m rms, ${fmt(tv.p95_m, 2)} m at the 95th percentile` : ""}).</li>
+      <li>The cart's make is not in the logs: it is drawn grey. The grain drawn in the cart is not measured: the cart has no scale in these logs.</li>
+      <li><b>Tractor path</b> (off at first) draws the path the tractor has driven so far, as a thin line. The tractor never adds to the yield or to the cleaning.</li></ul>`;
+  let unl;
+  if (!UNL_KNOWN) {
+    unl = `<h3>Unloading</h3><ul><li><b>Not known from these logs</b>: they have no unloading channel and no tractor with a grain cart, so no unloading is drawn or counted, and the auger is never drawn out.</li></ul>`;
+  } else {
+    const spoutLi = AUG_MEASURED && sp.measured ?
+      `<li>The cart beside the combine: from the two positions (inferred). While the augers ran, the cart's axle was ${fmt(sp.left_m, 2)} m to the left of the combine's centre line (half of the time between ${fmt((sp.left_iqr || [])[0], 2)} and ${fmt((sp.left_iqr || [])[1], 2)} m) and ${fmt(sp.fwd_m, 2)} m ahead of its front axle; the auger is drawn to that spot. ${positionCheckText()}</li>` :
+      AUG_MEASURED ?
+      `<li>No tractor of these logs was beside a combine while its auger ran${TRK.length ? "" : " (no tractor is in them)"}: the cart beside it is not known, and the auger is drawn to a typical spot, ${fmt(sp.left_m, 2)} m to the left and ${fmt(sp.fwd_m, 2)} m ahead of the front axle (not measured).</li>` :
+      `<li>The cart beside the combine: from the two positions (inferred), within ${fmt(MO.constants.beside_lat_m, 2)} m sideways and ${fmt(MO.constants.beside_fwd_m, 2)} m fore and aft of a typical spot ${fmt(sp.left_m, 2)} m to the left and ${fmt(sp.fwd_m, 2)} m ahead of the front axle (not measured: these logs have no unloading channel).</li>`;
+    unl = `<h3>Unloading</h3><ul>
+      <li>${AUG_MEASURED ? `The auger out to the left with the grain falling: while the combine's <b>unloading channel</b> is on (measured: ${esc(MO.auger_source)}). The grain moved is the tank's mass just before the unloading minus its mass 10 s after it (the display's own estimate); in bushels over ${esc(twText())}.` :
+        `An unloading: ${esc(MO.auger_source)}. The auger is not drawn out: these logs have no unloading channel.`}</li>
+      <li><span class="mk go"></span> <b>On the go</b>: the combine moved for at least half of the unloading. <span class="mk st"></span> <b>Stopped</b>: it did not. An orange dot on the timeline: a doubtful case.</li>
+      ${spoutLi}
+      ${CART ? `<li><b>Waited for the cart</b>: before a stopped unloading, the time the combine stood still before the cart came beside it (inferred: it may also have stopped for another reason).</li>` :
+        `<li><b>Stood before the auger came on</b>: before a stopped unloading, the time the combine stood still before its auger came on (no tractor is in these logs, so nothing is said of a cart).</li>`}
+      ${NOGRAIN.length ? `<li><b>Auger on, no grain</b>: ${NOGRAIN.length} time${NOGRAIN.length > 1 ? "s" : ""} an auger ran while the tank's mass did not fall by more than one of its logged steps (listed below). The auger is drawn out then with no grain falling, and the combine's chip and tag say 'Auger on, no grain'; these are not counted as unloadings, nor in Stood${CART ? ", Waited" : ""} or the bushels.</li>` : ""}
+      ${AUG_MEASURED ? `<li>An auger on for less than ${fmt(MO.constants.unload_min_s, 2)} s is no unloading either: it is drawn out with no grain falling and called 'Auger on, no grain'.</li>` : ""}</ul>`;
+  }
+  const numbers = !UNL_KNOWN ? "" : `${unloadTableHtml(true)}
+    <div class="scroll"><table><tr><th>Unloading</th><th>Combine</th><th>Start</th><th>Kind</th><th>${AUG_MEASURED ? "Auger on" : "Cart beside"}</th><th>Moving</th><th>Tank fill</th><th>Tank kg before → after</th><th>kg (tank est.)</th><th>bu (tank est., wet)</th>${CART ? "<th>Cart left / ahead m</th>" : ""}<th>${CART ? "Waited" : "Stood before the auger came on"}</th></tr>${ev}</table></div>
+    ${NOGRAIN.length ? `<div class="small" style="margin-top:8px"><b>Auger on, no grain</b> (not counted)</div><div class="scroll"><table><tr><th>Combine</th><th>Start</th><th>Auger on</th><th>Tank fill</th><th>kg (tank est.)</th></tr>${ng}</table></div>` : ""}`;
+  const tankPart = !UNL_KNOWN || !plausB.length ? "" : `<h3>The tank's own estimate against the flow sensor</h3>
+    <div class="scroll"><table><tr><th>Combine</th><th>Grain harvested kg (flow sensor)</th><th>Tank kg first → last</th><th>Unloaded kg (tank)</th><th>Unloadings</th><th>Unloaded − flow kg</th><th>Tank balance kg (unloaded + last − first)</th><th>Balance − flow kg</th><th>Fullest tank kg</th></tr>${plaus}</table></div>
+    <div class="small">Measured: the tank's grain mass before and after each unloading, as the combine's display estimates it${stp.length ? ` (it changes in steps of ${fmt(Math.min(...stp), 2)} kg)` : ""}. Against the grain of the flow sensor, the unloaded mass differs by ${fmt(rU[0], 2)} % to ${fmt(rU[1], 2)} %; counting the tank's mass at its first and last sample of the day as well (the balance), by ${fmt(rB[0], 2)} % to ${fmt(rB[1], 2)} %. The two are separate estimates of the display; neither is a weighed load.</div>`;
+  const notes = MO.notes || [];
+  return `<button class="btn x" id="help-x" title="Close (Esc)" aria-label="Close">✕</button>
+    <h2 id="help-t">What the drawings mean</h2>
+    <div class="zsub">Measured: read from the machines' own logs. Inferred: worked out from them, with the rule said.</div>
+    <h3>The combines</h3><ul>
+      <li><b>Every logged position</b>, five times a second${MO.draw_step > 1 ? ` (drawn here every ${fmt(MO.draw_step * MO.dt, 2)} s to keep the file light: the numbers use every position)` : ""}, the turns at the headlands and the times with the header up included (measured). The heading is the combine's own, as its display logged it: the cutter bar it places on the map is square to it. A combine steers with its rear wheels, so it is drawn turning about its front axle: the header follows the path and the tail swings out (the drawing's rule, found on John Deere X9 logs when the replay was built: of all the points on the machine's centre line, the front axle moved with the least side slip; it is not measured again on this file).</li>
+      <li><b>Header down</b>: drawn solid, the reel turning; the swath is painted. <b>Header up</b>: drawn faded with a dashed outline and its shadow off the ground; nothing is painted. This is <b>area counting off</b> from the monitor (every section off), not a header-height sensor: the header may be up or the operator may have stopped the recording.</li>
+      <li><b>Reversing</b>: the machine backs up still facing the way it faced (from its display's heading against its movement).</li>
+      <li><b>Stopped</b>: held still (no GPS jitter is drawn).</li>
+      <li><b>No log</b>: the display logged no position for more than ${fmt(MO.constants.gap_s, 2)} s and the machine was within ${fmt(MO.constants.hold_m, 2)} m of the same place at both ends: it is drawn faint where it was last logged, labelled 'no log', and its lane on the timeline is a dotted line. It is no record: it is not counted as stopped, moving, harvesting or unloading.</li>
+      <li>${est ? `A <b>dashed</b> path: a stretch of up to ${fmt(MO.constants.est_max_s, 2)} s the log has no positions for while the machine moved more than ${fmt(MO.constants.hold_m, 2)} m, drawn as an estimated smooth curve. The machine is drawn faint and labelled 'no log, estimated path': its header state, speed and tank are not known, and the time is counted as no log, as above.` : "No stretch of this field lacks positions: no path here is estimated."}</li>
+      ${C.some((c) => c.mo && c.mo.TT) ? "<li>The grain in the tank: the tank's fill as the display logged it (its own estimate).</li>" : ""}
+      <li><b>The tyres</b>: the tread on top of each tyre moves with the distance that wheel rolled, forwards when the machine moves forwards, backwards when it backs up, still when it stands (computed from the logged positions and headings: in a turn the outer wheels roll farther than the inner ones; the combine's rear wheels are steered by the turn and roll their own arcs${TRK.length ? "; the tractor's eight wheels and the cart's two follow their own frames" : ""}). At fast playback the tread is drawn smeared, as a camera would see it, so it does not flicker.</li>
+      <li><b>The panel with the header up</b>: no reading is logged while the area counting is off, so the yield and the moisture show a dash; the speed is the ground speed from the 5 Hz positions (negative when backing up).</li>
+      <li>A combine with a reading at a time its logs give no position for is drawn from its readings, as without the logs.</li></ul>
+    ${tractorPart}
+    ${unl}
+    <h3>The numbers</h3>
+    <div class="small">Every value has two decimals and its unit (yields, moisture, speeds, widths, distances, masses, times, shares); counts are whole numbers.</div>
+    ${numbers}
+    ${tankPart}
+    ${doubt.length ? `<h3>Doubtful cases</h3><ul>${doubt.map((e) => `<li>Unloading ${e.k} (combine ${e.combine}, ${esc(shortClock(e.t0))}): ${e.doubts.map(esc).join("; ")}.</li>`).join("")}</ul>` : ""}
+    <h3>Not shown</h3><ul>${notes.length ? notes.map((n) => `<li>${esc(n)}</li>`).join("") : "<li>Nothing of these logs is left out.</li>"}</ul>`;
+}
+
 function esc(s) { return String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])); }
 function buildLegend() {
   const el = $("legend"), m = S.mode;
   if (HAS_Z && (m === "zone" || S.view === "zones")) {
     let extra = "";
     if (m !== "zone") { buildLegendOf(el, m); extra = `<div style="margin-top:8px">${el.innerHTML}</div>`; }
-    el.innerHTML = zoneLegend() + extra + editLegend();
+    el.innerHTML = zoneLegend() + extra + editLegend() + motionLegend();
     return;
   }
   buildLegendOf(el, m);
-  el.insertAdjacentHTML("beforeend", editLegend());
+  el.insertAdjacentHTML("beforeend", editLegend() + motionLegend());
 }
 function buildLegendOf(el, m) {
   if (SCALES[m]) {
     const sc = SCALES[m], unit = P.units[m];
     el.innerHTML = `<div class="lt">${m === "yield" ? "Dry yield" : m === "moisture" ? "Moisture" : "Speed"} <span style="font-weight:500;color:var(--muted)">· ${unit}</span></div>
       <div class="ramp" style="background:linear-gradient(90deg,${sc.stops.join(",")})"></div>
-      <div class="ramp-l"><span>${fmt(sc.lo, m === "yield" ? 2 : 1)}</span><span>2nd to 98th percentile</span><span>${fmt(sc.hi, m === "yield" ? 2 : 1)}</span></div>` +
+      <div class="ramp-l"><span>${fmt(sc.lo, 2)} ${esc(unit)}</span><span>2nd to 98th percentile</span><span>${fmt(sc.hi, 2)} ${esc(unit)}</span></div>` +
       (KIND === "clean" ? `<div class="lchips" style="margin-top:7px"><div class="lchip"><span class="swatch" style="background:${GREY}"></span>Removed by the cleaning</div></div>` : "");
   } else if (m === "combine") {
     el.innerHTML = `<div class="lt">Combine</div><div class="lchips">` + C.map((c) => `<div class="lchip"><span class="swatch" style="background:${c.color}"></span>${c.num} · ${esc(c.name)}<em>${fmt(c.n, 0)}</em></div>`).join("") + "</div>";
@@ -1709,15 +2498,31 @@ function uiTick(now) {
     const state = !m.show ? ["wait", "Waiting"] : m.done ? ["done", "Done"] : m.working ? ["work", "Working"] : ["idle", "Idle"];
     st.className = "state " + state[0]; st.textContent = state[1];
     const j = Math.max(0, i), ok = i >= 0;
-    $("y" + c.num).textContent = ok ? fmt(c.y[j], 2) : "—"; $("m" + c.num).textContent = ok ? fmt(c.m[j], 1) : "—"; $("s" + c.num).textContent = ok ? fmt(c.s[j], 1) : "—";
-    $("a" + c.num).textContent = `${fmt(c.cumA[i + 1], 1)} ac · ${fmt(c.cumB[i + 1], 0)} bu`;
+    // a combine with its motion, not recording (area counting off): no reading now, so no yield or moisture; the
+    // speed from its 5 Hz positions (backing up: negative). Recording again: the readings' values (panelVals)
+    const mo = !!c.mo && !m.fb;                     // fb: drawn from its readings now (machineState)
+    const V = panelVals(mo, m, ok ? c.y[j] : NaN, ok ? c.m[j] : NaN, ok ? c.s[j] : NaN,
+      mo && m.show && !m.left && !m.nolog && !m.est ? groundSpeed(c.mo, S.t) * MS_MPH : NaN);
+    $("y" + c.num).textContent = V.y; $("m" + c.num).textContent = V.m; $("s" + c.num).textContent = V.s;
+    if (V.tag) {
+      const vt = $("vt" + c.num);
+      vt.textContent = V.tag; vt.className = "vt" + (V.cls ? " " + V.cls : "");
+      $("vx" + c.num).textContent = V.note;
+    }
+    if (c.mo) $("vn" + c.num).hidden = !V.tag;
+    $("a" + c.num).textContent = `${fmt(c.cumA[i + 1], 2)} ac · ${fmt(c.cumB[i + 1], 2)} bu`;
+    if (mo) motionUi(c, m);
+    else if (c.mo && m.fb && c.mo.TT) {           // drawn from its readings now: the tank's fill is not known, never frozen
+      $("tk" + c.num).style.width = "0%"; $("tkv" + c.num).textContent = "—";
+    }
   }
   const pct = ATOT > 0 ? 100 * A / ATOT : 0;
-  $("pct").textContent = fmt(pct, 1) + " %";
+  $("pct").textContent = fmt(pct, 2) + " %";
   $("progbar").style.width = pct.toFixed(2) + "%";
   $("sofar-t").textContent = KIND === "clean" ? "So far (kept readings)" : "So far";
   $("tot").innerHTML = `<div class="val"><b>${fmt(A, 2)}</b><span>acres harvested</span></div><div class="val"><b>${fmt(B, 2)}</b><span>bushels (dry)</span></div>` +
-    `<div class="val" title="Area-weighted: the bushels harvested so far over the acres harvested so far (the report's mean of the cleaned map is a plain mean of the readings, so the two can differ, more with narrowed or short strips)"><b>${A > 0 ? fmt(B / A, 2) : "—"}</b><span>bu/ac so far<br>(area-weighted)</span></div><div class="val"><b>${fmt(pct, 1)} %</b><span>of the harvest</span></div>`;
+    `<div class="val" title="Area-weighted: the bushels harvested so far over the acres harvested so far (the report's mean of the cleaned map is a plain mean of the readings, so the two can differ, more with narrowed or short strips)"><b>${A > 0 ? fmt(B / A, 2) : "—"}</b><span>bu/ac so far<br>(area-weighted)</span></div><div class="val"><b>${fmt(pct, 2)} %</b><span>of the harvest</span></div>`;
+  for (const u of TRK) tractorUi(u);
   if (HAS_Z) updateZones();
   if (!S.benched) $("rp-stats").textContent = JSON.stringify(stats);
 }
@@ -1729,7 +2534,7 @@ function finalZones() { return HAS_Z ? ZM.stats[zoneVersion()].zones : []; }
 function zSwatch(z) { return `<span class="zsw" style="background:${esc(z.colour)}"></span>`; }
 function zoneLegend() {
   return `<div class="lt">Management zones <span style="font-weight:500;color:var(--muted)">· ${esc(ZM.column)}</span></div><div class="lzchips">` +
-    ZCLS.map((z) => `<div class="lchip" title="${esc(z.name)}: ${fmt(z.map_ac, 1)} ac in the zone map"><span class="swatch" style="background:${esc(z.colour)}"></span>${esc(z.name)}</div>`).join("") +
+    ZCLS.map((z) => `<div class="lchip" title="${esc(z.name)}: ${fmt(z.map_ac, 2)} ac in the zone map"><span class="swatch" style="background:${esc(z.colour)}"></span>${esc(z.name)}</div>`).join("") +
     (S.mode === "zone" && !S.zborder ? `<div class="lchip" title="Readings closer to a zone border than half their swath width: left out of the zone numbers"><span class="swatch" style="background:${Z_BORDER}"></span>on a border, left out</div>` : "") + "</div>";
 }
 function hasOutside() { return HAS_Z && ZM.stats.all.zones[ZK] && ZM.stats.all.zones[ZK].n > 0; }
@@ -1744,7 +2549,7 @@ function buildZonePanel() {
     return `<div class="zrow${out ? " outz" : ""}" title="${esc(z.name)}"><div class="ztop">${zSwatch(z)}<span class="zname">${esc(out ? "Outside the zones" : z.name)}</span>
       <span class="zbadges" id="zbg${k}"></span><span class="zy"><b id="zy${k}">—</b> bu/ac</span></div>` +
       (out ? "" : `<div class="zbar" title="Share of the zone's map area harvested"><i id="zp${k}" style="background:${esc(z.colour)}"></i></div>`) +
-      `<div class="zfoot"><span id="za${k}">0.0 ac</span><span id="zbu${k}">0 bu</span></div></div>`;
+      `<div class="zfoot"><span id="za${k}">0.00 ac</span><span id="zbu${k}">0.00 bu</span></div></div>`;
   }).join("");
   setChip("t-zbd", S.zborder);
 }
@@ -1792,8 +2597,8 @@ function updateZones() {
   for (const k of ks) {
     const r = R[k], z = zoneOf(k);
     $("zy" + k).textContent = zfmt(r.yield, 2);
-    $("za" + k).textContent = k < ZK ? `${fmt(r.A, 1)} of ${fmt(z.map_ac, 1)} ac` : `${fmt(r.A, 1)} ac`;
-    $("zbu" + k).textContent = `${fmt(r.B, 0)} bu · ${fmt(r.n, 0)} rdg`;
+    $("za" + k).textContent = k < ZK ? `${fmt(r.A, 2)} of ${fmt(z.map_ac, 2)} ac` : `${fmt(r.A, 2)} ac`;
+    $("zbu" + k).textContent = `${fmt(r.B, 2)} bu · ${fmt(r.n, 0)} rdg`;
     if (k < ZK) $("zp" + k).style.width = (z.map_ac > 0 ? Math.min(100, 100 * r.A / z.map_ac) : 0).toFixed(1) + "%";
     $("zbg" + k).innerHTML = (here[k] || []).map((c) => `<span class="num" style="background:${esc(c.color)}" title="${esc(c.name)} is harvesting here">${c.num}</span>`).join("");
   }
@@ -1810,12 +2615,12 @@ function openZoneCard() {
   const rows = Z.filter((r) => r.zone < ZK || r.n > 0).map((r) => {
     const out = r.zone === ZK, z = zoneOf(r.zone);
     return `<tr${out ? ' class="outz"' : ""}><td>${zSwatch(z)} ${esc(out ? "Outside the zones" : z.name)}</td><td><b>${zfmt(r.yield, 2)}</b></td><td>${zfmt(r.sd, 2)}</td>` +
-      `<td>${fmt(r.acres, 1)}${out ? "" : ` <span style="color:var(--muted)">of ${fmt(r.map_ac, 1)}</span>`}</td><td>${fmt(r.bu, 0)}</td><td>${fmt(r.n, 0)}</td>` +
+      `<td>${fmt(r.acres, 2)}${out ? "" : ` <span style="color:var(--muted)">of ${fmt(r.map_ac, 2)}</span>`}</td><td>${fmt(r.bu, 2)}</td><td>${fmt(r.n, 0)}</td>` +
       `<td>${ver === "interior" ? fmt(r.n_border || 0, 0) : "—"}</td></tr>`;
   }).join("");
   const eta = AG.eta2;
   const etaTxt = eta === null || eta === undefined ? "Not enough interior readings with a yield to say how much of the yield variation the zones account for." :
-    `The management zones account for <b>${fmt(100 * eta, 0)} %</b> of the yield variation between readings <span style="color:var(--muted)">(eta squared ${fmt(eta, 3)}: the between-zone share of the area-weighted variance of ${fmt(AG.n, 0)} interior readings)</span>.`;
+    `The management zones account for <b>${fmt(100 * eta, 2)} %</b> of the yield variation between readings <span style="color:var(--muted)">(eta squared ${fmt(eta, 3)}: the between-zone share of the area-weighted variance of ${fmt(AG.n, 0)} interior readings)</span>.`;
   const nm = (l) => esc(ZM.numeric ? "Zone " + l : l);
   const own = (AG.order_own || []).map(nm), byY = (AG.order_by_yield || []).map(nm);
   let verdict = "";
@@ -1844,7 +2649,7 @@ function openZoneCard() {
   const cautions = [
     raw ? "Raw readings, not cleaned: every reading as imported, the ones a cleaning would remove included." :
       `Cleaned readings: the ${fmt(P.totals.kept, 0)} readings the cleaning kept (the ${fmt(rem, 0)} it removed are not counted).`,
-    ver === "interior" ? `${fmt(nbAll, 0)} border readings left out: readings closer to a zone border than half their swath width (${fmt(ZM.border_default_m, 0)} m when the width is missing).` :
+    ver === "interior" ? `${fmt(nbAll, 0)} border readings left out: readings closer to a zone border than half their swath width (${fmt(ZM.border_default_m, 2)} m when the width is missing).` :
       `Border readings counted: the ${fmt(nbAll, 0)} readings closer to a zone border than half their swath width are in.`,
     "The grain flow delay blurs the yield across a border along the pass: grain cut before a border is still logged after it.",
     (C.length > 1 ? "Combines whose monitors read apart move a zone's yield towards the combine that harvested most of it: compare the order inside each combine." : null),
@@ -1900,8 +2705,9 @@ function followTarget(m, z) {
 function setFollow(k) {
   S.follow = k; $("follow").value = String(k);
   C.forEach((c) => $("cmb" + c.num).classList.toggle("followed", c.num === k));
+  TRK.forEach((u) => { const e = $("trk" + u.num); if (e) e.classList.toggle("followed", 100 + u.num === k); });
   if (k > 0) {
-    const c = C[k - 1], m = machineState(c, S.t);
+    const m = k > 100 ? tractorState(TRK[k - 101], S.t) : machineState(C[k - 1], S.t);
     if (m.show) { const z = Math.max(S.z, 18.6), [x, y] = followTarget(m, z); flyTo(x, y, z, 650); }
   }
   wake();
@@ -1921,6 +2727,7 @@ $("coloursel").addEventListener("change", (e) => setMode(e.target.value));
 {
   const f = $("follow"); const o0 = document.createElement("option"); o0.value = "0"; o0.textContent = "Follow: none"; f.appendChild(o0);
   C.forEach((c) => { const o = document.createElement("option"); o.value = String(c.num); o.textContent = `Follow ${c.num} · ${c.name}`; f.appendChild(o); });
+  TRK.forEach((u) => { const o = document.createElement("option"); o.value = String(100 + u.num); o.textContent = `Follow T${TRK.length > 1 ? u.num : ""} · ${u.name} (tractor)`; f.appendChild(o); });
   f.addEventListener("change", (e) => setFollow(+e.target.value));
 }
 $("b-play").addEventListener("click", (ev) => { if (ev.detail === 0 && spaceDown) return; togglePlay(); });
@@ -1981,6 +2788,16 @@ if (HAS_Z) {
   });
 }
 $("b-fit").addEventListener("click", () => { setFollow(0); fit(true); });
+if (MO) {
+  $("b-help").hidden = false;
+  $("b-help").innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 1c0 1.8-2.5 2.2-2.5 3.9"/><path d="M12 17.2h.01"/></svg>';
+  $("b-help").addEventListener("click", () => openHelp());
+  $("rp-help").addEventListener("click", (ev) => { if (ev.target === $("rp-help")) closeHelp(); });
+}
+if (TRK.length) {
+  $("t-tpath").hidden = false;
+  $("t-tpath").addEventListener("click", () => { S.tpath = !S.tpath; setChip("t-tpath", S.tpath); S.dirty = true; wake(); });
+}
 $("t-idle").addEventListener("click", () => { S.skipIdle = !S.skipIdle; setChip("t-idle", S.skipIdle); buildSegs(); wake(); });
 $("t-ahead").addEventListener("click", () => { S.ahead = !S.ahead; setChip("t-ahead", S.ahead); L.ahead.ok = false; S.dirty = true; wake(); });
 $("b-panel").addEventListener("click", () => {
@@ -2069,7 +2886,7 @@ const COL_RM = "#C2185B", COL_KP = "#0B63CE", COL_MV = "#E8590C";
 for (const c of C) {
   const d = c.data, n = c.n;
   const dq = (k, sc) => { if (!d[k]) return null; const v = decode(d[k], n); for (let i = 0; i < n; i++) v[i] = v[i] < 0 ? NaN : v[i] * sc; return v; };
-  c.yf = dq("yf", YQ); c.sf = dq("sf", 0.01); c.wl = dq("wl", 0.01);
+  c.yf = dq("yf", YQ); c.sf = dq("sf", 0.01); c.wl = dq("wl", WDQ);
   c.e = d.e ? decode(d.e, n) : null;
   c.sp = d.sp ? decode(d.sp, n) : null; c.ss = d.ss ? decode(d.ss, n) : null;   // the small area: polygon, share (0.1 %)
 }
@@ -2350,18 +3167,18 @@ function cardHtml(c, i) {
   const rows = [];
   rows.push(`<div class="ch"><span class="num" style="background:${c.color}">${c.num}</span><b>${esc(c.name)}</b><span class="ct">${HAS_CLOCK ? esc(cp.date) + " · " : ""}${esc(cp.time)}</span></div>`);
   const yl = KIND === "clean" ? limTxt(c, "yield") : "", ml = KIND === "clean" ? limTxt(c, "moisture") : "", sl = KIND === "clean" ? limTxt(c, "speed") : "";
-  rows.push(`<div class="cr"><span>Dry yield</span><span><b>${fmt(yv, 2)}</b> bu/ac${c.yf && Math.abs(c.yf[i] - c.y[i]) > 0.005 ? ` <i>(as filtered; logged ${fmt(c.y[i], 2)})</i>` : ""}${KIND === "clean" ? outTxt(c, i, yv, "yield") : ""} ${yl}</span></div>`);
+  rows.push(`<div class="cr"><span>Dry yield</span><span><b>${fmt(yv, 2)}</b> bu/ac${c.yf && Math.abs(c.yf[i] - c.y[i]) > 0.005 ? ` <i>(as filtered; logged ${fmt(c.y[i], 2)} bu/ac)</i>` : ""}${KIND === "clean" ? outTxt(c, i, yv, "yield") : ""} ${yl}</span></div>`);
   rows.push(`<div class="cr"><span>Moisture</span><span><b>${fmt(c.m[i], 2)}</b> %${KIND === "clean" ? outTxt(c, i, c.m[i], "moisture") : ""} ${ml}</span></div>`);
-  rows.push(`<div class="cr"><span>Speed</span><span><b>${fmt(sv, 2)}</b> mph${c.sf && Math.abs(c.sf[i] - c.s[i]) > 0.005 ? ` <i>(after the swath step; logged ${fmt(c.s[i], 2)})</i>` : ""}${KIND === "clean" ? outTxt(c, i, sv, "speed") : ""} ${sl}</span></div>`);
-  rows.push(`<div class="cr"><span>Swath width</span><span><b>${fmt(ft(c.w[i]), 1)}</b> ft${c.wl && Math.abs(c.wl[i] - c.w[i]) > 0.005 ? ` <i>(logged ${fmt(ft(c.wl[i]), 1)})</i>` : ""} · distance <b>${fmt(ft(c.dist[i]), 1)}</b> ft</span></div>`);
+  rows.push(`<div class="cr"><span>Speed</span><span><b>${fmt(sv, 2)}</b> mph${c.sf && Math.abs(c.sf[i] - c.s[i]) > 0.005 ? ` <i>(after the swath step; logged ${fmt(c.s[i], 2)} mph)</i>` : ""}${KIND === "clean" ? outTxt(c, i, sv, "speed") : ""} ${sl}</span></div>`);
+  rows.push(`<div class="cr"><span>Swath width</span><span><b>${fmt(ft(c.w[i]), 2)}</b> ft${c.wl && Math.abs(c.wl[i] - c.w[i]) > 0.005 ? ` <i>(logged ${fmt(ft(c.wl[i]), 2)} ft)</i>` : ""} · distance <b>${fmt(ft(c.dist[i]), 2)}</b> ft</span></div>`);
   if (HAS_Z && c.zb) { const z = zoneOf(c.zb[i] >> 1); rows.push(`<div class="cr"><span>Zone</span><span>${zSwatch(z)} ${esc(z.label)}${c.zb[i] & 1 ? " (on a border)" : ""}</span></div>`); }
   if (SA && c.sp && c.sp[i] > 0) {
     const pg = SA.polygons[c.sp[i] - 1], sh = c.ss ? c.ss[i] / 10 : null;
     // grain / ground (the small area's figure since 0.3.7): the share of the strip as logged inside the line and the
     // polygon's grain / ground; a small area of 0.3.6: the share the cleaned map average counted
     if (pg) rows.push(SA.method === "ground"
-      ? `<div class="cr"><span>Small area</span><span><b>${esc(pg.name)}</b>${sh !== null ? ` · ${fmt(sh, 1)} % of its strip inside` : ""} · grain / ground <b>${fmt(pg.dry_yield_bu_ac, 2)}</b> bu/ac</span></div>`
-      : `<div class="cr"><span>Small area</span><span><b>${esc(pg.name)}</b>${sh !== null ? ` · ${fmt(sh, 1)} % of its strip counted` : ""}</span></div>`);
+      ? `<div class="cr"><span>Small area</span><span><b>${esc(pg.name)}</b>${sh !== null ? ` · ${fmt(sh, 2)} % of its strip inside` : ""} · grain / ground <b>${fmt(pg.dry_yield_bu_ac, 2)}</b> bu/ac</span></div>`
+      : `<div class="cr"><span>Small area</span><span><b>${esc(pg.name)}</b>${sh !== null ? ` · ${fmt(sh, 2)} % of its strip counted` : ""}</span></div>`);
   }
   if (KIND === "clean" || IMP_ED) {
     rows.push(`<div class="cr"><span>State</span><span>${stateText(c, i)}</span></div>`);
@@ -2494,6 +3311,8 @@ window.addEventListener("keydown", (ev) => {
   const k = ev.key;
   if (k === "Enter" && ev.target && ev.target.tagName === "BUTTON") return;   // Enter: the focused button acts
   if (k === "Escape" && HAS_Z && !$("rp-zcard").hidden) { closeZoneCard(); return; }
+  if (k === "Escape" && !$("rp-help").hidden) { closeHelp(); return; }
+  if ((k === "h" || k === "H" || k === "?") && MO) { if ($("rp-help").hidden) openHelp(); else closeHelp(); return; }
   if (k === " ") { ev.preventDefault(); if (!ev.repeat) togglePlay(); }
   else if (k === "ArrowLeft") { ev.preventDefault(); step(-1); }
   else if (k === "ArrowRight") { ev.preventDefault(); step(1); }
@@ -2566,6 +3385,7 @@ S.panel = H.panel !== undefined ? H.panel !== "0" : !narrow;
 $("panel").hidden = !S.panel; $("b-panel").classList.toggle("on", S.panel);
 S.skipIdle = H.idle !== undefined ? H.idle !== "0" : true; setChip("t-idle", S.skipIdle); buildSegs();
 S.ahead = H.ahead === "1"; setChip("t-ahead", S.ahead);
+S.tpath = H.tpath === "1"; if (TRK.length) setChip("t-tpath", S.tpath);
 setSpeed(H.speed ? (H.speed === "min" ? "min" : +H.speed) : 60);
 if (HAS_Z) {
   S.zborders = H.zb === "1"; setChip("t-zb", S.zborders); S.zborder = H.zbd === "1"; setChip("t-zbd", S.zborder);
@@ -2576,7 +3396,10 @@ resize(); fit(false);
 if (H.z) { S.z = Math.max(3, Math.min(23, +H.z)); }
 if (H.lat && H.lon) { S.cx = mx(+H.lon); S.cy = my(+H.lat); }
 if (H.at !== undefined) seek(+H.at); else if (H.t !== undefined) seek(uToT(Math.max(0, Math.min(1, +H.t)))); else seek(0);
-if (H.f && +H.f > 0 && +H.f <= C.length) {
+if (H.f && +H.f > 100 && +H.f - 100 <= TRK.length) {
+  S.follow = +H.f; $("follow").value = H.f; const tm = tractorState(TRK[S.follow - 101], S.t);
+  if (tm.show) { if (!H.z) S.z = 18.6; const [x, y] = followTarget(tm); S.cx = x; S.cy = y; }
+} else if (H.f && +H.f > 0 && +H.f <= C.length) {
   S.follow = +H.f; $("follow").value = H.f; C.forEach((c) => $("cmb" + c.num).classList.toggle("followed", c.num === S.follow));
   const m = machineState(C[S.follow - 1], S.t);
   if (m.show) { if (!H.z) S.z = 18.6; const [x, y] = followTarget(m); S.cx = x; S.cy = y; }
@@ -2586,18 +3409,24 @@ if (S.playing && H.stop) {          // #play=1&stop=2: play for 2 s, then hold t
   setTimeout(() => { S.playing = false; S.frozen = true; setPlayIcon(); S.dirty = true; wake(); }, +H.stop * 1000);
 }
 if (H.bench) {
-  try { bench(+H.bench || 300, H.t !== undefined ? +H.t : 0.05, H.f ? +H.f : 0); }
+  try { bench(+H.bench || 300, H.t !== undefined ? +H.t : 0.05, H.f ? +H.f : 0, H.bspeed ? +H.bspeed : 0, H.bz ? +H.bz : 0); }
   catch (e) { S.playing = false; S.benched = true; $("rp-stats").textContent = "bench error: " + e.message + " | " + (e.stack || ""); $("rp-stats").style.display = "block"; }
 }
 if (HAS_Z && H.card === "1") openZoneCard();
+if (MO && H.help === "1") openHelp();
 if (HAS_Z && H.zcheck) zoneCheck();
 if (H.gallery) { S.gallery = true; S.galleryAnim = H.anim !== "0"; root.classList.add("gallery"); }
 S.dirty = true; wake();
 
 /* a measured run for the tests and the report: n frames at 1200x (rendering only, no waiting) */
-function bench(n, u, follow) {
-  const sp = S.speed; S.speed = 1200; S.playing = true; S.bench = true; resize(); fit(false); seek(uToT(u));
-  if (follow) { S.follow = follow; S.z = 18.6; }
+function bench(n, u, follow, speed, z) {
+  // #bench=300&t=0.3&f=1&bspeed=1&bz=21: 300 frames from 30 % of the timeline, following combine 1, at 1x, zoom 21
+  const sp = S.speed; S.speed = speed || 1200; S.playing = true; S.bench = true; resize(); fit(false); seek(uToT(u));
+  if (follow) {
+    S.follow = follow; S.z = z || 18.6;
+    const m = follow > 100 ? tractorState(TRK[follow - 101], S.t) : machineState(C[follow - 1], S.t);
+    if (m.show) { const [x, y] = followTarget(m); S.cx = x; S.cy = y; }
+  } else if (z) S.z = z;
   const tStart = performance.now(); let worst = 0, sum = 0; const per = [];
   for (let k = 0; k < n; k++) { const a = performance.now(); lastFrame = a - 1000 / 60; raf = 0; frame(a); const ms = performance.now() - a; per.push(ms); sum += ms; worst = Math.max(worst, ms); }
   cancelAnimationFrame(raf); raf = 0; chaff.length = 0;
@@ -2605,7 +3434,7 @@ function bench(n, u, follow) {
   const r0 = performance.now(); S.groundDirty = true; paintGround(); const full = performance.now() - r0;
   $("rp-stats").textContent = JSON.stringify({ bench: n, readings: stats.n, mean_ms: +(sum / n).toFixed(2), p50_ms: +per[Math.floor(n / 2)].toFixed(2),
     p95_ms: +per[Math.floor(n * 0.95)].toFixed(2), max_ms: +worst.toFixed(2), full_ground_repaint_ms: +full.toFixed(1), total_ms: +(performance.now() - tStart).toFixed(0),
-    from_u: u, played_to: clockParts(S.t).time, follow: follow || 0, W: S.W, H: S.H, dpr: DPR,
+    from_u: u, played_to: clockParts(S.t).time, follow: follow || 0, speed: S.speed, z: S.z, W: S.W, H: S.H, dpr: DPR,
     painted: C.reduce((a, c) => a + c.idx + 1, 0) });
   $("rp-stats").style.display = "block"; S.benched = true; console.log("BENCH end", $("rp-stats").textContent);
   S.speed = sp; S.playing = false; setPlayIcon();
@@ -2673,7 +3502,7 @@ function zoneCheck() {
   console.log("ZCHECK", JSON.stringify(out));
 }
 
-window.__replay = { S, C, P, stats, seek, setMode, setFollow, fit, bench, setView, zoneRun, openZoneCard, zoomStep, togglePlay,
+window.__replay = { S, C, P, MU, TRK, UNL, poseAt, machineState, tractorState, panelVals, uiTick, openHelp, closeHelp, stats, rollCombine, rollTractor, groundSpeed, LABELS, atT, tToU, uToT, seek, setMode, setFollow, fit, bench, setView, zoneRun, openZoneCard, zoomStep, togglePlay,
   edit: { set: setEdit, click: (num, i) => markClick(C[num - 1], i), box: (x0, y0, x1, y1) => inBox(x0, y0, x1, y1), apply: boxApply, menu: boxMenu,
     marks: marksOut, undo, clear: clearMarks, reprocess, hit: hitAt, card: (num, i) => cardHtml(C[num - 1], i),
     show: showCard, posted: E.posted, on: () => E.on, ok: EDIT_OK, centre: (num, i) => { const c = C[num - 1], [x, y] = centreOf(c, i), sc = scaleAt(S.z); return [(x - S.cx) * sc + S.W / 2, (S.cy - y) * sc + S.H / 2]; } },

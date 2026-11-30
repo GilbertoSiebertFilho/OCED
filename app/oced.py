@@ -3654,6 +3654,15 @@ def _raw_root(D: dict, S0: dict | None = None) -> str | None:
     return ew.input_root({"source": S0 or {}, "report": D.get("report")}, ss.workdir)
 
 
+def _motion_source(D: dict) -> tuple | None:
+    """(raw format, input folder, unit ids) of a decoded file, for the machines' motion of its replays
+    (replay_view.motion_source reads John Deere .jdl logs only); None for a point export."""
+    S0 = default_of(D).get("source") if isinstance(default_of(D).get("source"), dict) else D.get("source")
+    if not isinstance(S0, dict) or S0.get("kind") != "decoded":
+        return None
+    return S0.get("format"), _raw_root(D, S0), list(S0.get("unit_ids") or [])
+
+
 def _tree_sig(root: str):
     """A cheap signature of everything under a folder: (number of files, their total size, the newest modification
     time), from one walk; a file deleted, added or changed anywhere below it changes it."""
@@ -7800,12 +7809,19 @@ SA_MAP_MAX = 6000                # at most this many readings drawn (the counted
 # the strips of the map (0.4.0: the general map's strips, strips_layer, on its colour scale of the dry yield): a kept
 # reading's whole strip in its yield's colour, faint (SA_STRIP_ALPHA), the part inside the line strong (rgba_of's,
 # without an outline, as the general map); a reading the cleaning removed in orange, one removed by hand (Edit points)
-# in purple, one the import left out in blue, outlined so, as before
+# in purple, one the import left out in blue, outlined so, as before. 0.4.2: a reading the cleaning removed whose strip
+# reaches into a polygon (inside the plot's line) in the grey the harvest replay paints a removed reading with
+# (engine/replay_player.html const GREY, engine.replay.player_grey; a test keeps them equal), its whole strip and the
+# part inside the line, as Play the harvest shows it; one removed outside every polygon stays outlined in orange
 SA_YIELD = "Yld_Vol_Dr"          # the column whose label, unit and colour map (ATTR_INFO) the map takes: the dry yield
 SA_STRIP_ALPHA = 90
-SA_FILL = {"removed": [245, 166, 35, 120], "hand": [171, 71, 188, 130], "left_out": [0, 156, 222, 110]}
+SA_GREY = "#5E6B79"              # the replay's grey of a removed reading (replay_player.html GREY)
+SA_GREY_RGB = [int(SA_GREY[1:3], 16), int(SA_GREY[3:5], 16), int(SA_GREY[5:7], 16)]
+SA_FILL = {"removed": [245, 166, 35, 120], "hand": [171, 71, 188, 130], "left_out": [0, 156, 222, 110],
+           "removed_in": SA_GREY_RGB + [150]}
 SA_LINE = {"removed": [245, 166, 35, 230], "hand": [171, 71, 188, 235], "left_out": [0, 156, 222, 230],
-           "": [0, 0, 0, 0]}
+           "removed_in": SA_GREY_RGB + [235], "": [0, 0, 0, 0]}
+SA_PART_GREY = SA_GREY_RGB + [220]   # the part inside the line of a reading the cleaning removed (rgba_of's alpha)
 
 
 def small_area_files(tag: str, source) -> str:
@@ -7989,6 +8005,146 @@ def _sa_remove(tag: str):
     save_current(quiet=True)
 
 
+SA_FT2_PER_AC = 43560.0
+SA_NO_SPEED = {"left_out": "(not in the decoded reading)",
+               "flagged": "(not available: the replay's card of the reading could not be made)"}
+
+
+def sa_replay_cards(flagged_zip: str, rows) -> dict:
+    """The replay's card of each of these rows of the flagged file (engine.replay.reading_cards, with the cleaning
+    record beside the file for the 3-sigma limits and the step names) and the head of a card for a reading that is not
+    in it (engine.replay.card_heads: the player's number, colour and name of each combine, whether it writes a clock):
+    {"cards": {row: card}, "heads": ..., "error": None}. When they cannot be made, {"cards": {}, "heads": None,
+    "error": the reason}: the small area's card then has its own lines, the map says why under it and the app's
+    console logs it."""
+    out = {"cards": {}, "heads": None, "error": None}
+    try:
+        g = replay_view.rp._read(flagged_zip)
+        out["heads"] = replay_view.rp.card_heads(g)
+        if rows:
+            out["cards"] = replay_view.rp.reading_cards(g, rows, record=sarea.cleaning_record(flagged_zip))
+    except Exception as e:                               # noqa: BLE001 - the small area's lines stand without it
+        out.update(cards={}, heads=None, error=f"{type(e).__name__}: {e}")
+        print(f"OCED small area map: the replay's card of the readings could not be made ({out['error']})",
+              file=sys.stderr)
+    return out
+
+
+def _sa_n(v, unit: str = "") -> str:
+    """A number of the small area's card: two decimals, thousands separated, its unit; '—' for none."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return "—"
+    return (f"{x:,.2f}" + (f" {unit}" if unit else "")) if np.isfinite(x) else "—"
+
+
+def _sa_cap(s) -> str:
+    """A sentence with its first letter in capitals and the rest as written (a step code such as S5a stays S5a)."""
+    s = str(s)
+    return s[:1].upper() + s[1:]
+
+
+def sa_reading_card(D: dict, j: int, p: dict, full: list, tip: dict, rc: dict | None, most: tuple | None = None,
+                    heads: dict | None = None) -> dict:
+    """The card of one reading of the small area's map (a click on it), 0.4.2. head and rows: the replay's card of the
+    reading (rc, engine.replay.reading_cards' entry of its flagged row); a reading the import left out, or any reading
+    when the replay's card could not be made, has its own values in the same lines and words, and its combine's number
+    and colour from heads (engine.replay.card_heads) when its machine is a combine of the flagged file. The replay's
+    small area line comes before the state: most = (the polygon where the reading counts most, its share inside in
+    0.1 %), small_area.counts_most, the polygon and figure Play the harvest names; no line when the strip has no part
+    inside a polygon, as the player. sa_rows: the small area's lines of the polygon p clicked, exact (the hover's
+    share inside and bushels, the area inside, its part of the polygon's grain and ground). title / lines: the whole
+    calculation (small_area.ground_card_text). Two decimals and a unit on every number. Display only."""
+    from engine import replay as rp_
+    E = html.escape
+    name = str(p["name"])
+    touch, full_ac, sh = bool(D["touch"][j]), float(D["full_ac"][j]), float(D["share"][j])
+    src = str(D["src"][j])
+    if rc:
+        head = {k: rc.get(k) for k in ("num", "color", "name", "clock")}
+        rows = [dict(r) for r in rc.get("rows") or []]
+    else:
+        mo = D.get("moisture")
+        stt = str(D["status"][j])
+        st_ = (f"Left out by the import ({D['step'][j] or '?'})" if stt == "left_out"
+               else _sa_cap(sarea.HOVER_STATUS.get(stt, stt).format(by=str(D["removed_by"][j] or "?"))))
+        why = SA_NO_SPEED["left_out" if (stt == "left_out" or src != "flagged") else "flagged"]
+        rows = [{"label": "Dry yield", "html": f"<b>{_sa_n(D['yield'][j])}</b> bu/ac",
+                 "text": f"{_sa_n(D['yield'][j])} bu/ac"},
+                {"label": "Moisture", "html": f"<b>{_sa_n(mo[j] if mo is not None else None)}</b> %",
+                 "text": f"{_sa_n(mo[j] if mo is not None else None)} %"},
+                {"label": "Speed", "html": f"<b>—</b> mph <i>{E(why)}</i>", "text": f"— mph {why}"},
+                {"label": "Swath width",
+                 "html": f"<b>{_sa_n(D['wid_ft'][j])}</b> ft · distance <b>{_sa_n(D['len_ft'][j])}</b> ft",
+                 "text": f"{_sa_n(D['wid_ft'][j])} ft · distance {_sa_n(D['len_ft'][j])} ft"},
+                {"label": "State", "html": E(st_), "text": st_}]
+        m = str(D["machine"][j])
+        cb = ((heads or {}).get("combines") or {}).get(m) or {}
+        head = {"num": cb.get("num"), "color": cb.get("color"), "name": cb.get("name") or m or "Combine",
+                "clock": rp_.clock_of_text(D["time"][j], (heads or {}).get("has_clock", True),
+                                           (heads or {}).get("src_fmt"))}
+    # the replay's small area line (replay_player.html cardHtml): the polygon where the reading counts most, its share
+    # rounded to 0.1 % as the replay sends it (written with two decimals), and that polygon's grain / ground
+    if most:
+        pm, q = most
+        gm = _sa_n((pm.get("ground") or {}).get("dry_yield_bu_ac"))
+        rows.insert(next((i for i, r in enumerate(rows) if r["label"] == "State"), len(rows)),
+                    {"label": "Small area",
+                     "html": f"<b>{E(str(pm['name']))}</b> · {_sa_n(q / 10)} % of its strip inside · grain / ground "
+                             f"<b>{gm}</b> bu/ac",
+                     "text": f"{pm['name']} · {_sa_n(q / 10)} % of its strip inside · grain / ground {gm} bu/ac"})
+    # the small area's lines of the polygon clicked: the hover's (with two decimals), the area inside, its part of it
+    G = p.get("ground") or {}
+    if touch and full_ac > 0:
+        sa_rows = [{"label": tip["shl"],
+                    "text": f"{_sa_n(100 * sh)} % of its strip · {_sa_n(D['grain'][j], 'bu')}"},
+                   {"label": "Area inside",
+                    "text": f"{_sa_n(float(D['clip_ac'][j]) * SA_FT2_PER_AC)} ft² of "
+                            f"{_sa_n(full_ac * SA_FT2_PER_AC)} ft² ({_sa_n(100 * sh)} %)"}]
+        gb, ga = G.get("grain_bu"), G.get("ground_ac")
+        part = []
+        if gb:
+            part.append(f"{_sa_n(100 * float(D['grain'][j]) / float(gb))} % of its grain ({_sa_n(gb, 'bu')})")
+        if ga:
+            part.append(f"{_sa_n(100 * float(D['ground_ac'][j]) / float(ga))} % of its ground ({_sa_n(ga, 'ac')})")
+        if part:
+            sa_rows.append({"label": f"Part of {name}", "text": " · ".join(part)})
+    else:
+        sa_rows = [{"label": tip["shl"], "text": tip["sh"]}]           # outside it, or no area: no number
+    # the 'Reading:' line (machine · time as in the file · record): a decoder that writes UTC (a John Deere file) has
+    # its time said to be UTC there, as the head above writes this computer's clock time (engine.replay.reading_times)
+    title = str(full[0])
+    tt = str(D["time"][j] or "")
+    if tt and (heads or {}).get("src_fmt") in rp_.UTC_FORMATS and tt in title:
+        title = title.replace(tt, tt + " UTC (as in the file)", 1)
+    return {"title": title, "lines": full[1:], "head": head, "rows": rows, "sa_rows": sa_rows, "polygon": name}
+
+
+def sa_card_html(card: dict) -> str:
+    """The html of a card of the small area's map (class oced-sa-card, app/brand.py): a reading's, the replay's card
+    (its head: the combine's number and name, date and time; its rows) then the small area's lines of the polygon
+    clicked and the whole calculation; a polygon line's, its title and lines."""
+    E = html.escape
+    if not card.get("rows"):
+        return (f'<div class="oced-sa-card"><div class="ch"><b>{E(card["title"])}</b></div><ul>'
+                + "".join(f"<li>{E(x)}</li>" for x in card["lines"]) + "</ul></div>")
+    H = card.get("head") or {}
+    chip = (f'<span class="num" style="background:{E(str(H["color"]))}">{int(H["num"])}</span>'
+            if H.get("num") and H.get("color") else "")
+    out = [f'<div class="oced-sa-card"><div class="ch">{chip}<b>{E(str(H.get("name") or ""))}</b>'
+           f'<span class="ct">{E(str(H.get("clock") or ""))}</span></div>',
+           f'<div class="rec">Reading: {E(card["title"])}</div>']
+    out += [f'<div class="cr"><span>{E(r["label"])}</span><span>{r["html"]}</span></div>' for r in card["rows"]]
+    pg = card.get("polygon")
+    out.append(f'<div class="sec">In the small area{": " + E(str(pg)) if pg else ""}</div>')
+    out += [f'<div class="cr"><span>{E(r["label"])}</span><span>{E(r["text"])}</span></div>'
+            for r in card.get("sa_rows") or []]
+    out.append('<div class="sec">The whole calculation</div><ul>'
+               + "".join(f"<li>{E(x)}</li>" for x in card["lines"]) + "</ul></div>")
+    return "".join(out)
+
+
 @st.cache_data(max_entries=6, show_spinner="Drawing the small area ...")
 def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, rule: str, method: str = "ground",
                         decoded: str | None = None, interior: float = 0.0) -> dict:
@@ -8001,7 +8157,18 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     SA_TIP_MORE: 'v' the yield as fmt_value writes it, small_area.ground_hover_fields' st / shl / sh / ck; a line's
     'plot', small_area.ground_sum_fields') and the index 'c' of its card in cards (the whole calculation,
     small_area.ground_text, that a click shows under the map; the polygon lines' cards after the readings'). At most
-    SA_MAP_MAX readings (the counted ones first)."""
+    SA_MAP_MAX entries (the counted ones first). 0.4.2: a reading the cleaning removed whose strip reaches into ANY
+    polygon is grey (SA_GREY, the replay's) wherever it is drawn, its strip and the parts inside (decided per reading,
+    not per polygon: a reading inside one plot and near the next is grey for both); one removed outside every polygon
+    stays orange. A reading near two polygons is in the rows of both: its whole strip is drawn once (from the polygon
+    where it counts most, small_area.counts_most, else the first), its part inside each polygon with that polygon's
+    card. Each reading's card (sa_reading_card) leads with the replay's card of the reading
+    (engine.replay.reading_cards: dry yield, moisture and speed with the 3-sigma limits, swath width and distance, the
+    small area line of the polygon where it counts most, the state), then the small area's lines of the polygon
+    clicked and the whole calculation (small_area.ground_card_text: two decimals and units). n_drawn, n_all, n_hand,
+    n_auto, n_grey, n_out and n_left count readings, each once; card_note: why the replay's card could not be made
+    (None when it could). Display only: the figures (detail_of) are the ones the table, the report and the record
+    have."""
     import geopandas as gpd
     # 0.3.7: the strips as grain / ground counts them (every reading as logged, clipped by the line), whatever the
     # figure chosen; each card says the grain, the clipped area, the part of the ground, SMS's query and the
@@ -8015,27 +8182,53 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
             continue
         for j in range(len(D["idx"])):
             rows.append((0 if D["touch"][j] else 1, k, j))
-    n_all = len(rows)
     rows.sort()
+
+    def key_of(k, j):
+        """One reading, whichever polygon's rows hold it (a reading near two polygons is in the rows of both)."""
+        D_ = M["ground_rows"][M["polygons"][k]["name"]]
+        return str(D_["src"][j]), int(D_["row"][j])
+    # 0.4.2: grey is a reading's state, not an entry's: a reading the cleaning removed whose strip touches ANY polygon
+    # is grey wherever it is drawn (orange only outside every polygon); counts_most is the polygon where it counts most
+    # (the replay's small area line names it, and the map draws the reading's whole strip once, as that entry)
+    inside = {key_of(k, j) for c, k, j in rows if c == 0}
+    most = sarea.counts_most(M)
+    n_all = len({key_of(k, j) for c, k, j in rows})
     rows = rows[:SA_MAP_MAX]
+    lead = {}
+    for c, k, j in rows:
+        key = key_of(k, j)
+        if key not in lead or (key in most and most[key][0] == k + 1):
+            lead[key] = (k, j)
     yv = [float(M["ground_rows"][M["polygons"][k]["name"]]["yield"][j]) for c, k, j in rows if c == 0]
     yv = np.asarray([v for v in yv if np.isfinite(v)], float)
     lo, hi = (float(np.nanpercentile(yv, 2)), float(np.nanpercentile(yv, 98))) if len(yv) else (0.0, 1.0)
     _lab, unit, cmap = ATTR_INFO[SA_YIELD]
+    # 0.4.2: the replay's card of each flagged reading drawn (its file row), as Play the harvest writes it
+    want = sorted({r for (s_, r) in lead if s_ == "flagged"})
+    RC = sa_replay_cards(flagged_zip, want)
     fps, parts, meta, cards = [], [], [], []
+    states = {}
     for c, k, j in rows:
         name = M["polygons"][k]["name"]
         D = M["ground_rows"][name]
-        fps.append(D["fp"][j])
+        key = key_of(k, j)
+        whole = lead[key] == (k, j)                    # the entry that draws the reading's whole strip
+        fps.append(D["fp"][j] if whole else None)
         parts.append(D["part"][j])
         # 0.3.8: the hover is short (it fits beside the cursor); the whole calculation is the card under the map
         # that a click on the reading shows (cards[i], i in the drawn data as 'c')
         # raw text: the chart escapes every value it puts into the html tooltip itself (a polygon's name or a
         # reading's Rem_By may hold '<' or '&'; escaping here too would show '&lt;')
         tip = sarea.ground_hover_fields(D, j, name)
-        full = sarea.ground_text(D, j, name, M["cleaned_rows"].get(name))
-        cards.append({"title": full[0], "lines": full[1:]})
+        full = sarea.ground_card_text(D, j, name, M["cleaned_rows"].get(name))
+        rc = RC["cards"].get(key[1]) if key[0] == "flagged" else None
+        mo = (M["polygons"][most[key][0] - 1], int(np.round(1000 * most[key][1]))) if key in most else None
+        cards.append(sa_reading_card(D, j, M["polygons"][k], full, tip, rc, most=mo, heads=RC["heads"]))
         why = {"hand": "hand", "removed": "removed", "left_out": "left_out"}.get(str(D["status"][j]), "")
+        if why == "removed" and key in inside:
+            why = "removed_in"                             # removed by the cleaning, inside a polygon: the grey
+        states[key] = why
         meta.append((why, float(D["yield"][j]), tip, bool(D["touch"][j]), len(cards) - 1))
     G1 = gpd.GeoSeries(fps, crs=M["crs"]).to_crs(4326) if fps else []
     keep_parts = [q for q in parts if q is not None]
@@ -8055,30 +8248,32 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     for i, (g, q, (why, y, tip, cnt, ci)) in enumerate(zip(G1, parts, meta)):
         col = [int(x) for x in rgb[i]]
         fill = SA_FILL[why] if why else col[:3] + [min(col[3], SA_STRIP_ALPHA)]
-        for r in rings(g):
-            pts += r                                     # the view fits the strips drawn, not only the polygons
-            strips.append({"polygon": r, "rgb": fill, "line": SA_LINE.get(why, SA_LINE[""]), "v": vtxt[i], **tip,
-                           "c": ci})
-        if q is not None:
+        if g is not None and fps[i] is not None:       # the reading's whole strip, once (its lead entry)
+            for r in rings(g):
+                pts += r                                 # the view fits the strips drawn, not only the polygons
+                strips.append({"polygon": r, "rgb": fill, "line": SA_LINE.get(why, SA_LINE[""]), "v": vtxt[i],
+                               **tip, "c": ci})
+        if q is not None:                                # its part inside this entry's polygon, with its card
             gq = next(G2)
             for r in rings(gq):
-                counted.append({"polygon": r, "rgb": col, "v": vtxt[i], **tip, "c": ci})
+                counted.append({"polygon": r, "rgb": SA_PART_GREY if why == "removed_in" else col, "v": vtxt[i],
+                                **tip, "c": ci})
     PG = gpd.GeoSeries(M["geoms"], crs=M["crs"]).to_crs(4326)
     lines = []
     for p, g in zip(M["polygons"], PG):
         tip = sarea.ground_sum_fields(p)
         cards.append({"title": f"Polygon {p['name']}",
-                      "lines": [sarea.ground_sum_text(p),
-                                sarea.polygon_sum_text(p).replace(p["name"] + ":", "cleaned map average:", 1)]})
+                      "lines": [sarea.ground_sum_card_text(p),
+                                sarea.polygon_sum_card_text(p).replace(p["name"] + ":", "cleaned map average:", 1)]})
         for r in rings(g):
             lines.append({"path": r, "plot": str(p["name"]), "hd": "none", "pd": "inline", **tip,
                           "c": len(cards) - 1})
             pts += r
-    n_hand = sum(1 for m in meta if m[0] == "hand")
-    n_auto = sum(1 for m in meta if m[0] == "removed")
-    n_left = sum(1 for m in meta if m[0] == "left_out")
-    return {"strips": strips, "parts": counted, "lines": lines, "cards": cards, "n_drawn": len(rows), "n_all": n_all,
-            "n_hand": n_hand, "n_auto": n_auto, "n_left": n_left,
+    # the chips and the caption count readings (each once, whichever polygons' rows hold it)
+    n_of = {w: sum(1 for v in states.values() if v == w) for w in ("hand", "removed", "removed_in", "left_out")}
+    return {"strips": strips, "parts": counted, "lines": lines, "cards": cards, "n_drawn": len(states), "n_all": n_all,
+            "n_hand": n_of["hand"], "n_auto": n_of["removed"] + n_of["removed_in"], "n_grey": n_of["removed_in"],
+            "n_out": n_of["removed"], "n_left": n_of["left_out"], "card_note": RC["error"],
             "lon": [a for a, b in pts], "lat": [b for a, b in pts], "lo": lo, "hi": hi,
             "sums": [sarea.polygon_sum_text(p) for p in M["polygons"]], "rule_text": M["rule_text"]}
 
@@ -8148,28 +8343,59 @@ def _md_text(s) -> str:
 
 
 def small_area_card(MD: dict, k: str, sig: str):
-    """Under the small area's map: the whole card of the reading (or polygon line) clicked, everything the hover
-    showed before 0.3.8 (small_area.ground_text: what the cleaning or the import did with it, its yield and strip,
-    the clip by the line, the grain counted, its part of the ground, SMS's query, the cleaned map average; on a
-    polygon's line grain / ground's sum and the cleaned map average's)."""
+    """Under the small area's map: the whole card of the reading (or polygon line) clicked: the replay's card of the
+    reading, the small area's lines and everything the hover showed before 0.3.8 (small_area.ground_card_text: what
+    the cleaning or the import did with it, its yield and strip, the clip by the line, the grain counted, its part of
+    the ground, SMS's query, the cleaned map average; on a polygon's line grain / ground's sum and the cleaned map
+    average's, ground_sum_card_text and polygon_sum_card_text), with two decimals and units."""
     P = ss.get(f"sa_pick_{k}") or {}
     c = P.get("c") if P.get("sig") == sig else None
     cards = MD.get("cards") or []
     if c is None or not 0 <= int(c) < len(cards):
         return
     card = cards[int(c)]
-    with st.container(border=True, key=f"sa_card_{k}"):
-        st.markdown(f"**{_md_text(card['title'])}**")
-        st.markdown("\n".join(f"- {_md_text(x)}" for x in card["lines"]))
+    # 0.4.2: a reading's card is the replay's card of the reading (Play the harvest), then the small area's lines and
+    # the whole calculation (sa_card_html); a polygon line's, its sums
+    with st.container(key=f"sa_card_{k}"):
+        st.html(sa_card_html(card))
+
+
+def sa_state_legend(MD: dict) -> str:
+    """The chips under the small area's map: what the colours of the strips that are not the yield's say (the replay's
+    grey of a reading the cleaning removed inside a polygon, orange outside, purple by hand, blue left out by the
+    import) and the polygon line, each with the readings drawn so (each reading counted once, n_grey / n_out of
+    small_area_map_data); only the states the map has."""
+    def chip(fill, line, text):
+        f = "rgba({},{},{},{:.2f})".format(*fill[:3], fill[3] / 255)
+        e = "rgba({},{},{},{:.2f})".format(*line[:3], line[3] / 255)
+        return (f'<span style="display:inline-flex;align-items:center;gap:6px;margin:2px 14px 2px 0;'
+                f'font-size:0.84rem"><span style="width:14px;height:12px;border-radius:3px;background:{f};'
+                f'border:2px solid {e}"></span>{html.escape(text)}</span>')
+    n_out = int(MD.get("n_out", int(MD.get("n_auto", 0)) - int(MD.get("n_grey", 0))))
+    items = []
+    if MD.get("n_grey"):
+        items.append(chip(SA_PART_GREY, SA_LINE["removed_in"],
+                          f"Removed by the cleaning, inside a polygon ({MD['n_grey']:,})"))
+    if n_out > 0:
+        items.append(chip(SA_FILL["removed"], SA_LINE["removed"],
+                          f"Removed by the cleaning, outside every polygon ({n_out:,})"))
+    if MD.get("n_hand"):
+        items.append(chip(SA_FILL["hand"], SA_LINE["hand"], f"Removed by hand ({MD['n_hand']:,})"))
+    if MD.get("n_left"):
+        items.append(chip(SA_FILL["left_out"], SA_LINE["left_out"], f"Left out by the import ({MD['n_left']:,})"))
+    items.append(chip([255, 214, 0, 0], [255, 214, 0, 255], "Polygon line"))
+    return '<div style="display:flex;flex-wrap:wrap">' + "".join(items) + "</div>"
 
 
 def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None):
     """Under the small-area table, the readings as the general map draws them (strips_layer on rgba_of's colour scale
     of the dry yield, legend's bar under the map, map_tooltip's hover): every reading near the polygons as its strip
-    (faint; a reading the cleaning removed in orange, by hand in purple, left out by the import in blue), the part
-    counted strong, the polygon lines (yellow) with their names; the mouse on a reading (a tap on a phone) shows the
-    general map's hover with the small area's lines (what happened to it, the share inside and its bushels), a click
-    the whole calculation in a card under the map; on a polygon line its sums."""
+    (faint; a reading the cleaning removed in the replay's grey when its strip reaches into a polygon, else in orange,
+    by hand in purple, left out by the import in blue), the part counted strong, the polygon lines (yellow) with their
+    names, the chips of those colours under the map (sa_state_legend); the mouse on a reading (a tap on a phone) shows
+    the general map's hover with the small area's lines (what happened to it, the share inside and its bushels), a
+    click the replay's card of the reading with the small area's lines and the whole calculation under the map
+    (sa_card_html); on a polygon line its sums."""
     if pdk is None:
         return
     fz = (C["R"].get("files") or {}).get("flagged_zip")
@@ -8201,6 +8427,7 @@ def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None):
          tooltip=map_tooltip(label, plots=True, more=SA_TIP_MORE, cls=SA_TIP_CLASS),
          on_select=functools.partial(_sa_pick, k, sig), key=f"sa_map_{k}")
     legend("num", cmap, MD["lo"], MD["hi"], unit, note="2nd to 98th percentile of the readings counted")
+    st.html(sa_state_legend(MD))
     small_area_card(MD, k, sig)
     st.caption(small_area_map_caption(MD, legacy=not SA.get("method")))
 
@@ -8211,20 +8438,31 @@ def small_area_map_caption(MD: dict, legacy: bool = False) -> str:
     how = ("Grain / ground counts every one of them." if not legacy else
            f"The strips are drawn as grain / ground (0.3.7) counts them; the table above is the "
            f"{sarea.LEGACY_METHOD_TEXT}: Measure gives grain / ground beside it.")
+    n_out = int(MD.get("n_out", int(MD.get("n_auto", 0)) - int(MD.get("n_grey", 0))))
     return (f"Each reading's strip as logged (distance x width, ending at its logged point), coloured by its dry "
             f"yield on the scale under the map ({MD['lo']:,.2f} red to {MD['hi']:,.2f} green bu/ac, as the general "
-            "map): faint, the part inside the line strong; a reading the cleaning removed in orange"
-            + (f" ({MD['n_auto']:,} here)" if MD.get("n_hand") else "")
+            "map): faint, the part inside the line strong; a reading the cleaning removed in the grey of Play the "
+              "harvest where its strip reaches into a polygon"
+            + (f" ({MD['n_grey']:,} here)" if MD.get("n_grey") else "")
+            + ", in orange outside every polygon"
+            + (f" ({n_out:,} here)" if n_out else "")
             + (f", a reading removed by hand (Edit points) in purple ({MD['n_hand']:,} here)" if MD.get("n_hand")
                else "")
             + (f", a reading the import left out (from the decoded file) in blue ({MD['n_left']:,} here)"
                if MD.get("n_left") else "")
             + f", the polygons in yellow. {how} Point at a reading for its dry yield, what happened to it, the "
-              "share of its strip inside and its bushels; click it (tap on a phone) for the whole calculation "
-              "under the map: the grain counted, its clipped area, its part of the ground and what SMS's query and "
-              "the cleaned map average did with it. Point at or click a polygon's line for its sums."
+              "share of its strip inside and its bushels; click it (tap on a phone) for its card under the map: "
+              "the card of Play the harvest (dry yield, moisture and speed with the 3-sigma limits, swath width and "
+              "distance, the small area, the state; its small area line names the polygon where the reading counts "
+              "most, with the share Play the harvest shows, rounded to 0.1 %), then the lines of the polygon clicked "
+              "(the share of its strip inside, exact, its bushels, the area inside, its part of the polygon's grain "
+              "and ground) and the whole calculation: the grain counted, its clipped area, its part of the ground and "
+              "what SMS's query and the cleaned map average did with it. Point at or click a polygon's line for its "
+              "sums."
             + (f" Shown: {MD['n_drawn']:,} of the {MD['n_all']:,} readings near the polygons (the counted ones "
-               "first)." if MD["n_drawn"] < MD["n_all"] else ""))
+               "first)." if MD["n_drawn"] < MD["n_all"] else "")
+            + (f" The card of a reading has the small area's lines only: the card of Play the harvest could not be "
+               f"made ({MD['card_note']})." if MD.get("card_note") else ""))
 
 
 # the headers of the small area's tables (0.4.0): what each column is and its unit, with a one-sentence help on how
@@ -11950,6 +12188,7 @@ def step2_raw():
                          icon=":material/error:")
             replay_view.section(D["shp"], f"imp_{key_of(D['shp'])}", outline=B_["outline"] if B_ else None,
                                 raw_root=lambda: _raw_root(D), title=ss.active, field=ss.active,
+                                motion_from=lambda: _motion_source(D),
                                 label="Play the harvest · zone map · edit points", edits=IE,
                                 on_edits=(lambda K, _t=ss.active: _on_import_edits(K, _t)) if IE is not None else None,
                                 field_zone=field_zone_map(), on_field_column=set_field_zone_column)
@@ -12922,7 +13161,7 @@ def step4_cleanmap():
         replay_view.section(C.get("flagged_shp"), f"clean_{key_of(C['shp'])}", kind="clean",
                             outline=C["boundary"]["outline"] if C.get("boundary") else None,
                             raw_root=lambda: _raw_root(D), steps=replay_view.rp.step_names_of(R), title=ss.active,
-                            field=ss.active, record=C.get("json"),
+                            field=ss.active, record=C.get("json"), motion_from=lambda: _motion_source(D),
                             on_edits=_on_edits if C.get("kind") == "sms" else None,
                             label="Play the harvest · zone map · edit points", field_zone=field_zone_map(),
                             on_field_column=set_field_zone_column, small_area=replay_small_area(C, ss.active))
@@ -13011,7 +13250,8 @@ def step5_plots():
             replay_view.section(C.get("flagged_shp"), f"plots_{k}", kind="clean",
                                 outline=C["boundary"]["outline"] if C.get("boundary") else None,
                                 raw_root=lambda: _raw_root(D), steps=replay_view.rp.step_names_of(R), title=tag,
-                                field=tag, record=C.get("json"), label="Play the harvest · the plots",
+                                field=tag, record=C.get("json"), motion_from=lambda: _motion_source(D),
+                                label="Play the harvest · the plots",
                                 field_zone=field_zone_map(), on_field_column=set_field_zone_column, small_area=sa)
             st.caption("The replay of the cleaning with the plots in yellow: each reading's share inside a plot and the "
                        "plot's grain / ground. To remove or keep readings by hand, use Edit points in step 4's replay: "

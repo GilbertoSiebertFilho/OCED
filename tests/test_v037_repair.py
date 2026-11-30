@@ -284,7 +284,12 @@ def test_app_small_area_of_036_kept_drawn_copied_and_measured_again(field, tmp_p
                 if s_["st"] == "removed by hand (Edit points)")
     at2.session_state[f"sa_pick_{ks}"] = {"sig": at2.session_state[f"sa_sig_{ks}"], "c": hand["c"]}
     _run(at2)
-    assert any("Removed by hand (Edit points): its yield is not used" in m.value for m in at2.markdown)
+    # 0.4.2: the card is html (the replay's card of the reading, then the small area's lines and the calculation)
+    import html as _H
+    card = " ".join(_H.unescape(str(h.proto.body)) for h in at2.get("html")
+                    if '<div class="oced-sa-card"' in str(h.proto.body))
+    assert "Removed by hand (Edit points): its yield is not used" in card
+    assert "<span>State</span><span>Removed by hand" in card     # the replay's state line
     assert any("removed by hand (Edit points) in purple (6 here)" in c.value for c in at2.caption)
     tab = next(d.value for d in at2.dataframe if "removed (by step)" in d.value.columns)
     assert "by hand 6" in " ".join(str(v) for v in tab["removed (by step)"])

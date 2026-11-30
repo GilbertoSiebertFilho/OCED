@@ -43,7 +43,7 @@ NAME = "OCED"
 LONG_NAME = "OCED — Olds College Extract Data"
 TAGLINE = "Olds College Extract Data · raw yield data to clean shapefiles with the SMS 3-sigma sequence"
 ORG = "Olds College Smart Farm (OFPE)"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 # ---- palette (hex strings; BRAND.md)
 NAVY = "#00358E"            # primary: buttons, headings, tree group titles, active states, lines and fits in figures
@@ -450,6 +450,32 @@ div[data-testid="stCaptionContainer"] a {{ color: {link}; }}
 .oced-legend {{ display: flex; align-items: center; gap: 0.6rem; margin: 0.35rem 0 0.2rem; font-size: 0.86rem;
   color: {body}; }}
 .oced-bar {{ flex: 1; height: 14px; border-radius: 7px; border: 1px solid {edge2}; }}
+/* ---- the card of a reading under the small area's map (0.4.2): the replay's card of a reading (Play the harvest),
+   then the small area's lines */
+.oced-sa-card {{ border: 1px solid {edge2}; border-left: 5px solid {blue}; border-radius: 10px; background: {card};
+  padding: 0.55rem 0.8rem 0.5rem; font-size: 0.84rem; line-height: 1.38; color: {body}; max-width: 680px;
+  box-shadow: {shadow}; overflow-wrap: anywhere; }}
+.oced-sa-card .ch {{ display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 4px;
+  font-size: 0.9rem; }}
+.oced-sa-card .ch b {{ color: {heading}; }}
+.oced-sa-card .ct {{ margin-left: auto; color: {muted}; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+.oced-sa-card .num {{ display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 9px; font-size: 0.72rem; font-weight: 800; color: #111827; }}
+.oced-sa-card .rec {{ color: {muted}; font-size: 0.78rem; margin: -2px 0 3px; }}
+.oced-sa-card .cr {{ display: grid; grid-template-columns: 92px 1fr; gap: 6px; padding: 3px 0;
+  border-top: 1px solid {rule}; font-variant-numeric: tabular-nums; }}
+.oced-sa-card .cr > span:first-child {{ color: {muted}; font-weight: 600; }}
+.oced-sa-card .lim {{ color: {muted}; font-size: 0.76rem; display: block; }}
+.oced-sa-card .out {{ color: light-dark(#B00020, #FF8A80); }}   /* the player's red; lighter on a dark page */
+.oced-sa-card i {{ color: {muted}; font-style: normal; }}
+.oced-sa-card .sec {{ font-size: 0.7rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+  color: {heading}; margin: 8px 0 2px; padding-top: 6px; border-top: 2px solid {blue}; }}
+.oced-sa-card ul {{ margin: 2px 0 0; padding-left: 18px; font-size: inherit; line-height: inherit; }}
+.oced-sa-card li {{ margin: 1px 0; font-size: inherit; }}
+@media (max-width: 480px) {{
+  .oced-sa-card .cr {{ grid-template-columns: 78px 1fr; }}
+  .oced-sa-card .ct {{ margin-left: 0; white-space: normal; }}
+}}
 {opener_css(navy, blue, heading, tint, edge, card)}
 </style>"""
 
@@ -562,5 +588,5 @@ def rule():
 
 
 def footer_caption() -> str:
-    """The sidebar footer: 'OCED 0.4.1 · Olds College Smart Farm (OFPE)'."""
+    """The sidebar footer: 'OCED 0.4.2 · Olds College Smart Farm (OFPE)'."""
     return f"{NAME} {VERSION} · {ORG}"

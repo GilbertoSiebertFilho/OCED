@@ -571,6 +571,25 @@ def polygon_sum_text(p: dict) -> str:
             f"= {_f(k['dry_yield_bu_ac'])} bu/ac")
 
 
+def counts_most(M: dict) -> dict:
+    """Grain / ground's readings (M['ground_rows'], measure_all) whose strip as logged has a part inside a polygon
+    (touch and a share > 0), each once, keyed (src, row) (src 'flagged': a row of the flagged file; 'decoded': a
+    reading the import left out): (k, share), the polygon where it counts most (1-based, in M['polygons'] order; the
+    first one on a tie) and the share of its strip inside it. The replay's small area line names this polygon and this
+    share (replay_part's by_row: the flagged rows, the share in 0.1 %), and so does the card of the small area's map."""
+    out = {}
+    for k, p in enumerate(M["polygons"], start=1):
+        D = (M.get("ground_rows") or {}).get(p["name"])
+        if not D:
+            continue
+        sh_all = np.asarray(D["share"], float)
+        for j in np.flatnonzero(np.asarray(D["touch"], bool) & (sh_all > 0)):
+            key = (str(D["src"][j]), int(D["row"][j]))
+            if sh_all[j] > out.get(key, (0, 0.0))[1]:
+                out[key] = (k, float(sh_all[j]))
+    return out
+
+
 def replay_part(M: dict, n_rows: int) -> dict:
     """The small area on the replay of the cleaning (engine/replay.py replay_payload(small_area=...)): the polygons
     (rings and a label point in WGS 84, the table's figures), the box to zoom to, and by_row: per row of the flagged
@@ -587,21 +606,17 @@ def replay_part(M: dict, n_rows: int) -> dict:
     share_of = np.zeros(int(n_rows), np.int64)
     best = np.zeros(int(n_rows), float)
     ground = M.get("ground_rows") is not None
-    for k, name in enumerate(names, start=1):
-        if ground:
-            D = M["ground_rows"].get(name)
-            if not D:
-                continue
-            sh_all = np.asarray(D["share"], float)
-            c = (np.asarray(D["touch"], bool) & (sh_all > 0)
-                 & np.array([str(s_) == "flagged" for s_ in D["src"]], bool))
-            ii, sh = np.asarray(D["row"], np.int64)[c], sh_all[c]
-        else:
-            D = (M.get("readings") or {}).get(name)
-            if not D:
-                continue
-            c = np.asarray(D["counted"], bool)
-            ii, sh = np.asarray(D["idx"])[c], np.asarray(D["share"], float)[c]
+    if ground:
+        # grain / ground: counts_most, the polygon and share the small area map's card names too (one computation)
+        for (s_, r_), (k, sh) in counts_most(M).items():
+            if s_ == "flagged":
+                poly_of[r_], share_of[r_] = k, int(np.round(1000 * sh))
+    for k, name in enumerate(names if not ground else [], start=1):
+        D = (M.get("readings") or {}).get(name)
+        if not D:
+            continue
+        c = np.asarray(D["counted"], bool)
+        ii, sh = np.asarray(D["idx"])[c], np.asarray(D["share"], float)[c]
         better = sh > best[ii]
         poly_of[ii[better]], share_of[ii[better]] = k, np.round(1000 * sh[better]).astype(np.int64)
         best[ii[better]] = sh[better]
@@ -1613,7 +1628,7 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0) ->
             "yield": yv, "grain": grain, "status": status, "removed_by": rem, "step": step,
             "machine": A["machine"][near], "time": A["time"][near], "record": A["record"][near], "sms_in": sin,
             "src": src, "row": A["row"][near], "fp": fps[near], "part": cl, "transient": trans,
-            "len_ft": A["len_ft"][near], "wid_ft": A["wid_ft"][near],
+            "len_ft": A["len_ft"][near], "wid_ft": A["wid_ft"][near], "moisture": mo,
             "yield_column": A.get("yield_column") or OCED_COLUMNS["yield"]}
     return fig, rows
 
@@ -1670,10 +1685,78 @@ def ground_text(D: dict, j: int, polygon: str, cleaned: dict | None = None) -> l
     return out
 
 
+def _ft2(ac) -> str:
+    """An area of the map's card: ft² with two decimals (a reading's strip is a few hundred ft², 0.00 ac)."""
+    return f"{_n(float(ac) * FT2_PER_AC, 2)} ft²"
+
+
+def ground_card_text(D: dict, j: int, polygon: str, cleaned: dict | None = None) -> list:
+    """ground_text's lines, in the same words and order, as the card of the small area's map writes them (0.4.2):
+    every number with two decimals and its unit, a reading's areas in ft² (to two decimals in ac they would read 0.00)
+    and its bushels to two decimals. Display only: ground_text (the hover's whole calculation) stays as it is."""
+    head = " · ".join(x for x in (str(D["machine"][j]), str(D["time"][j]),
+                                  (f"record {D['record'][j]}" if str(D["record"][j]) else "")) if x)
+    out = [head or "reading"]
+    stt = str(D["status"][j])
+    by = str(D["removed_by"][j] or "?") if stt == "removed" else str(D["step"][j] or "?")
+    out.append(STATUS_TEXT[stt].format(by=by))
+    y, full, sh, ca = float(D["yield"][j]), float(D["full_ac"][j]), float(D["share"][j]), float(D["clip_ac"][j])
+    out.append(f"Yield {_n(y, 2)} bu/ac dry, as imported ({D.get('yield_column') or OCED_COLUMNS['yield']})")
+    out.append(f"Strip as logged {_n(float(D['wid_ft'][j]), 2)} ft x {_n(float(D['len_ft'][j]), 2)} ft = "
+               f"{_ft2(full)}")
+    if not D["touch"][j]:
+        out.append("Outside the polygon: not counted")
+    elif full <= 0:
+        out.append("No width or no distance: no area, no grain")
+    elif sh >= 0.9995:
+        out.append(f"Whole strip inside the line: {_ft2(ca)}")
+    else:
+        out.append(f"Clipped by the line: {_n(100 * sh, 2)} % inside: {_ft2(ca)} of {_ft2(full)}")
+    if D["touch"][j]:
+        out.append(f"Grain counted {_n(y, 2)} bu/ac x {_ft2(full)} x {_n(100 * sh, 2)} % ÷ "
+                   f"{_n(FT2_PER_AC, 2)} ft²/ac = {_n(float(D['grain'][j]), 2)} bu")
+        ga = float(D["ground_ac"][j])
+        out.append(f"Its part of the ground {_ft2(ga)}"
+                   + (f" ({_ft2(max(ca - ga, 0.0))} already covered by earlier readings)" if ca - ga > 5e-7 else ""))
+    if D["src"][j] == "flagged" and stt == "kept":
+        out.append("SMS's query: whole strip inside: counted" if D["sms_in"][j] else
+                   "SMS's query: its strip is not whole inside: not counted")
+    else:
+        out.append("SMS's query: not in the cleaned map: not counted")
+    if cleaned is not None and D["src"][j] == "flagged" and stt == "kept":
+        c = cleaned.get(int(D["row"][j]))
+        out.append(f"Cleaned map average: {_ft2(c[0])}, {_n(c[1], 2)} bu" if c else "Cleaned map average: not counted")
+    if D["transient"][j] and D["touch"][j]:
+        out.append(f"In the first or last {_n(TRANSIENT_M, 2)} m of its pass (the elevator filling or emptying)")
+    if D["touch"][j]:
+        out.append(f"Polygon {polygon}")
+    return out
+
+
 def ground_sum_text(p: dict) -> str:
     G = p.get("ground") or {}
     return (f"{p['name']}: grain {_f(G.get('grain_bu'), 3)} bu / ground {_f(G.get('ground_ac'), 4)} ac = "
             f"{_f(G.get('dry_yield_bu_ac'))} bu/ac ({G.get('readings', 0):,} readings)")
+
+
+def _ac_card(ac) -> str:
+    """A polygon's area on the map's card: ac with two decimals, and ft² beside it (a small plot is a few ac
+    hundredths)."""
+    return "-" if ac is None else f"{_n(float(ac), 2)} ac ({_ft2(ac)})"
+
+
+def ground_sum_card_text(p: dict) -> str:
+    """ground_sum_text in the words of the card of the small area's map: two decimals and units (display only)."""
+    G = p.get("ground") or {}
+    return (f"{p['name']}: grain {_f(G.get('grain_bu'))} bu / ground {_ac_card(G.get('ground_ac'))} = "
+            f"{_f(G.get('dry_yield_bu_ac'))} bu/ac ({G.get('readings', 0):,} readings)")
+
+
+def polygon_sum_card_text(p: dict) -> str:
+    """polygon_sum_text in the words of the card of the small area's map: two decimals and units (display only)."""
+    k = p["kept"]
+    return (f"{p['name']}: {k['readings']:,} readings, {_f(k['total_dry_bu'])} bu / {_ac_card(k['area_ac'])} "
+            f"= {_f(k['dry_yield_bu_ac'])} bu/ac")
 
 
 HOVER_STATUS = {"kept": "kept by the cleaning", "removed": "removed by the cleaning ({by})",

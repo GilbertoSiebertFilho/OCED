@@ -5,9 +5,41 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.1** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.2** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.2:* *Play the harvest* with John Deere logs (Gen4 / G5 `.jdl`, a folder or a zip, one zip per machine
+included): the replay, in the app and in *Replay as a file (.html)*, now draws the machines' motion read from the
+work's raw logs: every logged position (five a second, the header up and the headland turns included; on a long
+harvest the drawing may use every 2nd to 8th position, and the player says so, while the numbers still use every
+position), the header up or down (the monitor counting area or not), reversing, the tractor taken as the grain cart
+(a machine with no grain-flow channel that was in the field while the combines were) and each unloading (on the go or
+stopped). The unloading channel (ISO DDI 2506) is identified by its behaviour, not by a name in the file, and the
+player says so; an auger run that moved no grain (the tank's mass did not fall) is listed apart, not counted as an
+unloading, and drawn as 'Auger on, no grain' with no grain falling; the wait for the cart is given only when a tractor
+is in the logs; logs with neither an unloading channel nor a tractor say the unloadings are not known. Every field
+name of the units decoded is read (a combine whose display used another name for the field is in the replay too), the
+machines that logged the same day under another name are listed as not shown, and a combine with a reading at a time
+its logs give no position for is drawn from its readings. The replay of a cleaning still plays the cleaned readings;
+the motion is a layer of the view only (`engine/replay_motion.py`). With the header up the panel no longer freezes on
+the last reading: dry yield and moisture show a dash and the speed stays live from the positions; a stretch with no
+log is shown as *no log* (no record), not as the machine stopped, also where its path is drawn as an estimated curve.
+
+The player, for every format: the numbers carry two decimals and their units (moisture, speed, widths, distances,
+percentages, times; the strips' width and distance are sent to 0.01 ft, so a 40 ft header reads 40.00 ft), the tyres
+turn with the ground they cover and the name tags sit outside the machines. Formats other than `.jdl` have no motion
+layer.
+
+The small area's map (step 5, Plots): a reading the cleaning removed whose strip reaches into a plot is drawn in the
+replay's grey, its whole strip and the part inside; orange is left for one removed outside every plot (removed by
+hand stays purple, left out by the import blue), and chips under the map name these colours with their counts. A
+click (a tap) on a reading shows the replay's card of it (dry yield, moisture and speed with the 3-sigma limits,
+swath width and distance, the plot where it counts most, its state, on the same clock as the replay), then what of it
+is inside the plot clicked: the share of its strip and its bushels, the area inside in ft² and %, its part of the
+plot's grain and ground, and the whole calculation.
+
+Nothing changes in the decoding, the cleaning, the DIFM file, the shapefiles, the small area's figures or the report.
 
 *Changes in 0.4.1:* on a Case IH / New Holland card, a raw mass-flow count of 65535 (0xFFFF, the channel's "no
 value") is read as no flow (0 lb/s), as SMS gives such a reading no grain; before, it was read through the extended
@@ -79,7 +111,8 @@ export by section (those cannot equal SMS's read of the .jdl: upload the raw .jd
 where a recomputed yield comes from (for example, computed from WetMass).
 The small area (step 3): the hover of its map is short (what happened to the reading, the share of its strip
 inside, the yield used, the bushels) and stays inside the map; a click (a tap) on a reading or a polygon's line shows
-the whole calculation in a card under the map. The harvest replay's small area (each reading's share, the polygon's
+the whole calculation in a card under the map (from 0.4.2 a reading's card starts with the replay's card of it, then
+the small area's lines; see *Changes in 0.4.2*). The harvest replay's small area (each reading's share, the polygon's
 figure) and the table *Before and after the edits by hand* show grain / ground, the figures of the table that leads,
 with the cleaned map average beside them, labelled; that table also counts, before and after, the readings the
 cleaning kept and those removed by hand. The cleaning files do not change.
