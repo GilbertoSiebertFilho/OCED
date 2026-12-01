@@ -5,9 +5,19 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.2** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.3** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.3:* step 1 gives its four inputs in one numbered sequence at the top: 1 Yield data, 2 Field
+boundary, 3 Management zone map, 4 Plot boundary (the import settings stay folded below them). Every map has a title
+right above it that says what it is, and a tab that draws more than one map numbers them with a navy *Map 1*,
+*Map 2* ...; step 2's *Map 2* (the data with your import settings) lists the settings changed from SMS's default
+import, before → after, with their units. The management zone map is given once, in step 1, and every replay (steps
+2, 4 and 5) uses it: the replays have no upload of their own. `install_oced.bat` (and `INSTALL_OCED.bat` from the
+USB drive) makes `.venv` again when the Python it was made with was removed or replaced, and `run_oced.bat` says so,
+and what to do, when `.venv` no longer runs (that Python removed or replaced, or its packages missing). The cleaning
+results are the same as in 0.4.2.
 
 *Changes in 0.4.2:* *Play the harvest* with John Deere logs (Gen4 / G5 `.jdl`, a folder or a zip, one zip per machine
 included): the replay, in the app and in *Replay as a file (.html)*, now draws the machines' motion read from the
@@ -156,15 +166,16 @@ ground. The whole-field cleaning is not changed (the same files, byte for byte).
   another folder are put under the work's own, so Measure and *Remove the small area* never touch the folder a work
   was copied from. A small area of 0.3.6 given by its path (not copied into the work) is found again next to the input
   when the file there holds the same polygons.
-- **Field files** (step 1, always visible, optional): one field boundary and one management zone map for every
+- **Field boundary and management zone map** (step 1, inputs 2 and 3, optional): one of each for every
   harvest file of the work, given before or after the data is opened (files given before Open are used when it
   opens). A file uses the field boundary when at least 20 % of its readings lie inside it (+ 50 m), the CLI's
   field-of-interest rule; of a boundary file of several fields, each file takes the polygon holding most of its
-  readings (changeable in step 3). Step 3's box says *From the field files*, with *Use another for this file* (its
-  own boundary wins) and *No boundary for this file*; a file the boundary does not cover gets none, and the box says
-  so. Polygon files carried with the data (a boundary shapefile in the zip, say) are listed as *Found in the input*
-  and used only by a click. The zone map shows in both replays of every file; a file can have its own. Saved with the
-  work (`field_files` in oced_work.json; uploads kept in `field_files/`).
+  readings (changeable in step 3). Step 3's box says *From step 1 (field boundary)*, with *Use another for this
+  file* (its own boundary wins) and *No boundary for this file*; a file the boundary does not cover gets none, and the
+  box says so. Polygon files carried with the data (a boundary shapefile in the zip, say) are listed as *Found in the
+  input* and used only by a click. The zone map shows in every replay of every file (0.4.3: given in step 1 only;
+  the replay says *From step 1 (zone map)*). Saved with the work (`field_files` in oced_work.json; uploads kept in
+  `field_files/`).
 - **Openers that hold an input** (Open other data, Extract, Decoding options, Edit the settings, Settings, More
   settings, Grower's weight, Play the harvest, Small area, Make of each combine) share one look: a navy edge (light
   blue on a dark page), a tinted head, a bold label and an icon; read-only details keep the plain look. After a
@@ -395,6 +406,11 @@ environment `.venv` in this folder, the tested versions of `constraints.txt`), o
 `python -m pip install -r requirements.txt` (Python 3.12 or newer). `atualizar_oced.bat` updates an installed folder
 to the newest version of this repository (branch `main`), keeping a backup and rolling back on any failure.
 
+`.venv` uses the Python it was made with. When that Python is removed or replaced (for example Python 3.14
+uninstalled), or the packages of `.venv` are missing (an install that was interrupted), `run_oced.bat` says so
+instead of starting, and running `install_oced.bat` again (or `INSTALL_OCED.bat` from the USB drive) makes `.venv`
+again or installs its packages again; the work folder is not touched.
+
 The work folders go to `workspace/` in this folder. The environment variable `OCED_WORKSPACE`, read when the app
 starts, puts them elsewhere: `setx OCED_WORKSPACE C:\OCED_work` in a Command Prompt, then close the app's window and
 start it again with a double click on `run_oced.bat` or from a new Command Prompt (setx does not change the Command
@@ -482,9 +498,12 @@ and every step follows the file picked.
      file is computed again from its wet mass
      with these values (SMS ignores the dry yield a point file carries); a file without a moisture column keeps the
      dry / wet ratio of each of its readings.
-   - *Field files* (always visible, optional): one field boundary and one management zone map for every harvest file
-     of the work, given before or after the data is opened; step 3 clips to the boundary (S1) and both replays use
-     the zone map. A file can still have its own boundary (step 3) and its own zone map (its replay).
+   - *Field boundary and zone map* (inputs 2 and 3, optional): one of each for every harvest file
+     of the work, given before or after the data is opened; step 3 clips to the boundary (S1) and every replay
+     (steps 2, 4 and 5) uses the zone map. A file can still have its own boundary (step 3). From 0.4.3 the four
+     inputs of step 1 are numbered in one sequence at the top (1 Yield data, 2 Field boundary, 3 Management zone
+     map, 4 Plot boundary), and the zone map is given here only: the replays show it and have no upload of their own
+     (a file's own zone map kept by an earlier version still shows, with its column and *Remove*).
    - *Plot boundary · optional* (per harvest file): the polygons of the plots or strips to measure inside the field
      (a polygon file: a .zip, a shapefile, a .geojson, .gpkg, .kml or .kmz), the figure the small area leads with
      (grain / ground by default), the calibration CV, the interior cut and the edge rule. They do not change the
@@ -689,8 +708,9 @@ extracted (raw data: open it again for the current decode) or imported with othe
 product's yield volume limits: open the export again for the current import as SMS, or import it again in step 1,
 whose import settings then hold this version's values); a new cleaning does not change either. *What OCED reads*:
 the formats, SMS's default import of each source and the SMS 3-sigma sequence in full. *Action tree*: the six steps
-by their names, file by file: *1 · Files* the input, the field files and each file with its readings (a file name
-shows that file in steps 1 to 6), *2 · Raw map* the import of each file (SMS default, your settings and what they
+by their names, file by file: *1 · Files* the inputs (yield data, field boundary, zone map, plot boundary) and
+each file with its readings (a file name shows that file in steps 1 to 6), *2 · Raw map* the import of each file
+(SMS default, your settings and what they
 change, as it is, as logged, older rule, import failed), *3 · Cleaning* the boundary, the grower's data and the
 cleaning (kept, removed %, L), *4 · Clean map* the edits by hand, *5 · Plots* the plot boundary of each harvest file
 (measured, given and not measured yet, or not needed), *6 · Final files* the outputs.
@@ -750,7 +770,14 @@ replay of the imported readings says 'raw, not cleaned'. `python -m engine.repla
 [--zone-csv zone_yield.csv] --out replay.html`; the page takes `#view=yield|zones&zb=1&card=1` (and `ptab=combines` for
 the tab shown first on a medium screen, where the zones and the combines share the right panel). A zone map that misses
 a quarter or more of the readings is said (a map of another field, or one that covers part of it). In the app the zone
-map belongs to its work: it is kept in the work folder (`zones/<tag>/`), and a file that cannot be read is a message.
+map belongs to its work: it is given in step 1 (Files, Management zone map) and every replay shows it; a file's own
+zone map given in its replay by an earlier version is kept in the work folder (`zones/<tag>/`) and still shown, and a
+file that cannot be read is a message. Each map has a title right above it that says what it is, and in a tab that
+draws more than one map (steps 2 to 5) a navy number: *Map 1* the raw data in SMS's default import, *Map 2* the data
+with your import settings (with the settings changed, before → after) and so on; step 3 the clean map and the removed
+points. A title is drawn only where its map is: an import with no located reading has none (its settings changed are
+listed under *Your import settings · no map*), and a tab left with one map has no number. When SMS's default import
+of a file is not at hand, *Map 1* is the import in use and step 2 says there is nothing to compare it with.
 
 **Readings removed or kept by hand, from the replay.** In *Play the harvest* of a cleaning (step 4), *Edit points*
 (in the title card of the player) pauses and shows the whole field. A click on a kept reading marks it to be removed

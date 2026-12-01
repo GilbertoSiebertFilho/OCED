@@ -7,7 +7,7 @@ the small CSS of the page).
     st.set_page_config(page_title=brand.NAME, page_icon=brand.page_icon(), layout="wide")
     brand.inject()                    # once per run, right after set_page_config
     st.logo(brand.LOGO_H, icon_image=brand.LOGO_SHIELD, size="large")
-    brand.step_header(1, "Files", "The raw data and the field files")   # the numbered heading of a step card
+    brand.step_header(1, "Files", "The yield data and the boundaries")   # the numbered heading of a step card
     brand.brand_block()               # name, version and tagline of the title bar
 
 Palette (assets/brand/BRAND.md, the Olds College site stylesheet): navy is the primary colour (buttons, headings,
@@ -43,7 +43,7 @@ NAME = "OCED"
 LONG_NAME = "OCED — Olds College Extract Data"
 TAGLINE = "Olds College Extract Data · raw yield data to clean shapefiles with the SMS 3-sigma sequence"
 ORG = "Olds College Smart Farm (OFPE)"
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 # ---- palette (hex strings; BRAND.md)
 NAVY = "#00358E"            # primary: buttons, headings, tree group titles, active states, lines and fits in figures
@@ -382,6 +382,20 @@ div[data-testid="stCaptionContainer"] a {{ color: {link}; }}
 .oced-badge-as_is, .oced-badge-as_logged {{ background: transparent; color: {link}; border: 1px solid {blue}; }}
 .oced-badge-older, .oced-badge-failed {{ background: transparent; color: light-dark({ORANGE_TEXT}, {ORANGE});
   border: 1px solid {ORANGE}; }}
+/* ---- 0.4.3: the title of each map of a tab with more than one map ('Map 1' badge in navy + what the map is), and
+   the numbered inputs of step 1 (1 Yield data, 2 Field boundary, 3 Management zone map, 4 Plot boundary) */
+.oced-map-title {{ display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem; margin: 0.9rem 0 0.2rem;
+  padding: 0.35rem 0 0.35rem 0.7rem; border-left: 4px solid {navy}; }}
+.oced-map-num {{ flex: none; display: inline-block; font-size: 0.8rem; font-weight: 800; letter-spacing: 0.03em;
+  padding: 0.12rem 0.6rem; border-radius: 6px; background: {navy}; color: #FFFFFF; border: 1px solid {navy};
+  white-space: nowrap; }}
+.oced-map-name {{ font-size: 1.08rem; font-weight: 800; color: {heading}; line-height: 1.25; }}
+.oced-seq {{ display: flex; align-items: center; gap: 0.5rem; margin: 0.55rem 0 0.15rem; }}
+.oced-seq-num {{ flex: none; width: 1.55rem; height: 1.55rem; border-radius: 50%; display: inline-flex;
+  align-items: center; justify-content: center; font-size: 0.85rem; font-weight: 800; color: #FFFFFF;
+  background: {navy}; }}
+.oced-seq-name {{ font-size: 1.0rem; font-weight: 800; color: {heading}; }}
+.oced-seq-note {{ font-size: 0.86rem; color: {muted}; }}
 /* ---- the labels of a group of fields (OPERATION, FILTER ...) */
 .oced-group {{ font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
   color: {muted}; margin: 0.35rem 0 0.1rem; }}
@@ -520,6 +534,24 @@ def import_badge(kind: str) -> str:
     return f'<span class="oced-badge oced-badge-{k}">{html.escape(BADGE_WORDS[k])}</span>'
 
 
+def map_title_html(num: int | None, title: str) -> str:
+    """The title of a map (HTML, for st.markdown(..., unsafe_allow_html=True)): in a tab with more than one map, a navy
+    'Map <num>' badge and what the map is ('Raw data · SMS default import'); num None (a tab with one map): the title
+    alone. The .oced-map-* classes of inject(); the badge is always navy (#00358E)."""
+    import html
+    badge = f'<span class="oced-map-num">Map {int(num)}</span>' if num else ""
+    return f'<div class="oced-map-title">{badge}<span class="oced-map-name">{html.escape(str(title))}</span></div>'
+
+
+def seq_title_html(num: int, title: str, note: str = "") -> str:
+    """A numbered input of step 1 (HTML): a navy number, its name and a short note ('1 Yield data · the raw data or a
+    point export'). The .oced-seq-* classes of inject()."""
+    import html
+    return (f'<div class="oced-seq"><span class="oced-seq-num">{int(num)}</span>'
+            f'<span class="oced-seq-name">{html.escape(str(title))}</span>'
+            + (f'<span class="oced-seq-note">· {html.escape(str(note))}</span>' if note else "") + "</div>")
+
+
 def group_label(text: str) -> None:
     """The small upper-case label of a group of fields (OPERATION, FILTER ...)."""
     import html
@@ -588,5 +620,5 @@ def rule():
 
 
 def footer_caption() -> str:
-    """The sidebar footer: 'OCED 0.4.2 · Olds College Smart Farm (OFPE)'."""
+    """The sidebar footer: 'OCED 0.4.3 · Olds College Smart Farm (OFPE)'."""
     return f"{NAME} {VERSION} · {ORG}"

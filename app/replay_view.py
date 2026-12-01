@@ -14,11 +14,12 @@ It reads the files only: nothing of the import or of the cleaning changes. The p
 opened (never on a rerun with it closed) and kept in Streamlit's cache (file, its modification time, the boundary,
 the steps, the makes and the management zone map).
 
-Management zone map (optional, engine/zones.py): a polygon file the user made elsewhere (OCED never builds zones),
-given once per file of the work (field): uploaded, or a file on this computer read in place. Like the boundary, an
-upload is kept in the work folder (zones/<tag>/), and the choice (file and class column) in zones/<tag>/zone_map.json
-there, so both replays of the file use it and it is still there after a rerun or when the work is opened again. With
-it, the player shows the zones and the yield inside each one, and zone_yield.csv can be downloaded.
+Management zone map (optional, engine/zones.py): a polygon file the user made elsewhere (OCED never builds zones).
+0.4.3: it is given in step 1 only (Files, Management zone map: the work's, field_zone) and every replay shows it; the
+replay has no upload of its own. A file of a work saved by an earlier version that has a zone map of its own (an
+upload kept in the work folder, zones/<tag>/, and the choice, file and class column, in zones/<tag>/zone_map.json)
+still shows it, with its column and Remove. With it, the player shows the zones and the yield inside each one, and
+zone_yield.csv can be downloaded.
 
 Edits by hand (step 4, the replay of a cleaning, when the caller gives on_edits): the player is mounted through a
 two-way component (st.components.v2, inline JavaScript, no build step: it holds the same self-contained player in an
@@ -34,9 +35,9 @@ edits' sends them (engine.replay.edit_keys stage 'import'), and on_edits merges 
 4's (one list of edits by hand per file); nothing is cleaned there.
 
 The work's own zone map (0.3.7, the field files of step 1): field_zone, used by every file without one of its own
-('From the field files'); 'Use another for this file' gives a file its own, which wins. A small area (the plots,
-small_area: engine.clean.small_area.replay_part) is drawn on the replay of the cleaning: in step 4's and in the replay of
-step 5 (Plots), a player of its own without Edit points.
+('From step 1 (zone map)'); a file's own of an earlier version wins until it is removed. A small area (the
+plots, small_area: engine.clean.small_area.replay_part) is drawn on the replay of the cleaning: in step 4's and
+in the replay of step 5 (Plots), a player of its own without Edit points.
 
 The machines' motion (0.4.2, engine/replay_motion.py): when the raw data of the work's file is John Deere Gen4 / G5
 display logs (.jdl, a folder or a zip, one zip per machine included), the player also draws every logged position of
@@ -457,7 +458,10 @@ def _set_zone_map(field: str, Z: dict | None):
 
 def _use_zone_file(field: str, source) -> str | None:
     """Keeps an uploaded zone map in the work folder (or takes a file on this computer in place), checks it and makes
-    it the field's zone map. Returns an error text, or None (a refused upload is not kept)."""
+    it a file's own zone map (zones/<field>/). Returns an error text, or None (a refused upload is not kept).
+    From 0.4.3 the app no longer calls it: the zone map is given in step 1 only, and the replays show it; kept for the
+    tests of the per-file zone state (tests/test_replay_zone_state.py), whose folder layout the replays still read for
+    a file's own zone map saved by an earlier version."""
     kind, val = source
     d = os.path.join(_zone_dir(field), "file")
     if kind == "upload":
@@ -494,119 +498,99 @@ def _use_zone_file(field: str, source) -> str | None:
 
 
 def zone_control(field: str | None, key: str, field_zone: dict | None = None, on_field_column=None) -> dict | None:
-    """The optional 'Management zone map' of the replay: upload or path, then the class column (the ranked
-    candidates, the first preselected), and a remove button. With the work's zone map (field_zone, step 1) and none of
-    the file's own: 'From the field files (step 1)', its column (on_field_column(column) changes the work's choice)
-    and 'Use another for this file'. Returns the zone map in use, or None."""
+    """The management zone map of the replay (0.4.3): always the work's, given in step 1 (Files, Management zone map;
+    field_zone), with its class column (on_field_column(column) changes the work's choice); no upload here. Without
+    one, a line says to give it in step 1. A file that kept a zone map of its own from an earlier version (a work saved
+    with one: zones/<tag>/zone_map.json) still shows it, with its column and Remove (then the work's applies). Returns
+    the zone map in use, or None."""
     if not field:
         return None
-    Z = zone_map_of(field, field_zone)
+    own = _own_zone_map_of(field)
     with st.container(border=True, key=f"zm_box_{key}"):
-        st.markdown("**Management zone map** · optional",
+        st.markdown("**Management zone map**",
                     help="A zone map made elsewhere (a prescription or management zone file of polygons, one column "
                          "that names the zones). OCED does not build zones: it plays the harvest over yours and shows "
                          "the yield inside each zone, and at the end whether the zones agree with the yield. The "
-                         "work's zone map is given in step 1 (Field files); a file can have its own here.")
-        if Z and Z.get("source") == "field" and not st.session_state.get(f"zm_other_{_zkey(field)}"):
-            if Z.get("missing"):
-                st.warning(f"The zone map of the field files ({Z.get('name')}) is no longer at {Z.get('path')}: give "
-                           "it again in step 1, or another one for this file.", icon=":material/warning:")
-            else:
-                info = zone_info(Z["path"], Z["fingerprint"], Z.get("column"))
-                if info.get("error"):
-                    st.error(info["error"], icon=":material/error:")
-                else:
-                    cols = [c["column"] for c in info["columns"]]
-                    lab = {c["column"]: f"{c['column']} · {c['n_classes']} zone{'s' if c['n_classes'] != 1 else ''} "
-                                        f"({', '.join(c['values'][:5])}{', ...' if c['n_classes'] > 5 else ''})"
-                           for c in info["columns"]}
-                    c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
-                    with c1:
-                        st.success(f"From the field files (step 1): {Z['name']} · {len(info['labels'])} zone"
-                                   f"{'s' if len(info['labels']) != 1 else ''}", icon=":material/layers:")
-                    with c2:
-                        cur = info["column"]
-                        pick = st.selectbox("Column that names the zones", cols,
-                                            index=cols.index(cur) if cur in cols else 0,
-                                            format_func=lambda c: lab.get(c, c), key=f"zm_fcol_{key}_{cur}",
-                                            help="The work's choice: every file that uses the field files' zone map.")
-                        if pick != cur and callable(on_field_column):
-                            on_field_column(pick)
-                            st.rerun()
-                    for n in info["notes"]:
-                        st.caption(n)
-            if st.button("Use another for this file", key=f"zm_other_b_{key}", icon=":material/layers:",
-                         help="This file gets its own zone map (it wins over the field files' one); the work's zone "
-                              "map is removed in step 1."):
-                st.session_state[f"zm_other_{_zkey(field)}"] = True
-                st.rerun()
-            return None if Z.get("missing") else dict(Z, column=zone_info(Z["path"], Z["fingerprint"],
-                                                                         Z.get("column")).get("column") or Z.get("column"))
-        Z = _own_zone_map_of(field)
-        if Z and Z.get("missing"):
-            st.warning(f"The zone map {Z.get('name')} is no longer at {Z.get('path')}.", icon=":material/warning:")
-            if st.button("Remove the zone map", key=f"zm_rm_{key}", icon=":material/delete:"):
-                _set_zone_map(field, None)
-                st.session_state.pop(f"zm_other_{_zkey(field)}", None)
-                st.rerun()
+                         "work's zone map is given in step 1 (Files, Management zone map); every replay shows it.")
+        if own:
+            return _own_zone_box(field, key, own)
+        Z = zone_record(field_zone)
+        if not Z:
+            st.caption(":material/layers: No management zone map: give it in step 1 (Files, Management zone map).")
             return None
-        if Z:
-            info = zone_info(Z["path"], Z["fingerprint"], Z.get("column"))
-            if info.get("error"):
-                st.error(info["error"], icon=":material/error:")
-                if st.button("Remove the zone map", key=f"zm_rm_{key}", icon=":material/delete:"):
-                    _set_zone_map(field, None)
-                    st.session_state.pop(f"zm_other_{_zkey(field)}", None)
-                    st.rerun()
-                return None
-            cols = [c["column"] for c in info["columns"]]
-            lab = {c["column"]: f"{c['column']} · {c['n_classes']} zone{'s' if c['n_classes'] != 1 else ''} "
-                                f"({', '.join(c['values'][:5])}{', ...' if c['n_classes'] > 5 else ''})"
-                   for c in info["columns"]}
-            c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
-            with c1:
-                st.success(f"{Z['name']} · {len(info['labels'])} management zone"
-                           f"{'s' if len(info['labels']) != 1 else ''}: {', '.join(info['labels'][:8])}"
-                           + (", ..." if len(info["labels"]) > 8 else ""), icon=":material/layers:")
-            with c2:
-                cur = info["column"]
-                pick = st.selectbox("Column that names the zones", cols, index=cols.index(cur) if cur in cols else 0,
-                                    format_func=lambda c: lab.get(c, c), key=f"zm_col_{key}_{cur}",
-                                    help="The columns with 1 to 12 different values; the likely one first.")
-                if pick != cur:
-                    _set_zone_map(field, dict(Z, column=pick))
-                    st.rerun()
-            for n in info["notes"]:
-                st.caption(n)
-            if st.button("Remove the zone map", key=f"zm_rm_{key}", icon=":material/delete:"):
-                _set_zone_map(field, None)
-                st.session_state.pop(f"zm_other_{_zkey(field)}", None)
+        if Z.get("missing"):
+            st.warning(f"The zone map of step 1 ({Z.get('name')}) is no longer at {Z.get('path')}: give it again in "
+                       "step 1 (Files, Management zone map).", icon=":material/warning:")
+            return None
+        info = zone_info(Z["path"], Z["fingerprint"], Z.get("column"))
+        if info.get("error"):
+            st.error(info["error"], icon=":material/error:")
+            return None
+        cols = [c["column"] for c in info["columns"]]
+        lab = {c["column"]: f"{c['column']} · {c['n_classes']} zone{'s' if c['n_classes'] != 1 else ''} "
+                            f"({', '.join(c['values'][:5])}{', ...' if c['n_classes'] > 5 else ''})"
+               for c in info["columns"]}
+        c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
+        with c1:
+            st.success(f"From step 1 (zone map): {Z['name']} · {len(info['labels'])} zone"
+                       f"{'s' if len(info['labels']) != 1 else ''}", icon=":material/layers:")
+        with c2:
+            cur = info["column"]
+            pick = st.selectbox("Column that names the zones", cols,
+                                index=cols.index(cur) if cur in cols else 0,
+                                format_func=lambda c: lab.get(c, c), key=f"zm_fcol_{key}_{cur}",
+                                help="The work's choice: every file that uses the zone map of step 1.")
+            if pick != cur and callable(on_field_column):
+                on_field_column(pick)
                 st.rerun()
-            return dict(Z, column=info["column"])
-        nonce = int(st.session_state.get(f"zm_nonce_{_zkey(field)}") or 0)
-        up = st.file_uploader("Zone map file", accept_multiple_files=True, type=ZONE_TYPES,
-                              key=f"zm_up_{key}_{nonce}",
-                              help="A .zip (a shapefile), the .shp + .shx + .dbf + .prj of a shapefile, a .geojson, "
-                                   ".gpkg, .kml or .kmz. Polygons with a column that names the zones (at most 12).")
-        with st.container(horizontal=True, vertical_alignment="bottom"):
-            zpath = st.text_input("or a file on this computer", key=f"zm_path_{key}",
-                                  placeholder=r"C:\...\zones.shp")
-            go = st.button("Use", type="primary", icon=":material/layers:", key=f"zm_use_{key}")
-        if field_zone and st.session_state.get(f"zm_other_{_zkey(field)}"):
-            if st.button("Back to the field files' zone map", key=f"zm_back_{key}", icon=":material/undo:"):
-                st.session_state.pop(f"zm_other_{_zkey(field)}", None)
-                st.rerun()
-        if go:
-            if not up and not (zpath or "").strip():
-                st.toast("Upload a zone map or type its path first", icon=":material/info:")
-            else:
-                err = _use_zone_file(field, ("upload", up) if up else ("path", zpath))
-                if err:
-                    st.error(err, icon=":material/error:")
-                else:
-                    st.session_state[f"zm_nonce_{_zkey(field)}"] = nonce + 1
-                    st.rerun()
-    return None
+        for n in info["notes"]:
+            st.caption(n)
+        return dict(Z, source="field", column=info.get("column") or Z.get("column"))
+
+
+def _remove_own(field: str, key: str):
+    if st.button("Remove the zone map", key=f"zm_rm_{key}", icon=":material/delete:",
+                 help="This file's own zone map of an earlier version goes; the replays then show the zone map of "
+                      "step 1."):
+        _set_zone_map(field, None)
+        st.session_state.pop(f"zm_other_{_zkey(field)}", None)
+        st.rerun()
+
+
+def _own_zone_box(field: str, key: str, Z: dict) -> dict | None:
+    """The zone map a file kept of its own (a work of an earlier version, given in its replay): shown as before, with
+    its class column and Remove; nothing new is given here."""
+    if Z.get("missing"):
+        st.warning(f"The zone map {Z.get('name')} of this file is no longer at {Z.get('path')}.",
+                   icon=":material/warning:")
+        _remove_own(field, key)
+        return None
+    info = zone_info(Z["path"], Z["fingerprint"], Z.get("column"))
+    if info.get("error"):
+        st.error(info["error"], icon=":material/error:")
+        _remove_own(field, key)
+        return None
+    cols = [c["column"] for c in info["columns"]]
+    lab = {c["column"]: f"{c['column']} · {c['n_classes']} zone{'s' if c['n_classes'] != 1 else ''} "
+                        f"({', '.join(c['values'][:5])}{', ...' if c['n_classes'] > 5 else ''})"
+           for c in info["columns"]}
+    c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
+    with c1:
+        st.success(f"This file's own (kept from an earlier version): {Z['name']} · {len(info['labels'])} management "
+                   f"zone{'s' if len(info['labels']) != 1 else ''}: {', '.join(info['labels'][:8])}"
+                   + (", ..." if len(info["labels"]) > 8 else ""), icon=":material/layers:")
+    with c2:
+        cur = info["column"]
+        pick = st.selectbox("Column that names the zones", cols, index=cols.index(cur) if cur in cols else 0,
+                            format_func=lambda c: lab.get(c, c), key=f"zm_col_{key}_{cur}",
+                            help="The columns with 1 to 12 different values; the likely one first.")
+        if pick != cur:
+            _set_zone_map(field, dict(Z, column=pick))
+            st.rerun()
+    for n in info["notes"]:
+        st.caption(n)
+    _remove_own(field, key)
+    return dict(Z, source="own", column=info["column"])
 
 
 # ------------------------------------------------------------------------------------------------ the section

@@ -1474,7 +1474,8 @@ def boundary_of(tag: str) -> dict | None:
 
 
 # ---- the field files of the work (0.3.7): one field boundary and one management zone map, given in step 1 for every
-# harvest file of the work (each file can still have its own: step 3's boundary box, its replay's zone map)
+# harvest file of the work (each file can still have its own boundary: step 3's boundary box; from 0.4.3 the zone map
+# is given here only, and a file's own zone map kept by an earlier version's replay is still shown there)
 FF_DIR = "field_files"
 
 
@@ -1754,25 +1755,25 @@ def _ff_use_found(f: dict, what: str):
 
 
 def field_files_panel():
-    """Step 1, under the open row and always visible: 'Field files · optional', the field boundary and the management
-    zone map of the work, for every harvest file of it (step 3's clip and field of interest, both replays); a file can
-    have its own in step 3 / in its replay. Before the data is opened, the files given here are used when it opens."""
+    """Step 1, under the open row and always visible: the inputs 2 to 4 of the sequence (1 Yield data is the open row):
+    2 the field boundary and 3 the management zone map of the work, for every harvest file of it (step 3's clip and
+    field of interest, every replay); a file can have its own boundary in step 3. Before the data is opened, the files
+    given here are used when it opens. 4 the plot boundary of the file on screen (plot_input_slot, 0.4.3: moved up
+    from the foot of step 1 to sit with the other inputs)."""
     F = ff()
     has_work = bool(ss.get("workdir")) and (bool(ss.datasets) or ss.get("cands") is not None)
     with st.container(key="ff_box"):
-        st.markdown("**Field files** · optional",
-                    help="The field boundary: every file of this work is clipped to it in step 3 (S1) and "
-                         "uses it as its field of interest, when at least 20 % of its readings lie inside it (+ 50 m); "
-                         "of a file of several field boundaries, each file takes the polygon holding most of its "
-                         "readings. The management zone map: both replays of every file show it. Nothing is clipped or "
-                         "cleaned here: the cleaning (step 3) applies them. A file can have its own boundary (step 3) "
-                         "and its own zone map (its replay).")
         for m in ss.pop("ff_msg", None) or []:
             st.error(m, icon=":material/error:")
         c_b, c_z = st.columns(2, gap="medium")
         with c_b:
             with st.container(key="ff_slot_b"):
-                st.markdown("**Field boundary**")
+                seq_title(2, "Field boundary", "optional",
+                          help="Every file of this work is clipped to it in step 3 (S1) and uses it as its field of "
+                               "interest, when at least 20 % of its readings lie inside it (+ 50 m); of a file of "
+                               "several field boundaries, each file takes the polygon holding most of its readings. "
+                               "Nothing is clipped or cleaned here: the cleaning (step 3) applies it. A file can have "
+                               "its own boundary (step 3).")
                 FB = field_boundary()
                 if F.get("boundary") and not FB:
                     st.warning(f"The field boundary {F['boundary'].get('name')} is no longer at "
@@ -1795,7 +1796,10 @@ def field_files_panel():
                         st.rerun()
         with c_z:
             with st.container(key="ff_slot_z"):
-                st.markdown("**Management zone map**")
+                seq_title(3, "Management zone map", "optional",
+                          help="A zone map made elsewhere (polygons with a column that names the zones): every replay "
+                               "of every file of this work (steps 2, 4 and 5) shows it, with the yield inside each "
+                               "zone. It is given here only.")
                 Z = replay_view.zone_record(field_zone_map())
                 if Z and Z.get("missing"):
                     st.warning(f"The zone map {Z.get('name')} is no longer at {Z.get('path')}.",
@@ -1848,9 +1852,36 @@ def field_files_panel():
                 if "zones" in (f.get("kinds") or []) and not same_z:
                     st.button("Use as the zone map", key=f"ff_found_z_{i}", icon=":material/layers:",
                               on_click=_ff_use_found, args=(f, "zones"))
-        st.caption("Every file of this work uses them (step 3's clip and field of interest, both replays); a "
-                   "file can have its own in step 3 and in its replay."
+        st.caption("Every file of this work uses them (step 3's clip and field of interest, every replay); a "
+                   "file can have its own boundary in step 3."
                    + ("" if has_work else " Given before the data is opened, they are used when it opens."))
+        plot_input_slot()
+
+
+def plot_input_slot():
+    """Step 1, input 4 of the sequence, right under the field boundary and the zone map: the plot boundary of the
+    file on screen (plot_boundary_panel, unchanged: its keys, its messages, its file per harvest file). Before any data
+    is opened, or for a file that has none (a planter or sprayer file, a file whose points are not at hand), one line
+    says why."""
+    DS = ss.datasets or {}
+    with st.container(key="ff_slot_p"):
+        seq_title(4, "Plot boundary", "small plots, optional",
+                  help="The polygons of the plots or strips to measure inside the field, per harvest file. They do not "
+                       "change the cleaning: step 5 (Plots) measures them after it.")
+        if not DS:
+            st.caption("Given per harvest file once its data is opened (1, Yield data).")
+            return
+        tag = ss.active if ss.active in DS else next(iter(DS))
+        D = DS[tag]
+        if not D.get("shp") or not os.path.exists(D["shp"]):
+            st.caption(f"The points of {_md_text(tag)} are not at hand (said below): no plot boundary for it now.")
+            return
+        if not D.get("yield", True):
+            st.caption(f"{_md_text(tag)} is not a yield file: the plot boundary is for harvest files.")
+            return
+        if len(DS) > 1:
+            st.caption(f"For **{_md_text(tag)}**, the file on screen (the File picker above the steps changes it).")
+        plot_boundary_panel(tag, D)
 
 
 # ------------------------------------------------------------------------------------------------ grower's data
@@ -2368,7 +2399,7 @@ def remove_import_edits(tag: str):
                            + (": clean it again in step 3 for the automatic cleaning." if has_cleaning(tag) else "."))
 
 
-def without_cleaning_block(tag: str, D: dict, V1: dict, outline=None):
+def without_cleaning_block(tag: str, D: dict, V1: dict, outline=None, maps=None):
     """Step 2, under the replay of the imported readings: the data used as it is (an export already clean, say),
     with the edits by hand of Play the harvest: the edits line, 'Remove all edits', the strip and the map of the edited
     data against SMS's default, and the downloads: the shapefile, the shapefile for DIFM and the edits file."""
@@ -2421,6 +2452,8 @@ def without_cleaning_block(tag: str, D: dict, V1: dict, outline=None):
             return
         EC = WF["edited"]
         if EC:
+            if maps is not None:
+                maps.title("Without cleaning · your edits by hand")
             badge_line("edits", f"{int(EC['n']):,} readings ({int(EC['n_removed']):,} removed by hand)",
                        "The import in use without the readings removed by hand ("
                        + ("byte for byte the import's records" if str(EC.get("way")).startswith("byte") else
@@ -3075,30 +3108,39 @@ def default_resolved(B: dict) -> dict:
     return si.resolve(S, (B or {}).get("crop"), (B or {}).get("monitor"), (B or {}).get("fmt"))
 
 
-def _fmt_setting(v, d) -> str:
+def _fmt_setting(v, d, unit: str | None = None) -> str:
     if d == "flag":
         return "on" if v else "off"
     if d == "product":
         return str(v) if v else "unknown"
     if v is None or v == si.AUTO:
         return "none"
-    return f"{float(v):,.{d}f}"
+    return f"{float(v):,.{d}f}" + (f" {unit}" if unit else "")
 
 
-def import_changes(R_from: dict | None, R_to: dict | None, keys=None) -> list:
+# the unit of each import setting, for import_changes(..., units=True) (step 2's list under the map of your settings)
+SETTING_UNITS = {"test_weight_lb_bu": "lb/bu", "dry_moisture_pct": "%", "min_yield": "bu/ac", "max_yield": "bu/ac",
+                 "start_delay_s": "s", "stop_delay_s": "s", "flow_shift_s": "s"}
+
+
+def import_changes(R_from: dict | None, R_to: dict | None, keys=None, units: bool = False) -> list:
     """['Max. yield volume 300.00 → 150.00', 'Manual swath off → on (30.00 ft)', ...]: the import settings in which
     R_to differs from R_from, in the order of the import settings' fields ('none' for no value, flags 'on' / 'off'). keys: only
-    these settings (e.g. IMPORT_KEYS_SHOWN)."""
+    these settings (e.g. IMPORT_KEYS_SHOWN). units: each value with its unit ('300.00 bu/ac → 150.00 bu/ac'; 0.4.3,
+    the list under step 2's map of your settings)."""
     a, b = R_from or {}, R_to or {}
     out = []
 
     def want(k):
         return keys is None or k in keys
+
+    def u(k):
+        return SETTING_UNITS.get(k) if units else None
     for k, lab, d in (("product", "Product", "product"), ("test_weight_lb_bu", "Weight to volume", 2),
                       ("dry_moisture_pct", "Dry moisture", 2), ("expand_dry_moisture", "Expand dry moisture", "flag")):
         if want(k) and not (((a.get(k) or None) == (b.get(k) or None)) if d == "product" else
                             (bool(a.get(k)) == bool(b.get(k))) if d == "flag" else _same_value(a.get(k), b.get(k))):
-            out.append(f"{lab} {_fmt_setting(a.get(k), d)} → {_fmt_setting(b.get(k), d)}")
+            out.append(f"{lab} {_fmt_setting(a.get(k), d, u(k))} → {_fmt_setting(b.get(k), d, u(k))}")
     for flag, k, lab, unit in (("use_manual_swath", "manual_swath_ft", "Manual swath", "ft"),
                                ("use_manual_moisture", "manual_moisture_pct", "Manual moisture", "%")):
         if not want(flag):
@@ -3108,12 +3150,20 @@ def import_changes(R_from: dict | None, R_to: dict | None, keys=None) -> list:
             out.append(f"{lab} {'on' if fa else 'off'} → {'on' if fb else 'off'}"
                        + (f" ({_fmt_setting(b.get(k), 2)} {unit})" if fb and b.get(k) is not None else ""))
         elif fa and not _same_value(a.get(k), b.get(k)):
-            out.append(f"{lab} {_fmt_setting(a.get(k), 2)} → {_fmt_setting(b.get(k), 2)} {unit}")
-    for k, lab, d in (("min_yield", "Min. yield volume", 3), ("max_yield", "Max. yield volume", 2),
+            out.append(f"{lab} {_fmt_setting(a.get(k), 2, unit)} → {_fmt_setting(b.get(k), 2, unit)}" if units else
+                       f"{lab} {_fmt_setting(a.get(k), 2)} → {_fmt_setting(b.get(k), 2)} {unit}")
+    # the min. yield volume: three decimals as SMS's import shows it, two in step 2's list with units (0.4.3); a change
+    # that two decimals would hide (0.000 → 0.004 reads 0.00 → 0.00) gets more on that line, up to six
+    for k, lab, d in (("min_yield", "Min. yield volume", 2 if units else 3), ("max_yield", "Max. yield volume", 2),
                       ("start_delay_s", "Start delay", 2), ("stop_delay_s", "Stop delay", 2),
                       ("flow_shift_s", "Flow shift", 2)):
         if want(k) and not _same_value(a.get(k), b.get(k)):
-            out.append(f"{lab} {_fmt_setting(a.get(k), d)} → {_fmt_setting(b.get(k), d)}")
+            sa, sb = _fmt_setting(a.get(k), d, u(k)), _fmt_setting(b.get(k), d, u(k))
+            for dd in range(d + 1, 7):
+                if sa != sb:
+                    break
+                sa, sb = _fmt_setting(a.get(k), dd, u(k)), _fmt_setting(b.get(k), dd, u(k))
+            out.append(f"{lab} {sa} → {sb}")
     return out
 
 
@@ -6663,13 +6713,13 @@ def restore_work(wd: str):
             F["boundary"] = load_boundary("", ("path", FR["boundary"]["path"]))
         except Exception as e:
             F["boundary"] = None
-            probs.append(f"the field files' boundary {FR['boundary'].get('path')} could not be read ({e})")
+            probs.append(f"step 1's field boundary {FR['boundary'].get('path')} could not be read ({e})")
     if FR.get("zones"):
         Zr = FR["zones"]
         if Zr.get("path") and os.path.exists(Zr["path"]):
             F["zones"] = {k: Zr.get(k) for k in ("path", "name", "column", "fingerprint", "stamp")}
         else:
-            probs.append(f"the field files' zone map {Zr.get('path')} could not be read (it is no longer there)")
+            probs.append(f"step 1's zone map {Zr.get('path')} could not be read (it is no longer there)")
     for t, A_ in ss.away.items():                      # the small area of a file set aside, as saved
         if t in (rec.get("small_area") or {}):
             A_["small_area"] = rec["small_area"][t]
@@ -7035,7 +7085,7 @@ def action_tree():
                                               else ("opened from a saved work" if DSx else "nothing opened")))
         FBx, FZx = field_boundary(), field_zone_map()
         if FBx or FZx:
-            st.caption(f"{_tick(True)} field files: " + " · ".join(x for x in (
+            st.caption(f"{_tick(True)} step 1: " + " · ".join(x for x in (
                 (f"boundary {html.escape(FBx['name'])}" if FBx else ""),
                 (f"zones {html.escape(str(FZx.get('name')))}" if FZx else "")) if x))
         for t, D in DSx.items():
@@ -7058,7 +7108,7 @@ def action_tree():
             B, G, C = boundary_of(t), ss.grower.get(t) or {}, ss.cleaned.get(t)
             lines = [f"**{html.escape(t)}**",
                      f"{_tick(bool(B))} boundary: " + (f"{html.escape(B['name'])} · {B['area_ac']:,.2f} ac"
-                                                       + (" · from the field files" if B.get("source") == "field"
+                                                       + (" · from step 1" if B.get("source") == "field"
                                                           else " · own" if field_boundary() else "") if B
                                                        else ("none for this file" if ff()["use"].get(t) == "none"
                                                              else "none"))]
@@ -7680,7 +7730,7 @@ def settings_summary(tag: str, IS_Y: bool, P0: dict, n_combines: int = 0) -> str
     TKs = file_key(tag)
     B = ss.boundary.get(tag)
     BR = boundary_of(tag)                                # the boundary used: own, or the field files' (0.3.7)
-    bnd = ("boundary ✓ (field files)" if (BR and BR.get("source") == "field") else
+    bnd = ("boundary ✓ (step 1)" if (BR and BR.get("source") == "field") else
            "boundary ✓" if (B and not B.get("needs_choice")) else "boundary: choose the field" if B else "no boundary")
     if not IS_Y:
         A = ss.a3set.get(tag) or {}
@@ -8387,7 +8437,7 @@ def sa_state_legend(MD: dict) -> str:
     return '<div style="display:flex;flex-wrap:wrap">' + "".join(items) + "</div>"
 
 
-def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None):
+def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None, maps=None):
     """Under the small-area table, the readings as the general map draws them (strips_layer on rgba_of's colour scale
     of the dry yield, legend's bar under the map, map_tooltip's hover): every reading near the polygons as its strip
     (faint; a reading the cleaning removed in the replay's grey when its strip reaches into a polygon, else in orange,
@@ -8411,6 +8461,8 @@ def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None):
         return
     if not MD["lon"]:
         return
+    if maps is not None:
+        maps.title("Small area · the readings counted in each plot")
     k = key_of(C["shp"])
     sig = hashlib.md5(repr(args).encode("utf-8")).hexdigest()[:12]
     ss[f"sa_sig_{k}"] = sig                              # the map shown: a pick of another map is not shown
@@ -8666,7 +8718,7 @@ def small_area_figures(SA: dict, k: str):
                                                     {"difference (bu/ac)": "%.2f", "± (95 %)": "%.2f"}))
 
 
-def small_area_box(C: dict, tag: str | None = None):
+def small_area_box(C: dict, tag: str | None = None, maps=None):
     """Step 5 (Plots), under the clean map with the plot boundary: the small area cut AFTER the whole-field cleaning
     (engine/clean/small_area.py, the same as the command line's --small-area / --edge-rule). A polygon file (one or several polygons) and an edge
     rule; per polygon the kept readings that count (readings, acres, total dry bu, area-weighted and plain mean, min,
@@ -8686,7 +8738,7 @@ def small_area_box(C: dict, tag: str | None = None):
     with st.expander("Small area (cut after the cleaning)", icon=":material/crop_square:",
                      expanded=bool(SA or A or plot_area_of(tag).get("source")), key=f"sa_box_{k}"):
         st.caption("The 3-sigma limits stay those of the whole field: the readings the cleaning kept are counted in "
-                   "each polygon of the plot boundary given in step 1. (The field boundary, step 1's field files or "
+                   "each polygon of the plot boundary given in step 1. (The field boundary, given in step 1 or "
                    "this file's own in step 3, cuts before the cleaning, so a small area there would get its limits "
                    "from its own few readings.) Kept with this file: it is measured again after every cleaning of it, "
                    "also after Edit points.")
@@ -8819,7 +8871,7 @@ def small_area_box(C: dict, tag: str | None = None):
             st.caption("Cleaned map average · " + line)
         path_ = (A or {}).get("path")
         if path_ and os.path.exists(path_):
-            small_area_map(C, SA, path_, tag)
+            small_area_map(C, SA, path_, tag, maps=maps)
         Fs = SA.get("files") or {}
         with st.container(horizontal=True):
             for i_, (f_, lab, mime) in enumerate(((Fs.get("csv"), "Small area table (.csv)", "text/csv"),
@@ -10090,6 +10142,40 @@ def import_values_text(RS: dict) -> str:
     return " · ".join(parts)
 
 
+class MapTitles:
+    """The titles of the maps of one tab (0.4.3): title(text) is called right before a map that is drawn (never for a
+    map that is not), in a placeholder of its own; the numbers follow the titles really drawn: the title alone while
+    the tab has one map, 'Map 1', 'Map 2' ... in their order once it has more than one (the titles drawn before are
+    drawn again with their number)."""
+
+    def __init__(self):
+        self.items = []
+
+    @property
+    def n(self) -> int:
+        return len(self.items)
+
+    def title(self, text: str, help: str | None = None):
+        self.items.append((st.empty(), text, help))
+        numbered = len(self.items) > 1
+        for i, (ph, t, h) in enumerate(self.items):
+            if numbered or i == len(self.items) - 1:
+                with ph:
+                    map_title(i + 1 if numbered else None, t, help=h)
+
+
+def map_title(num: int | None, title: str, help: str | None = None):
+    """The title of a map (brand.map_title_html): 'Map <num>' in navy and what the map is, in a tab with more than one
+    map; num None: the title alone (a tab with one map). help: its (?) text."""
+    st.markdown(brand.map_title_html(num, title), unsafe_allow_html=True, help=help)
+
+
+def seq_title(num: int, title: str, note: str = "", help: str | None = None):
+    """A numbered input of step 1 (brand.seq_title_html): 1 Yield data, 2 Field boundary, 3 Management zone map,
+    4 Plot boundary."""
+    st.markdown(brand.seq_title_html(num, title, note), unsafe_allow_html=True, help=help or None)
+
+
 def badge_line(kind: str, text: str, help: str | None = None):
     """One line with the badge of an import before it (brand.import_badge) and its "?"."""
     st.markdown(f"{brand.import_badge(kind)} {html.escape(str(text))}", unsafe_allow_html=True, help=help or None)
@@ -10898,21 +10984,77 @@ def import_panel(tag: str, D: dict, V1: dict, outline=None, data: bool = True) -
     return pending
 
 
-def import_data_view(tag: str, D: dict, V1: dict, outline=None, plots: dict | None = None):
+# the title of step 2's first map by the import it shows (step1_badge's kind)
+RAW_MAP_WORDS = {"default": "SMS default import", "custom": "your import settings", "as_is": "the file as it is",
+                 "as_logged": "as the monitor logged it", "older": "an earlier OCED import",
+                 "failed": "the readings as the file gives them (import failed)"}
+# the title of step 2's second map by the import in use (import_kind)
+IMPORT_MAP_TITLES = {"custom": "With your import settings", "as_is": "The file as it is · not imported as SMS",
+                     "as_logged": "As the monitor logged it · not imported as SMS"}
+# the plain heading in place of that title when the import in use leaves no located reading (no map, so no number)
+IMPORT_NO_MAP_HEADINGS = {"custom": "Your import settings · no map"}
+
+
+def import_view_shown(D: dict) -> bool:
+    """Step 2 draws the data of the import in use under SMS's default (import_data_view): a harvest file whose import in
+    use is not the default (your settings, the file as it is or as logged) and did not fail."""
+    if not D.get("yield", True):
+        return False
+    B = import_basis(D)
+    return not (B is None or B.get("pending") or import_mode(D) == "default" or failed_in_use(D))
+
+
+def import_map_changes(V1: dict, D: dict, kind: str):
+    """Right under the title of step 2's second map: the import settings that differ from SMS's default import
+    (import_changes from the default's resolved settings to the import in use, before → after, with units). V1 not
+    SMS's default import (step 2 then shows the import in use as its first map): nothing to compare with."""
+    if not V1.get("is_default"):
+        st.caption("SMS's default import of this file is not at hand: nothing to compare with.")
+        return
+    RS_1 = (V1.get("sms_import") or {}).get("resolved") or {}
+    RS_a = (D.get("sms_import") or {}).get("resolved") or {}
+    if kind != "custom":
+        st.caption("Not imported as SMS: the readings as the file gives them, so no import setting applies.")
+        return
+    if not (RS_1 and RS_a):                              # a record without its settings: nothing to compare
+        return
+    ch = import_changes(RS_1, RS_a, units=True)
+    if ch:
+        st.markdown("**Changed from SMS's default import** (before → after)\n\n"
+                    + "\n".join(f"- {_md_text(x)}" for x in ch))
+    else:
+        st.caption("Your settings give every import value of SMS's default import (the change is in a setting that "
+                   "leaves them as they are).")
+
+
+def import_data_view(tag: str, D: dict, V1: dict, outline=None, plots: dict | None = None,
+                     maps=None):
     """Step 2, under the map of SMS's default import: the data of the import in use when it is not the default
     (your settings, the file as it is or as logged): four cards against the default and its map, on the default's
     colour scale, and its import details. Nothing for a file in SMS's default import, a planter or sprayer file, a
     file with no record of its import or a failed import in use."""
-    if not D.get("yield", True):
-        return
-    B = import_basis(D)
-    if B is None or B.get("pending") or import_mode(D) == "default" or failed_in_use(D):
+    if not import_view_shown(D):
         return
     IM = D.get("sms_import") or {}
-    # ---- the changed data: four cards against the default and its map, on the default's colour scale
+    # ---- its title (Map 2, navy; only when its map follows: an import that leaves no located reading has no map)
+    # and the settings changed, then four cards against the default and its map, on the default's colour scale
+    kind2 = import_kind(tag, D)
+    if not V1.get("is_default"):
+        # SMS's default import of the file is not at hand: step 2's first map already shows the import in use, so it is
+        # not drawn a second time (no Map 2 title, no map), and there is nothing to compare it with
+        import_map_changes(V1, D, kind2)
+        return
     V2 = active_view(D)
-    slot2 = st.container()                   # the strip, drawn once it is known whether the map under it is open
     N2 = view_numbers(V2)
+    name2 = IMPORT_MAP_TITLES.get(kind2) or f"The import in use · {kind_word(kind2)}"
+    if N2["located"]:
+        (maps or MapTitles()).title(name2)
+    else:
+        # no map follows, so no (numbered) map title: a plain heading keeps the list of the settings changed from
+        # hanging under the first map's details
+        st.markdown(f"**{_md_text(IMPORT_NO_MAP_HEADINGS.get(kind2) or name2 + ' · no map')}**")
+    import_map_changes(V1, D, kind2)
+    slot2 = st.container()                   # the strip, drawn once it is known whether the map under it is open
     RS_a, RS_1 = IM.get("resolved") or {}, ((V1.get("sms_import") or {}).get("resolved") or {})
     if (V2.get("report") or {}).get("sms_summary") and any(
             not _same_value(RS_a.get(k), RS_1.get(k)) for k in ("test_weight_lb_bu", "dry_moisture_pct",
@@ -10956,7 +11098,7 @@ with st.sidebar:
     st.markdown(f"**{NAME} {VERSION}** · Olds College Extract Data")
     with st.expander("What OCED reads", icon=":material/info:"):
         st.caption("The data of combines, planters and sprayers in six steps, the tabs at the top: 1 the files (the "
-                   "raw data, the field boundary, the plot boundary, the zone map and, folded, the import settings), "
+                   "yield data, the field boundary, the zone map, the plot boundary and, folded, the import settings), "
                    "2 the raw map with SMS's default import, its statistics and the harvest replay, 3 the 3-sigma "
                    "cleaning with the clip to the field boundary and the grower's data to validate or adjust the "
                    "yields, 4 the clean map with the harvest replay and the edits by hand, 5 the plots: the plot "
@@ -11055,7 +11197,7 @@ def end_of_page():
 # cards (step_card), the count in the title bar and Back / Next step are all drawn from this list. Only the open tab is
 # drawn in a run (st.tabs with on_change="rerun" and the tab's .open). The plots (the small area cut with the plot
 # boundary of step 1) have a step of their own, 5, between the clean map and the final files.
-STEPS = (("files", 1, "Files", "The raw data, the field boundary, the plot boundary and the zone map",
+STEPS = (("files", 1, "Files", "The yield data, the field boundary, the zone map and the plot boundary",
           ":material/folder_open:"),
          ("raw", 2, "Raw map", "The imported readings on the map, their statistics and the harvest replay",
           ":material/map:"),
@@ -11082,10 +11224,10 @@ ALL_STEPS = os.environ.get("OCED_ALL_STEPS") == "1"
 # an uploaded plot boundary is held as bytes in ss.plot_area)
 KEEP_KEYS = {1: ("path_in", "cand_idx", "cal_", "tb_", "al_", "fd_", "md_", "pts_", "isl_", "onecrop_", "cnh_tot_",
                  "fi_", "ff_path_", "sa_path_", "sa_meth_", "sa_cv_", "sa_int_", "sa_rule_"),
-             2: ("attr_raw_", "attr_imp_", "zm_path_imp_", "draw_raw_", "draw_imp_"),
+             2: ("attr_raw_", "attr_imp_", "draw_raw_", "draw_imp_"),
              3: ("attr_clean_", "bnd_path_", "draw_clean_"),
-             4: ("attr_plot_", "zm_path_clean_", "draw_plot_"),
-             5: ("attr_plots_", "zm_path_plots_", "draw_plots_"),
+             4: ("attr_plot_", "draw_plot_"),
+             5: ("attr_plots_", "draw_plots_"),
              6: ("nw_",)}
 # keys under those prefixes that are not re-seated: buttons and download buttons (Streamlit refuses a value set for
 # them: StreamlitValueAssignmentNotAllowedError when the button is drawn), and containers, expanders and toggles of
@@ -11734,6 +11876,7 @@ DONE.update(steps_done())
 def step1_files():
     with st.container(border=True, key="oced_step_1"):
         step_card(1, sub=file_sub(STEPS[0][3]))
+        seq_title(1, "Yield data", "the raw data of the machine or a point export")
         with (st.expander("Open other data", type="compact", key="open_box", icon=":material/folder_open:")
               if ss.datasets else st.container()):
             c_up, c_path = st.columns([1.35, 1], vertical_alignment="bottom")
@@ -11768,8 +11911,8 @@ def step1_files():
                             st.toast("Upload files or type a path first", icon=":material/info:")
             if ups:
                 st.caption("These files wait for Open: opening another step first empties this field (a path typed "
-                           "is kept). The field files below are kept.")
-        field_files_panel()                                  # the field boundary and zone map: always visible (0.3.7)
+                           "is kept). The field boundary, zone map and plot boundary below are kept.")
+        field_files_panel()                    # 2-4: the field boundary, zone map and plot boundary: always visible
         if ss.open_request:
             req, ss.open_request = ss.open_request, None
             pend = pending_field_files()                     # given in the panel before Open: kept for the new work
@@ -12105,9 +12248,8 @@ def step1_files():
             return
         brand.rule()
         if len(DS) > 1:
-            st.markdown(f"**{ss.active}** · the file on screen (the File picker above the steps changes it)")
-        plot_boundary_panel(ss.active, D)
-        import_settings_box(ss.active, D)
+            st.markdown(f"**{_md_text(ss.active)}** · the file on screen (the File picker above the steps changes it)")
+        import_settings_box(ss.active, D)        # the plot boundary (input 4) sits with the field files above (0.4.3)
         step_nav(1)
 
 
@@ -12129,6 +12271,13 @@ def step2_raw():
         if not V1.get("shp") or not os.path.exists(V1["shp"]):
             V1 = active_view(D)
         kind1, text1, help1 = step1_badge(V1, D, ss.active)
+        N1 = view_numbers(V1)
+        # the maps of this tab, each with its navy title right before it (0.4.3): the raw data, your import settings
+        # (when the import in use is not the default), the harvest replay and the map of your edits by hand; numbered
+        # Map 1, Map 2 ... once more than one is drawn, no title where no map follows (MapTitles)
+        MT = MapTitles()
+        if N1["located"]:
+            MT.title("Raw data · " + RAW_MAP_WORDS.get(kind1, kind_word(kind1)))
         badge_line(kind1, text1, help1)
         if default_note:
             st.caption(f":orange[{default_note[0].upper() + default_note[1:]}.]")
@@ -12138,7 +12287,6 @@ def step2_raw():
         if V1.get("yield", True) and from_section_export(D):
             st.info(OPS_SECTIONS_NOTICE, icon=":material/info:")
         slot1 = st.container()                   # the strip, drawn once it is known whether the map under it is open
-        N1 = view_numbers(V1)
         if IM1.get("crops_note"):
             st.warning(IM1["crops_note"][0].upper() + IM1["crops_note"][1:] + ".", icon=":material/warning:")
         sms_summary_line(V1.get("report"), V1.get("sms_import"))
@@ -12177,7 +12325,7 @@ def step2_raw():
         if V1.get("zip"):
             download("Extracted points (.zip)", V1["zip"], "application/zip", key=f"dl_ext_{ss.active}",
                      help="Every decoded reading, before the import as SMS.")
-        import_data_view(ss.active, D, V1, outline=out2 or None, plots=marks2)
+        import_data_view(ss.active, D, V1, outline=out2 or None, plots=marks2, maps=MT)
         D = ss.datasets[ss.active]
         df0 = read_points(D["shp"], mtime(D["shp"]))            # the import in use: what step 3 cleans
         n_located = located_in(df0)
@@ -12186,13 +12334,14 @@ def step2_raw():
             if IE is None and (edits_of(ss.active) or {}).get("error"):
                 st.error(f"The edits by hand of this file cannot be used: {edits_of(ss.active)['error']}",
                          icon=":material/error:")
+            MT.title("Harvest replay · the data in use")
             replay_view.section(D["shp"], f"imp_{key_of(D['shp'])}", outline=B_["outline"] if B_ else None,
                                 raw_root=lambda: _raw_root(D), title=ss.active, field=ss.active,
                                 motion_from=lambda: _motion_source(D),
                                 label="Play the harvest · zone map · edit points", edits=IE,
                                 on_edits=(lambda K, _t=ss.active: _on_import_edits(K, _t)) if IE is not None else None,
                                 field_zone=field_zone_map(), on_field_column=set_field_zone_column)
-            without_cleaning_block(ss.active, D, V1, outline=B_["outline"] if B_ else None)
+            without_cleaning_block(ss.active, D, V1, outline=B_["outline"] if B_ else None, maps=MT)
         step_nav(2)
 
 
@@ -12332,9 +12481,10 @@ def step3_cleaning():
                 other_k = f"bnd_other_{TK}"
                 own_input = False                             # the uploader / path / Use of this file's own boundary
                 if use_ == "none" and not B:
-                    st.info("No boundary for this file (the field files' boundary is not used): every reading goes into "
-                            "the cleaning. Give this file's own boundary below to clip it.", icon=":material/crop_free:")
-                    if FBS["FB"] and st.button("Use the field files' boundary", key=f"bnd_ff_back_{TK}",
+                    st.info("No boundary for this file (the field boundary of step 1 is not used): every reading goes "
+                            "into the cleaning. Give this file's own boundary below to clip it.",
+                            icon=":material/crop_free:")
+                    if FBS["FB"] and st.button("Use the field boundary of step 1", key=f"bnd_ff_back_{TK}",
                                                icon=":material/undo:"):
                         ff()["use"].pop(ss.active, None)
                         save_current(quiet=True)
@@ -12342,7 +12492,7 @@ def step3_cleaning():
                     own_input = True
                 elif not B and FBS["B"] and not ss.get(other_k):
                     RB = FBS["B"]
-                    st.success(f"From the field files (step 1): {RB['name']} · "
+                    st.success(f"From step 1 (field boundary): {RB['name']} · "
                                + (f"{chosen_fields(RB)} · " if RB.get("feature") else f"{RB['n_polygons']} polygon(s) · ")
                                + f"{RB['area_ac']:,.2f} ac" + ("" if clip else " · S1 is off: not clipped"),
                                icon=":material/crop_free:")
@@ -12353,7 +12503,9 @@ def step3_cleaning():
                         opts = [int(f["index"]) for f in FBf["fields"]]
                         lab = {int(f["index"]): f"{f['index']} · {f.get('name') or 'polygon ' + str(f['index'])} "
                                                 f"({float(f.get('area_ac') or 0):,.2f} ac)" for f in FBf["fields"]}
-                        sel = st.multiselect("The field files hold several fields: which one is this field?", opts,
+                        sel = st.multiselect("The field boundary of step 1 holds several fields: "
+                                             "which one is this field?",
+                                             opts,
                                              default=[v for v in (FBS["feature"] or []) if v in opts],
                                              key=f"ff_feat_{TK}", format_func=lab.get, placeholder="choose the field ...",
                                              help="Chosen for this file: the polygon holding most of its readings. "
@@ -12368,7 +12520,8 @@ def step3_cleaning():
                                         "field boundary. Give the field boundary to keep the alleys and the border.")
                     with st.container(horizontal=True):
                         if st.button("Use another for this file", key=f"bnd_ff_other_{TK}", icon=":material/edit:",
-                                     help="This file gets its own boundary (it wins over the field files' one)."):
+                                     help="This file gets its own boundary (it wins over the field boundary of "
+                                          "step 1)."):
                             ss[other_k] = True
                             st.rerun()
                         if st.button("No boundary for this file", key=f"bnd_ff_none_{TK}", icon=":material/block:",
@@ -12416,27 +12569,27 @@ def step3_cleaning():
                     for w in B.get("warnings") or []:
                         st.caption(w)
                     if FBS["FB"]:
-                        st.caption("This file's own boundary (the field files' boundary of step 1 is not used for it).")
+                        st.caption("This file's own boundary (the field boundary of step 1 is not used for it).")
                     with st.container(horizontal=True):
-                        if FBS["FB"] and st.button("Back to the field files' boundary", key=f"bnd_ff_back2_{TK}",
+                        if FBS["FB"] and st.button("Back to the field boundary of step 1", key=f"bnd_ff_back2_{TK}",
                                                    icon=":material/undo:"):
                             ss.boundary.pop(ss.active, None)
                             ff()["use"].pop(ss.active, None)
                             save_current(quiet=True)
                             st.rerun()
                         if st.button("Remove the boundary", icon=":material/delete:", key=f"bnd_rm_{TK}",
-                                     help="Then the field files' boundary applies again, when there is one."):
+                                     help="Then the field boundary of step 1 applies again, when there is one."):
                             ss.boundary.pop(ss.active, None)
                             if ff()["use"].get(ss.active) == "own":
                                 ff()["use"].pop(ss.active, None)
                             st.rerun()
                 else:
                     if FBS["FB"] and FBS["why"] in ("cover", "choice") and not ss.get(other_k):
-                        st.info((f"The field files' boundary holds {100 * float(FBS['share'] or 0):.0f} % of this file's "
-                                 "readings: not used for it (another field?). Give this file's own boundary."
+                        st.info((f"The field boundary of step 1 holds {100 * float(FBS['share'] or 0):.2f} % of this "
+                                 "file's readings: not used for it (another field?). Give this file's own boundary."
                                  if FBS["why"] == "cover" else
-                                 "The field files hold several fields and none is chosen for this file: choose it, or "
-                                 "give this file's own boundary."), icon=":material/crop_free:")
+                                 "The field boundary of step 1 holds several fields and none is chosen for this file: "
+                                 "choose it, or give this file's own boundary."), icon=":material/crop_free:")
                         if FBS["why"] == "choice":
                             FBf = FBS["FB"]
                             opts = [int(f["index"]) for f in FBf.get("fields") or []]
@@ -12450,7 +12603,7 @@ def step3_cleaning():
                                 st.rerun()
                     elif ss.get(other_k) and FBS["FB"]:
                         st.caption("This file's own boundary: give it below.")
-                        if st.button("Back to the field files' boundary", key=f"bnd_ff_back3_{TK}",
+                        if st.button("Back to the field boundary of step 1", key=f"bnd_ff_back3_{TK}",
                                      icon=":material/undo:"):
                             ss.pop(other_k, None)
                             st.rerun()
@@ -12742,6 +12895,10 @@ def step3_cleaning():
             ycol0 = (R.get("columns") or {}).get("yield") or "Yld_Vol_Dr"
             ycol0 = ycol0 if ycol0 in cols_clean else ("Yld_Vol_Dr" if "Yld_Vol_Dr" in cols_clean else None)
             corr = None if A3 else corrected_column(C, cols_clean, ycol0)
+            # the maps of this tab, each with its navy title (0.4.3): the clean map, and the removed points in the tab
+            # of that name; Map 1, Map 2 when both are drawn (MapTitles)
+            MT = MapTitles()
+            MT.title("Clean map · after the 3-sigma cleaning")
             explorer(C["shp"], key=f"clean_{key_of(C['shp'])}", height=520, default=(R["main"] if A3 else ycol0),
                      base_for={corr[0]: ycol0} if (corr and ycol0) else None,
                      labels={corr[0]: f"Final yield ({corr[0]})"} if corr else None,
@@ -12889,11 +13046,14 @@ def step3_cleaning():
             with tabs_["Removed points"]:
                 fl = C.get("flagged_shp")
                 if fl and os.path.exists(fl):
-                    st.markdown("**Removed points**",
-                                help="Every reading of the file: kept in green (faint), the removed ones in the colour of "
-                                     "the step that removed them."
-                                     + (" The readings outside the boundary (S1) are not drawn; the cyan line is the "
-                                        "boundary." if C.get("boundary") else ""))
+                    rp_help = ("Every reading of the file: kept in green (faint), the removed ones in the colour of "
+                               "the step that removed them."
+                               + (" The readings outside the boundary (S1) are not drawn; the cyan line is the "
+                                  "boundary." if C.get("boundary") else ""))
+                    if pdk is not None:                  # its navy title right before the map (0.4.3)
+                        MT.title("Removed points · the readings each step removed", help=rp_help)
+                    else:
+                        st.markdown("**Removed points**", help=rp_help)
                     F_ = read_points(fl, mtime(fl))
                     rb = F_["Rem_By"].astype(str).str[:2]
                     grp = np.where(pd.to_numeric(F_["Keep"], errors="coerce").to_numpy(float) == 1, "kept", rb)
@@ -13135,8 +13295,11 @@ def step4_cleanmap():
                     ss["reprocess"] = ss.active
                     ss["edits_msg"] = "Every edit by hand removed: the automatic cleaning."
                     st.rerun()
-        # ---- the clean map with the field boundary (the plots are drawn and measured in step 5)
-        clean_map_box(C, R, f"plot_{key_of(C['shp'])}", plots=False)
+        # ---- the clean map with the field boundary (the plots are drawn and measured in step 5); its title and the
+        # replay's, numbered when both are drawn (0.4.3, MapTitles)
+        fl4 = C.get("flagged_shp")
+        MT = MapTitles()
+        clean_map_box(C, R, f"plot_{key_of(C['shp'])}", plots=False, maps=MT)
         st.caption(("The line: the field boundary." if C.get("boundary") else "No field boundary for this file.")
                    + (f" The plots of the plot boundary are in step {PLOTS_STEP} ({STEPS[PLOTS_STEP - 1][2]}): their "
                       "map, Measure, figures, files and replay." if plots_given(ss.active) else ""))
@@ -13158,6 +13321,8 @@ def step4_cleanmap():
             st.rerun()
         # the replay of the cleaning with Edit points (the measured plots drawn in it, as before): its Reprocess cleans
         # the file again, and the cleaning measures the plots of step 5 again (small_area_again)
+        if fl4 and os.path.exists(fl4):
+            MT.title("Harvest replay · the cleaning, with edit points")
         replay_view.section(C.get("flagged_shp"), f"clean_{key_of(C['shp'])}", kind="clean",
                             outline=C["boundary"]["outline"] if C.get("boundary") else None,
                             raw_root=lambda: _raw_root(D), steps=replay_view.rp.step_names_of(R), title=ss.active,
@@ -13168,7 +13333,7 @@ def step4_cleanmap():
         step_nav(4)
 
 
-def clean_map_box(C: dict, R: dict, key: str, plots: bool):
+def clean_map_box(C: dict, R: dict, key: str, plots: bool, maps=None):
     """The clean map of steps 4 and 5 (key: plot_<file> in step 4, plots_<file> in step 5), the corrected yield one
     pill away: with the field boundary, and in step 5 (plots) the plot boundary with each plot's name. Open, folded in
     the test mode (where step 3's clean map is drawn in the same run: one clean map per run, as the long page of 0.3.x
@@ -13177,6 +13342,11 @@ def clean_map_box(C: dict, R: dict, key: str, plots: bool):
     ycol0 = (R.get("columns") or {}).get("yield") or "Yld_Vol_Dr"
     ycol0 = ycol0 if ycol0 in cols_clean else ("Yld_Vol_Dr" if "Yld_Vol_Dr" in cols_clean else None)
     corr = corrected_column(C, cols_clean, ycol0)
+    if maps is not None:                         # its navy title (0.4.3), and the correction factors one pill away
+        maps.title("Clean map · after the 3-sigma cleaning" + (" · with the plot boundary" if plots else ""))
+        if corr:
+            st.caption(f"After the correction factors: the pill Final yield ({corr[0]}) of this map, the clean yield x "
+                       + factors_word(C, corr[0], cols_clean) + ".", help=corr[1])
     rings, rings_from, n_plots, marks = plot_shown(ss.active) if plots else ([], None, 0, None)
     outline = list(C["boundary"]["outline"] if C.get("boundary") else []) + ([] if marks else list(rings))
     mb = map_box(key, ALL_STEPS)
@@ -13190,6 +13360,19 @@ def clean_map_box(C: dict, R: dict, key: str, plots: bool):
                      outline=outline or None, plots=marks, extras=False,
                      data=(f"clean, with the plot boundary (step {PLOTS_STEP})" if plots else "clean (step 4)"))
     return rings, rings_from, n_plots, marks
+
+
+def factors_word(C: dict, col: str, cols) -> str:
+    """The correction factors applied in a corrected yield column (corrected_column, of the clean file's columns
+    `cols`): 'the combine factor', 'the grower's weight (L)' or both, in words; the combine factor on the same
+    condition as corrected_column's (a factor not 1 and Yld_Harm in the file), so the caption and the pill's help
+    name the same factors."""
+    R = C["R"]
+    MF = [float(v) for v in ((R.get("machines") or {}).get("factor_applied") or {}).values()]
+    harm = "Yld_Harm" in cols and any(abs(v - 1) > 1e-9 for v in MF)
+    lev = col != "Yld_Harm"
+    return " and ".join((["the combine factor"] if harm else []) + (["the grower's weight (L)"] if lev else [])) or \
+        "the correction factors"
 
 
 def replay_small_area(C: dict, tag: str):
@@ -13232,7 +13415,10 @@ def step5_plots():
                        "again in step 3 to apply them; the plots are measured again with it.",
                        icon=":material/sync_problem:")
         k = key_of(C["shp"])
-        rings, rings_from, n_plots, _ = clean_map_box(C, R, f"plots_{k}", plots=True)
+        # the maps of this tab, each with its navy title (0.4.3): the clean map with the plots, the small area's map
+        # and the replay with the plots (both once the plots are measured)
+        MT = MapTitles()
+        rings, rings_from, n_plots, _ = clean_map_box(C, R, f"plots_{k}", plots=True, maps=MT)
         P1 = plot_area_of(tag)
         if rings:
             st.caption(("The lines: the field boundary and the" if C.get("boundary") else "The lines: the")
@@ -13244,9 +13430,11 @@ def step5_plots():
         if edits_line(R):
             st.caption(f"The clean map includes the edits by hand ({me.title_label(R).lower()}): they are made in "
                        "step 4's replay (Edit points).")
-        small_area_box(C, tag)                           # the small area cut after the cleaning (Measure)
+        small_area_box(C, tag, maps=MT)                  # the small area cut after the cleaning (Measure)
         sa = replay_small_area(C, tag)
         if sa:
+            if C.get("flagged_shp") and os.path.exists(C["flagged_shp"]):
+                MT.title("Harvest replay · the cleaning with the plots")
             replay_view.section(C.get("flagged_shp"), f"plots_{k}", kind="clean",
                                 outline=C["boundary"]["outline"] if C.get("boundary") else None,
                                 raw_root=lambda: _raw_root(D), steps=replay_view.rp.step_names_of(R), title=tag,

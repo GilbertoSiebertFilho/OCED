@@ -96,8 +96,8 @@ def _clean_all(at):
 
 def test_one_field_boundary_for_every_file_given_before_open(two, tmp_path, monkeypatch):
     """The boundary typed in the panel before Open is the work's field boundary: the file it covers is clipped to it
-    (the record's field of interest is the field file), step 3 says 'From the field files'; the file 450 m north is
-    not covered: no boundary, and step 3 says so."""
+    (the record's field of interest is the field file), step 3 says 'From step 1 (field boundary)'; the file 450 m
+    north is not covered: no boundary, and step 3 says so."""
     at = _app(tmp_path / "ws", monkeypatch)
     at.text_input(key="ff_path_b").input(two["boundary"])
     _run(at)
@@ -107,9 +107,9 @@ def test_one_field_boundary_for_every_file_given_before_open(two, tmp_path, monk
     assert FB and os.path.normcase(FB["path"]) == os.path.normcase(os.path.abspath(two["boundary"]))
     assert "ff_path_b" not in at.session_state.filtered_state                 # the panel is empty again
     _show(at, south)
-    assert any(s.value.startswith("From the field files (step 1): Synthetic_boundary.geojson") for s in at.success)
+    assert any(s.value.startswith("From step 1 (field boundary): Synthetic_boundary.geojson") for s in at.success)
     _show(at, north)
-    assert any("The field files' boundary holds 0 % of this file's readings: not used for it" in i.value
+    assert any("The field boundary of step 1 holds 0.00 % of this file's readings: not used for it" in i.value
                for i in at.info)
     _clean_all(at)
     Cs, Cn = at.session_state["cleaned"][south], at.session_state["cleaned"][north]
@@ -237,7 +237,8 @@ def test_a_polygon_file_found_in_the_input_is_offered_never_applied(two, tmp_pat
 
 
 def test_zone_map_of_the_work_in_both_replays_and_a_files_own(two, tmp_path, monkeypatch):
-    """The work's zone map shows in the replay of every file ('From the field files'); a file's own zone map wins;
+    """The work's zone map shows in the replay of every file ('From step 1 (zone map)'); 0.4.3: a replay has no upload
+    or path of its own, but a file's own zone map kept by an earlier version (zones/<tag>/zone_map.json) still wins;
     Remove in the replay removes only the own one."""
     from tests.test_replay_app import _iframes, _payload
     at = _app(tmp_path / "ws", monkeypatch)
@@ -253,17 +254,19 @@ def test_zone_map_of_the_work_in_both_replays_and_a_files_own(two, tmp_path, mon
         _run(at)
         fr = _iframes(at)
         assert fr and all(_payload(f.proto.srcdoc)["zones"]["file"] == "zones.geojson" for f in fr)
-        assert any(s.value.startswith("From the field files (step 1): zones.geojson") for s in at.success)
+        assert any(s.value.startswith("From step 1 (zone map): zones.geojson") for s in at.success)
     # the north file: its own zone map (the boundary file of two fields, column Name) wins
     import hashlib
     imp = "imp_" + hashlib.md5(str(at.session_state["datasets"][north]["shp"]).encode("utf-8")).hexdigest()[:8]
-    at.button(key=f"zm_other_b_{imp}").click()
-    at.session_state[f"replay_box_{imp}"] = True
-    _run(at)
-    at.session_state[f"replay_box_{imp}"] = True
-    at.text_input(key=f"zm_path_{imp}").input(two["two_fields"])
-    at.button(key=f"zm_use_{imp}").click()
-    _run(at)
+    assert not [w for w in list(at.text_input) + list(at.button) + list(at.get("file_uploader"))
+                if str(w.key or "").startswith((f"zm_other_b_{imp}", f"zm_path_{imp}", f"zm_use_{imp}",
+                                                f"zm_up_{imp}"))]
+    d = os.path.join(at.session_state["workdir"], "zones", north)      # as an earlier version kept a file's own
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "zone_map.json"), "w", encoding="utf-8") as fh:
+        json.dump({"path": two["two_fields"], "name": os.path.basename(two["two_fields"]), "column": None,
+                   "fingerprint": "old", "stamp": None}, fh)
+    del at.session_state["replay_zone_maps"]
     at.session_state[f"replay_box_{imp}"] = True
     _run(at)
     assert _payload(_iframes(at)[0].proto.srcdoc)["zones"]["file"] == "Synthetic_two_fields.geojson"
@@ -310,8 +313,8 @@ def test_saved_work_keeps_the_field_files_and_says_a_missing_one(two, tmp_path, 
     at3 = _app(tmp_path / "ws", monkeypatch)
     at3.button(key="work_open").click()
     _run(at3)
-    assert ("the field files' zone map" in str((at3.session_state["work_msg"] or ("", ""))[1])
-            or any("the field files' zone map" in w.value for w in at3.warning))
+    assert ("step 1's zone map" in str((at3.session_state["work_msg"] or ("", ""))[1])
+            or any("step 1's zone map" in w.value for w in at3.warning))
     # a work of 0.3.5: no field_files key at all
     W.pop("field_files", None)
     json.dump(W, open(os.path.join(wd, "oced_work.json"), "w", encoding="utf-8"))
