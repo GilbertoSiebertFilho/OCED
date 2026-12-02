@@ -61,9 +61,10 @@ def test_every_keyed_expander_and_popover_is_listed():
     pop = _calls("popover")
     missing = [(f, k) for f, k in pop if not _known(k, (brand.OPENER_POPOVERS, brand.READ_ONLY_KEYS))]
     assert not missing, f"keyed popovers in no tuple: {missing}"
-    # the openers named in 0.3.7 carry their keys
+    # the openers named in 0.3.7 carry their keys (0.4.5: open_box, 1 Yield data, is a panel never folded)
     keys = {k for _, k in exp + pop}
-    for k in ("open_box", "src_box_", "dec_box_", "fi_edit_", "set_box_", "more_sms", "gw_box_", "gw_more_",
+    assert "open_box" not in keys and "open_box" in {k for _, k in _calls("container")}
+    for k in ("src_box_", "dec_box_", "fi_edit_", "set_box_", "more_sms", "gw_box_", "gw_more_",
               "sa_box_", "replay_box_", "mk_pop_"):
         assert any(x.startswith(k) for x in keys), k
 

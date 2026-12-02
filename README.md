@@ -5,9 +5,34 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.4** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.5** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.5:* the small area's map (step 5, Plots) follows the figure shown, the one the plots were measured
+with (*Figure* in step 1, then *Measure*); before, it drew what grain / ground counts whatever the figure. *As SMS's
+query*: strong, the readings the cleaning kept whose whole strip in the clean file is inside the plot, drawn whole;
+*cleaned map average*: strong, the readings it counts under the edge rule (the part inside the line for *footprint
+clipped*, the whole strip for *whole footprint inside* and *the reading's point inside*); for both, each reading of
+the cleaning is drawn at its strip in the clean file (*Optimize Swath Widths* narrows some and moves them; a reading
+the import left out stays as logged), and every other reading near the plots is faint. *Grain / ground* is drawn as
+in 0.4.4. The hover of a reading and a line of its card say whether it counts in the figure shown and, if not, why:
+removed by the cleaning (with its step), removed by hand, removed from the plot by hand, left out by the import, its
+strip in the clean file not whole inside, crossing the line or its point outside. The chips under the map name what
+the strong readings are (and the faint ones, kept but not counted), the caption counts them per plot, the map's
+title names the figure when it is not grain / ground and the colour scale is that of the readings the figure counts.
+Under those two figures a reading is coloured with its dry yield in the clean file (as logged x *Swath_Scl*, the
+yield the figure counts), the grain / ground lines of its card are marked *Grain / ground ·*, and the hover and the
+card of a plot's line lead with the figure shown (bu/ac and readings). When *Figure*, the edge rule, the interior
+cut or the calibration CV (two decimals) in step 1 is not the one the plots were measured with, step 5 says so above
+the table and the map, which show the measured one until *Measure* is pressed. Under SMS's query and the cleaned map
+average a plot line's hover labels its grain / ground count *Grain / ground readings*. The hand edits of 0.4.4
+(*Remove from this plot*, *Put back in this plot*, *Undo*, their colours and when each figure offers them) are as
+before and drawn the same way. Display only: the cleaning, the small area's figures, its CSV, record and report, and
+the DIFM and shapefile files do not change. Step 1: *1 Yield data* is never folded: it has the same tinted panel
+with the navy edge as 2, 3 and 4, with the data already open (name, files, readings), the upload box to add data and
+the path with *Open*, before and after data is opened (the folded *Open other data* is gone; the keys, behaviour and
+messages are as before).
 
 *Changes in 0.4.4:* step 5 (Plots) edits the plots by hand without cleaning again. A click on a reading of the
 small area's map opens its card (the card of *Play the harvest*) with *Remove from this plot* (a reading counted in
@@ -209,7 +234,7 @@ ground. The whole-field cleaning is not changed (the same files, byte for byte).
   input* and used only by a click. The zone map shows in every replay of every file (0.4.3: given in step 1 only;
   the replay says *From step 1 (zone map)*). Saved with the work (`field_files` in oced_work.json; uploads kept in
   `field_files/`).
-- **Openers that hold an input** (Open other data, Extract, Decoding options, Edit the settings, Settings, More
+- **Openers that hold an input** (Extract, Decoding options, Edit the settings, Settings, More
   settings, Grower's weight, Play the harvest, Small area, Make of each combine) share one look: a navy edge (light
   blue on a dark page), a tinted head, a bold label and an icon; read-only details keep the plain look. After a
   cleaning only the method folds into *Settings*: the boundary, the grower's weight and the combine factor stay open.
@@ -657,7 +682,8 @@ and every step follows the file picked.
    there: the edits by hand are made in step 4, whose *Reprocess* measures the plots again). From 0.4.4 a reading's
    card on the small area's map also edits that plot alone, without cleaning again: *Remove from this plot*, *Put
    back in this plot* and *Undo*; under the table, the readings edited by hand in each plot and *Clear the hand edits
-   of this plot* (see *Changes in 0.4.4*). Without a plot boundary the step says so in one line (give the polygon file
+   of this plot* (see *Changes in 0.4.4*). From 0.4.5 the map draws strong the readings the figure
+   shown counts (see *Changes in 0.4.5*). Without a plot boundary the step says so in one line (give the polygon file
    in step 1, *Plot boundary*).
 6. **Final files.** On screen: *What each file is* (folded), the table of the cleaned files with the
    import each cleaning started from, then per file its downloads, one line on its file for DIFM (*About the file for

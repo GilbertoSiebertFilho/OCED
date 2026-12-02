@@ -43,7 +43,7 @@ NAME = "OCED"
 LONG_NAME = "OCED — Olds College Extract Data"
 TAGLINE = "Olds College Extract Data · raw yield data to clean shapefiles with the SMS 3-sigma sequence"
 ORG = "Olds College Smart Farm (OFPE)"
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 
 # ---- palette (hex strings; BRAND.md)
 NAVY = "#00358E"            # primary: buttons, headings, tree group titles, active states, lines and fits in figures
@@ -103,7 +103,7 @@ def page_icon():
 # icon) so that they stand out from the read-only details (logs, import details, about ...), which keep the plain
 # look. The keys are prefixes of the st-key-* classes of the keyed elements of app/oced.py and app/replay_view.py;
 # tests/test_brand_openers.py checks that every keyed expander and popover is in one tuple or in READ_ONLY_KEYS.
-OPENER_KEYS = ("open_box", "src_box_", "fi_edit_", "set_box_", "gw_box_", "replay_box_", "sa_box_", "ff_box")
+OPENER_KEYS = ("src_box_", "fi_edit_", "set_box_", "gw_box_", "replay_box_", "sa_box_", "ff_box")
 OPENER_KEYS_INNER = ("dec_box_", "more_sms", "gw_more_")          # an input opener inside another one
 OPENER_POPOVERS = ("mk_pop_",)
 OPENER_TOGGLES = ("fi_def_", "nw_adv_")
@@ -143,10 +143,15 @@ def opener_css(navy: str, blue: str, heading: str, tint: str, edge: str, card: s
   font-weight: 600; color: {heading}; }}
 {_sel(OPENER_TOGGLES, '[data-testid="stCheckbox"] [data-testid="stWidgetLabel"] p')} {{
   font-weight: 700; color: {heading}; }}
-/* the field files of step 1: a tinted panel with the navy edge (two slots: boundary, zone map) */
-.stApp .st-key-ff_box {{ background: {card}; border: 1px solid {edge}; border-left: 5px solid {navy_edge};
+/* the field files of step 1: a tinted panel with the navy edge (two slots: boundary, zone map); 1 Yield data (0.4.5:
+   open_box, never folded) has the same panel and slot tint (open_slot), the files open in a white box */
+.stApp .st-key-ff_box, .stApp .st-key-open_box {{ background: {card}; border: 1px solid {edge};
+  border-left: 5px solid {navy_edge};
   border-radius: 12px; padding: 0.75rem 1.05rem 0.85rem !important; }}
-.stApp [class*="st-key-ff_slot_"] {{ background: {tint}; border: 1px solid {edge}; border-radius: 10px;
+.stApp .st-key-open_files {{ background: {card}; border: 1px solid {edge}; border-radius: 10px;
+  padding: 0.35rem 0.85rem !important; }}
+.stApp [class*="st-key-ff_slot_"], .stApp .st-key-open_slot {{ background: {tint}; border: 1px solid {edge};
+  border-radius: 10px;
   padding: 0.6rem 0.85rem 0.7rem !important; }}
 /* the block 'Without cleaning' of step 2 */
 .stApp .st-key-use_as_is {{ background: {card}; border: 1px solid {edge}; border-left: 5px solid {blue};
@@ -620,5 +625,5 @@ def rule():
 
 
 def footer_caption() -> str:
-    """The sidebar footer: 'OCED 0.4.4 · Olds College Smart Farm (OFPE)'."""
+    """The sidebar footer: 'OCED 0.4.5 · Olds College Smart Farm (OFPE)'."""
     return f"{NAME} {VERSION} · {ORG}"

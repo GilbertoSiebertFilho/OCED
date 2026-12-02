@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.4 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.5 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -75,6 +75,38 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.5
+   - Passo 5 (Plots): o mapa da pequena área segue o valor mostrado, o que foi usado para medir as parcelas
+     ("Figure" no passo 1, depois "Measure"). Antes ele desenhava sempre o que o grain / ground conta, qualquer
+     que fosse o valor escolhido.
+   - "As SMS's query": em destaque, as leituras que a limpeza manteve cuja faixa inteira no arquivo limpo está
+     dentro da parcela, desenhadas inteiras. "Cleaned map average": em destaque, as leituras que ela conta pela
+     regra da borda (a parte dentro da linha na regra recortada, a faixa inteira nas regras da faixa inteira e do
+     ponto). Nesses dois valores cada leitura da limpeza aparece na faixa que o arquivo limpo tem (o Optimize Swath
+     Widths estreita e move algumas; uma leitura que a importação deixou de fora fica como registrada), e todas as
+     outras leituras perto das parcelas ficam claras. O grain / ground continua desenhado como na 0.4.4.
+   - Ao passar o mouse sobre uma leitura, e numa linha do cartão dela, o app diz se ela conta no valor mostrado e,
+     se não conta, por quê: removida pela limpeza (com a etapa), removida à mão, tirada da parcela à mão, deixada de
+     fora pela importação, faixa no arquivo limpo não inteira dentro, cruzando a linha ou com o ponto fora.
+   - A legenda embaixo do mapa diz o que são as leituras em destaque (e as claras, mantidas mas não contadas), o
+     texto embaixo do mapa conta essas leituras por parcela, o título do mapa diz o valor quando não é o grain / ground,
+     e a escala de cores é a das leituras que o valor conta.
+   - Nesses dois valores cada leitura tem a cor da produtividade seca dela no arquivo limpo (a registrada x
+     Swath_Scl, a que o valor conta); as linhas do grain / ground no cartão dela vêm marcadas "Grain / ground ·", e
+     o mouse e o cartão da linha de uma parcela mostram primeiro o valor mostrado (bu/ac e leituras).
+   - Quando o "Figure", a regra da borda, o corte interno ou o CV da calibração (duas casas) do passo 1 não é o
+     usado para medir as parcelas, o passo 5 avisa acima da tabela e do mapa, que mostram o valor medido até o
+     "Measure" ser apertado. Nesses dois valores, o mouse sobre a linha de uma parcela chama a contagem do grain /
+     ground de "Grain / ground readings".
+   - Passo 1: o item 1 Yield data nunca fica dobrado: tem o mesmo painel com a borda azul-marinho dos itens 2, 3 e
+     4, com os dados já abertos (nome, arquivos, leituras), a caixa para enviar mais dados e o caminho com "Open",
+     antes e depois de abrir dados (o "Open other data" dobrado saiu; os campos, o funcionamento e as mensagens são
+     os mesmos).
+   - As edições à mão da 0.4.4 (Remove from this plot, Put back in this plot, Undo, as cores e quando cada valor
+     oferece cada botão) continuam iguais e aparecem do mesmo jeito.
+   - Só a visualização muda: a limpeza, os valores da pequena área, o CSV, o registro, o relatório e os arquivos do
+     DIFM e os shapefiles não mudam.
 
 Novidades da 0.4.4
    - Passo 5 (Plots): tirar ou voltar leituras dentro de uma parcela, sem limpar de novo. Um clique numa leitura do

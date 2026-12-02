@@ -177,8 +177,8 @@ def test_several_fields_own_boundary_no_boundary_and_clean_again(two, tmp_path, 
 
 
 def test_pending_files_start_over_and_open_other_data(two, tmp_path, monkeypatch):
-    """A failed open keeps the files given in the panel; Start over empties them; Open other data does not carry the
-    old work's field files over."""
+    """A failed open keeps the files given in the panel; Start over empties them; opening other data does not carry
+    the old work's field files over."""
     at = _app(tmp_path / "ws", monkeypatch)
     at.text_input(key="ff_path_b").input(two["boundary"])
     at.text_input(key="ff_path_z").input(two["zones"])

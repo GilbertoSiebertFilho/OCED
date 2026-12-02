@@ -84,6 +84,44 @@ def _map_titles(flat) -> list:
     return out
 
 
+def test_step_1_yield_data_is_a_panel_never_folded(field, tmp_path, monkeypatch):
+    """0.4.5 (Gilberto, 2026-12-01): 1 Yield data has the tinted panel with the navy edge of 2 to 4 (open_box, the CSS
+    of ff_box) and is never folded: the files open, the upload box and the path with Open, before and after data is
+    opened; the keys are those of the folded 'Open other data' of before."""
+    from app import brand
+    css = brand._css()
+    assert ".stApp .st-key-ff_box, .stApp .st-key-open_box {" in css and ".stApp .st-key-open_files {" in css
+    # the content sits on the slots' tint, the files open in a white box (the mockup)
+    slot = css[css.index('.stApp [class*="st-key-ff_slot_"], .stApp .st-key-open_slot {'):]
+    assert slot[:slot.index("}")].count("background: light-dark(#EAF2FC") == 1
+    files = css[css.index(".stApp .st-key-open_files {"):]
+    assert "#EAF2FC" not in files[:files.index("}")] and "#FFFFFF" in files[:files.index("}")]
+    src = open(os.path.join(ROOT, "app", "oced.py"), encoding="utf-8").read()
+    i = src.index("def step1_files(")
+    body = src[i:src.index("field_files_panel()", i)]
+    assert 'st.expander("Open other data"' not in body
+    assert body.index('st.container(key="open_box")') < body.index('st.container(key="open_slot")')
+    a, b, c = (body.index('st.container(key="open_box")'), body.index('seq_title(1, "Yield data"'),
+               body.index('key="path_in"'))
+    assert a < b < body.index("open_files_line()") < body.index("st.file_uploader(") < c < body.index('key="open_btn"')
+    d = Drive(tmp_path / "ws", monkeypatch)
+    for opened in (False, True):
+        if opened:
+            _open(d, field["shp"])
+        fl = _flat(d.at)
+        assert not any(t == "expander" and v == "Open other data" for t, v in fl)
+        assert by_key(d.at.text_input, "path_in") is not None and by_key(d.at.button, "open_btn") is not None
+        line = [v for t, v in fl if t == "markdown" and v.startswith(":material/check: **") and " · open · " in v]
+        if not opened:
+            assert not line
+        else:
+            n = sum(int(D.get("n") or 0) for D in d.at.session_state["datasets"].values())
+            assert len(line) == 1 and n > 0 and line[0].endswith(f" · open · 1 file · {n:,} readings")
+            i_one = _at(fl, lambda e: e[0] == "markdown" and 'oced-seq-name">Yield data<' in e[1])
+            assert i_one < fl.index(("markdown", line[0])) < _at(
+                fl, lambda e: e[0] == "markdown" and 'oced-seq-name">Field boundary<' in e[1])
+
+
 def test_step_1_inputs_in_one_sequence_with_the_plot_boundary_after_the_zone_map(field, tmp_path, monkeypatch):
     d = Drive(tmp_path / "ws", monkeypatch)
     fl = _flat(d.at)

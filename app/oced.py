@@ -8663,13 +8663,116 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     measures them: an entry removed from its plot by hand is drawn in the replay's colour of a reading removed by
     hand (SA_HAND_RM), its part not drawn (not counted); one put back in the replay's colour of a reading kept by
     hand (SA_HAND_KP), its part in its yield's colour; the reading's whole strip is drawn from its edited entry; each
-    reading's card has 'edit' (sa_edit_of: the buttons of the card); n_plot_removed / n_plot_back count readings."""
+    reading's card has 'edit' (sa_edit_of: the buttons of the card); n_plot_removed / n_plot_back count readings.
+    0.4.5: the map follows the figure shown (method), display only. grain / ground as before. The cleaned map average
+    and SMS's query draw each reading of the flagged file at its strip in the clean file (measure's rows: Optimize
+    Swath Widths narrows and moves some; a reading whose clean strip has no area, or none near a polygon, and one the
+    import left out, as logged), strong only the readings the figure counts (SMS's query: kept, the whole clean strip
+    inside, drawn whole; the cleaned map average: its counted readings under the edge rule, the clipped part under
+    'clip', the whole strip under 'full' and 'point'), every other one faint; each reading's hover (shl / sh) and a
+    line of its card (after 'By hand') say whether it counts in the figure shown and why not (removed by the
+    cleaning and its step, by hand, from the plot by hand, left out by the import, its clean strip not whole inside,
+    crossing the line, its point outside). method, fig_words, plot_counts [(polygon, counted drawn, the figure's
+    readings)], n_strong (readings counted in a polygon), n_faint (kept readings drawn that count in none) and
+    strong_rgb (the chip's colour) say it under the map (sa_state_legend, small_area_map_caption); the colour scale
+    is the 2nd to 98th percentile of the readings the figure counts. Under those two figures a reading of the flagged
+    file is coloured and labelled with its dry yield in the clean file (yield x Swath_Scl, yield_of: the yield they
+    count), its card's figure line giving both when Swath_Scl changed it; the card's grain / ground lines are marked
+    'Grain / ground · '; a plot line's hover (fd / fl / fg, SA_TIP_MORE) and card lead with the figure shown, its bu/ac
+    and readings. The figures are not changed."""
     import geopandas as gpd
-    # 0.3.7: the strips as grain / ground counts them (every reading as logged, clipped by the line), whatever the
-    # figure chosen; each card says the grain, the clipped area, the part of the ground, SMS's query and the
-    # cleaned map average of the reading
+    # 0.3.7: every card says the grain, the clipped area, the part of the ground, SMS's query and the cleaned map
+    # average of the reading; 0.4.5: the strips drawn strong are those of the figure shown (fig_of)
     M = sarea.detail_of(flagged_zip, poly, rule, margin_m=SA_MAP_MARGIN_M, method=method, decoded=decoded,
                         interior_m=interior, plot_edits=json.loads(edits) if edits else None)
+    meth = sarea.method_key(method)
+    rule_k = sarea.rule_key(M.get("rule") or rule)
+    fig_words = {"ground": "grain / ground", "cleaned": "cleaned map average", "sms": "SMS's query"}[meth]
+    RI, clean_fp, clean_y = {}, {}, {}                 # per polygon {flagged row: its index in measure's rows}
+    if meth != "ground":
+        for p in M["polygons"]:
+            R_ = M["readings"].get(p["name"]) or {}
+            ix = np.asarray(R_.get("idx", []), int).tolist()
+            RI[p["name"]] = {r_: i_ for i_, r_ in enumerate(ix)}
+            for i_, r_ in enumerate(ix):               # one strip per reading in the clean file, whichever polygon
+                if r_ not in clean_fp and float(R_["full_ac"][i_]) > 0 and not R_["fp"][i_].is_empty:
+                    clean_fp[r_] = R_["fp"][i_]
+                # its dry yield in the clean file (Yld_Vol_Dr x Swath_Scl), the yield the two figures count
+                clean_y.setdefault(r_, float(R_["yield"][i_]))
+
+    def yield_of(k, j):
+        """0.4.5: the dry yield entry j of polygon k is coloured and labelled with: under the cleaned map average and
+        SMS's query a reading of the flagged file has its yield in the clean file (x Swath_Scl), as its strip there;
+        grain / ground and a reading the import left out, the yield as logged."""
+        D_ = M["ground_rows"][M["polygons"][k]["name"]]
+        r_ = int(D_["row"][j])
+        if meth != "ground" and str(D_["src"][j]) == "flagged" and r_ in clean_y:
+            return clean_y[r_]
+        return float(D_["yield"][j])
+
+    def fig_of(k, j):
+        """0.4.5: entry j of polygon k under the figure shown: (counted, the part drawn strong or None, the hover's
+        label and line, the card's line; the last three None for grain / ground, whose own lines say it)."""
+        name = M["polygons"][k]["name"]
+        D = M["ground_rows"][name]
+        hd = sarea.hand_of(D, j)
+        if meth == "ground":
+            return bool(D["touch"][j]) and hd != "removed", D["part"][j], None, None, None
+        lab = f"{fig_words[:1].upper()}{fig_words[1:]} of {name}"
+        src, stt, row = str(D["src"][j]), str(D["status"][j]), int(D["row"][j])
+        if src != "flagged":
+            why = "left out by the import: not in the clean file"
+            return False, None, lab, "not counted: left out by the import", f"not counted: {why}"
+        if hd == "removed":
+            why = f"removed from {name} by hand"
+            return False, None, lab, f"not counted: {why}", f"not counted: {why}"
+        R_ = M["readings"].get(name) or {}
+        i_ = RI.get(name, {}).get(row)
+        cl = M["cleaned_rows"].get(name) or {}
+        counted = bool(D["sms_in"][j]) if meth == "sms" else row in cl
+        pre = "put back by hand, " if hd == "put_back" else ""
+        pre_h = "put back, " if hd == "put_back" else ""
+        yl, yc = float(D["yield"][j]), clean_y.get(row)
+        # the yield the strip is coloured with, when Swath_Scl changed it: the card says both
+        ynote = (f" · its dry yield in the clean file {_sa_n(yc, 'bu/ac')} ({_sa_n(yl, 'bu/ac')} as logged x "
+                 "Swath_Scl)" if yc is not None and np.isfinite(yc) and np.isfinite(yl) and abs(yc - yl) >= 0.005
+                 else "")
+        if counted and i_ is not None:
+            if meth == "sms":
+                bu = float(R_["yield"][i_]) * float(R_["full_ac"][i_])
+                how = f"its whole strip in the clean file inside {name}"
+                part = R_["fp"][i_]
+            else:
+                bu = float(cl[row][1])
+                sh_ = float(R_["share"][i_])
+                how = (f"{_sa_n(100 * sh_)} % of its strip in the clean file inside {name}" if rule_k == "clip" else
+                       f"its whole strip in the clean file inside {name}" if rule_k == "full" else
+                       f"its point in the clean file inside {name}, its whole strip")
+                part = R_["part"][i_]
+            return (True, part, lab, f"{pre_h}counted · {_sa_n(bu, 'bu')}",
+                    f"{pre}counted: {how} · {_sa_n(bu, 'bu')}{ynote}")
+        if counted:                                    # counted, its clean strip not near: nothing strong to draw
+            return True, None, lab, f"{pre_h}counted", f"{pre}counted{ynote}"
+        if stt == "removed" and hd != "put_back":
+            why = f"removed by the cleaning ({D['removed_by'][j] or '?'})"
+            return False, None, lab, f"not counted: {why}", f"not counted: {why}{ynote}"
+        if stt == "hand" and hd != "put_back":
+            why = "removed by hand (Edit points)"
+            return False, None, lab, f"not counted: {why}", f"not counted: {why}{ynote}"
+        sh_ = float(R_["share"][i_]) if i_ is not None else 0.0
+        w_ = str(R_["why"][i_]) if i_ is not None else "outside"
+        if sh_ <= 0 or w_ == "outside":
+            why, short = f"its strip in the clean file is outside {name}", "its clean strip is outside"
+        elif meth == "sms" or w_ == "full_cross":
+            why = (f"its strip in the clean file is not whole inside {name} ({_sa_n(100 * sh_)} % inside)"
+                   + (" (edge rule: the whole strip inside)" if meth == "cleaned" else ""))
+            short = "its clean strip is not whole inside"
+        elif w_ == "point_out":
+            why = f"its point in the clean file is outside {name} (edge rule: the reading's point inside)"
+            short = "its clean point is outside"
+        else:
+            why, short = f"its strip in the clean file does not count in {name}", "its clean strip does not count"
+        return False, None, lab, f"{pre_h}not counted: {short}", f"{pre}not counted: {why}{ynote}"
     rows = []
     for k, p in enumerate(M["polygons"]):
         D = M["ground_rows"].get(p["name"])
@@ -8678,6 +8781,9 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
         for j in range(len(D["idx"])):
             rows.append((0 if D["touch"][j] else 1, k, j))
     rows.sort()
+    FG = {(k, j): fig_of(k, j) for c, k, j in rows}
+    if meth != "ground":                               # the readings the figure counts first (SA_MAP_MAX)
+        rows.sort(key=lambda t: (0 if FG[(t[1], t[2])][0] else 1, t))
 
     def key_of(k, j):
         """One reading, whichever polygon's rows hold it (a reading near two polygons is in the rows of both)."""
@@ -8699,7 +8805,7 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
             lead[key] = (k, j)
     lead.update(edited)
     det = {}                                           # per polygon {flagged row: its clean strip} (sa_edit_of)
-    yv = [float(M["ground_rows"][M["polygons"][k]["name"]]["yield"][j]) for c, k, j in rows if c == 0]
+    yv = [yield_of(k, j) for c, k, j in rows if (c == 0 if meth == "ground" else FG[(k, j)][0])]
     yv = np.asarray([v for v in yv if np.isfinite(v)], float)
     lo, hi = (float(np.nanpercentile(yv, 2)), float(np.nanpercentile(yv, 98))) if len(yv) else (0.0, 1.0)
     _lab, unit, cmap = ATTR_INFO[SA_YIELD]
@@ -8708,13 +8814,20 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     RC = sa_replay_cards(flagged_zip, want)
     fps, parts, meta, cards = [], [], [], []
     states = {}
+    n_fig = {p["name"]: 0 for p in M["polygons"]}       # 0.4.5: the entries drawn that the figure counts, per plot
+    counted_any = {}                                    # per reading: counted in the figure in a polygon
     for c, k, j in rows:
         name = M["polygons"][k]["name"]
         D = M["ground_rows"][name]
         key = key_of(k, j)
         whole = lead[key] == (k, j)                    # the entry that draws the reading's whole strip
-        fps.append(D["fp"][j] if whole else None)
-        parts.append(D["part"][j])
+        F_ = FG[(k, j)]
+        # 0.4.5: the cleaned map average and SMS's query draw a flagged reading at its strip in the clean file
+        g_ = clean_fp.get(key[1], D["fp"][j]) if (meth != "ground" and key[0] == "flagged") else D["fp"][j]
+        fps.append(g_ if whole else None)
+        parts.append(F_[1] if F_[0] else None)
+        n_fig[name] += int(F_[0])
+        counted_any[key] = counted_any.get(key, False) or F_[0]
         # 0.3.8: the hover is short (it fits beside the cursor); the whole calculation is the card under the map
         # that a click on the reading shows (cards[i], i in the drawn data as 'c')
         # raw text: the chart escapes every value it puts into the html tooltip itself (a polygon's name or a
@@ -8736,6 +8849,13 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
                                      np.asarray(R_.get("back_whole", np.zeros(n_, bool)), bool).tolist())))
         cards[-1]["edit"] = sa_edit_of(D, j, name, method, M["cleaned_rows"].get(name) or {}, det[name],
                                        rule=M.get("rule") or rule)
+        if F_[2]:                                      # 0.4.5: the hover and the card say the figure shown
+            tip = dict(tip, shl=F_[2], sh=F_[3])
+            sr = cards[-1]["sa_rows"]
+            for r_ in sr:                              # grain / ground's own lines, marked as its (not the figure's)
+                if r_["label"] != "By hand":
+                    r_["label"] = f"Grain / ground · {r_['label'][:1].lower()}{r_['label'][1:]}"
+            sr.insert(1 if sr and sr[0]["label"] == "By hand" else 0, {"label": F_[2], "text": F_[4]})
         why = {"hand": "hand", "removed": "removed", "left_out": "left_out"}.get(str(D["status"][j]), "")
         if why == "removed" and key in inside:
             why = "removed_in"                             # removed by the cleaning, inside a polygon: the grey
@@ -8744,7 +8864,7 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
             why = "plot_removed" if hd == "removed" else "plot_back"
         if hd or not str(states.get(key, "")).startswith("plot_"):
             states[key] = why
-        meta.append((why, float(D["yield"][j]), tip, bool(D["touch"][j]), len(cards) - 1))
+        meta.append((why, yield_of(k, j), tip, bool(D["touch"][j]), len(cards) - 1))
     G1 = gpd.GeoSeries(fps, crs=M["crs"]).to_crs(4326) if fps else []
     keep_parts = [q for q in parts if q is not None]
     G2 = iter(gpd.GeoSeries(keep_parts, crs=M["crs"]).to_crs(4326)) if keep_parts else iter([])
@@ -8776,10 +8896,23 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     PG = gpd.GeoSeries(M["geoms"], crs=M["crs"]).to_crs(4326)
     lines = []
     for p, g in zip(M["polygons"], PG):
-        tip = sarea.ground_sum_fields(p)
-        cards.append({"title": f"Polygon {p['name']}",
-                      "lines": [sarea.ground_sum_card_text(p),
-                                sarea.polygon_sum_card_text(p).replace(p["name"] + ":", "cleaned map average:", 1)]})
+        tip = dict(sarea.ground_sum_fields(p), nrl="Readings")
+        L_ = [sarea.ground_sum_card_text(p),
+              sarea.polygon_sum_card_text(p).replace(p["name"] + ":", "cleaned map average:", 1)]
+        if meth != "ground":                           # 0.4.5: the figure shown first, in the hover and the card
+            Q_ = (p.get("sms") or {}) if meth == "sms" else (p.get("kept") or {})
+            fw_ = f"{fig_words[:1].upper()}{fig_words[1:]}"
+            tip = dict(tip, fd="inline", fl=fw_, nrl="Grain / ground readings",
+                       fg=f"{_sa_n(Q_.get('dry_yield_bu_ac'), 'bu/ac')} · {int(Q_.get('readings') or 0):,} readings")
+            if meth == "sms":
+                a_ = Q_.get("area_ac")
+                L_.insert(0, f"SMS's query: {int(Q_.get('readings') or 0):,} readings, "
+                             f"{_sa_n(Q_.get('total_dry_bu'), 'bu')} / {_sa_n(a_, 'ac')} "
+                             f"({_sa_n(None if a_ is None else float(a_) * SA_FT2_PER_AC, 'ft²')}) = "
+                             f"{_sa_n(Q_.get('dry_yield_bu_ac'), 'bu/ac')}")
+            else:
+                L_ = L_[::-1]
+        cards.append({"title": f"Polygon {p['name']}", "lines": L_})
         for r in rings(g):
             lines.append({"path": r, "plot": str(p["name"]), "hd": "none", "pd": "inline", **tip,
                           "c": len(cards) - 1})
@@ -8787,7 +8920,27 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     # the chips and the caption count readings (each once, whichever polygons' rows hold it)
     n_of = {w: sum(1 for v in states.values() if v == w)
             for w in ("hand", "removed", "removed_in", "left_out", "plot_removed", "plot_back")}
-    return {"strips": strips, "parts": counted, "lines": lines, "cards": cards, "n_drawn": len(states), "n_all": n_all,
+    # 0.4.5: what the strong readings are, per plot: drawn, and the figure's own count (the table's)
+    own = {"ground": lambda p: (p.get("ground") or {}).get("readings"), "cleaned": lambda p: p["kept"].get("readings"),
+           "sms": lambda p: (p.get("sms") or {}).get("readings")}[meth]
+    plot_counts = [(str(p["name"]), int(n_fig[p["name"]]), int(own(p) or 0)) for p in M["polygons"]]
+    n_faint = sum(1 for key, v in states.items() if v == "" and not counted_any.get(key))
+    mid = rgba_of(np.asarray([(lo + hi) / 2.0], float), "num", cmap, lo, hi, None)
+    strong_text = ("counted in grain / ground, the part of each strip inside the line (grey: removed by the cleaning)"
+                   if meth == "ground" else
+                   "counted in SMS's query, the readings the cleaning kept whose whole strip in the clean file is "
+                   "inside" if meth == "sms" else
+                   "counted in the cleaned map average, the part inside the line of the readings the cleaning kept "
+                   "(edge rule: clipped by the line)" if rule_k == "clip" else
+                   "counted in the cleaned map average, the readings the cleaning kept whose whole strip in the clean "
+                   "file is inside (edge rule)" if rule_k == "full" else
+                   "counted in the cleaned map average, the readings the cleaning kept whose point in the clean file "
+                   "is inside, drawn whole (edge rule)")
+    return {"method": meth, "fig_words": fig_words, "rule": rule_k, "plot_counts": plot_counts,
+            "strong_text": strong_text, "max_drawn": SA_MAP_MAX,
+            "n_strong": sum(1 for v in counted_any.values() if v), "n_faint": n_faint,
+            "strong_rgb": [int(x) for x in mid[0][:3]] + [255],
+            "strips": strips, "parts": counted, "lines": lines, "cards": cards, "n_drawn": len(states), "n_all": n_all,
             "n_hand": n_of["hand"], "n_auto": n_of["removed"] + n_of["removed_in"], "n_grey": n_of["removed_in"],
             "n_out": n_of["removed"], "n_left": n_of["left_out"], "card_note": RC["error"],
             "n_plot_removed": n_of["plot_removed"], "n_plot_back": n_of["plot_back"],
@@ -8799,9 +8952,12 @@ SA_LAYERS = ("sa-parts", "sa-strips", "sa-lines")  # the small area map's layer 
 SA_TIP_CLASS = "oced-sa-tip"
 # the small area's lines of the hover, after the general map's 'Dry yield: v' / 'Plot <name>' (map_tooltip), in its
 # pattern: a reading's (st, shl, sh: small_area.ground_hover_fields) shown where 'hd' is not 'none', a plot line's
-# (gg, nr: small_area.ground_sum_fields) where 'pd' is 'inline', then the click (ck)
+# (gg, nr: small_area.ground_sum_fields; nrl its label, 'Grain / ground readings' under another figure) where 'pd' is
+# 'inline', then the click (ck)
 SA_TIP_MORE = ('<span style="display:{hd}"><br><b>Reading</b>: {st}<br><b>{shl}</b>: {sh}</span>'
-               '<span style="display:none;display:{pd}"><br><b>Grain / ground</b>: {gg}<br><b>Readings</b>: {nr}'
+               # 0.4.5: a plot line under the cleaned map average or SMS's query: that figure first (fd inline)
+               '<span style="display:none;display:{fd}"><br><b>{fl}</b>: {fg}</span>'
+               '<span style="display:none;display:{pd}"><br><b>Grain / ground</b>: {gg}<br><b>{nrl}</b>: {nr}'
                '</span><br><span style="color:#4B5563;font-size:11px">{ck}</span>')   # the replay card's grey
 # the small area's hover kept inside the map: deck.gl puts its tooltip at the cursor (top left corner there) and never
 # turns it, so near the map's right or bottom edge a tooltip runs out of the map and is cut. This observer moves the
@@ -9026,6 +9182,13 @@ def sa_state_legend(MD: dict) -> str:
                 f'border:2px solid {e}"></span>{html.escape(text)}</span>')
     n_out = int(MD.get("n_out", int(MD.get("n_auto", 0)) - int(MD.get("n_grey", 0))))
     items = []
+    if MD.get("strong_rgb"):                            # 0.4.5: what the strong readings are for the figure shown
+        sc = MD["strong_rgb"]
+        items.append(chip(sc, sc, f"Strong: {MD['strong_text']} ({int(MD.get('n_strong', 0)):,})"))
+        if MD.get("method") != "ground" and MD.get("n_faint"):
+            items.append(chip(sc[:3] + [SA_STRIP_ALPHA], [0, 0, 0, 0],
+                              f"Faint: kept by the cleaning, not counted in {MD['fig_words']} "
+                              f"({int(MD['n_faint']):,})"))
     if MD.get("n_grey"):
         items.append(chip(SA_PART_GREY, SA_LINE["removed_in"],
                           f"Removed by the cleaning, inside a polygon ({MD['n_grey']:,})"))
@@ -9054,7 +9217,9 @@ def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None, maps=No
     names, the chips of those colours under the map (sa_state_legend); the mouse on a reading (a tap on a phone) shows
     the general map's hover with the small area's lines (what happened to it, the share inside and its bushels), a
     click the replay's card of the reading with the small area's lines and the whole calculation under the map
-    (sa_card_html); on a polygon line its sums."""
+    (sa_card_html); on a polygon line its sums. 0.4.5: the map follows the figure the plots were measured with (the
+    record's method; small_area_map_data), its title names it when it is not grain / ground; step 5 says above the
+    table when step 1's choice differs (sa_figure_notice)."""
     if pdk is None:
         return
     fz = (C["R"].get("files") or {}).get("flagged_zip")
@@ -9072,7 +9237,8 @@ def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None, maps=No
     if not MD["lon"]:
         return
     if maps is not None:
-        maps.title("Small area · the readings counted in each plot")
+        maps.title("Small area · the readings counted in each plot"     # 0.4.5: the figure the map follows
+                   + (f" · {MD['fig_words']}" if MD.get("method", "ground") != "ground" else ""))
     k = key_of(C["shp"])
     sig = hashlib.md5(repr(args).encode("utf-8")).hexdigest()[:12]
     ss[f"sa_sig_{k}"] = sig                              # the map shown: a pick of another map is not shown
@@ -9101,16 +9267,72 @@ def sa_edits_json(SA: dict | None) -> str | None:
     return json.dumps(E, sort_keys=True, ensure_ascii=False) if E else None
 
 
+def sa_figure_notice(P1: dict | None, SA: dict | None) -> str | None:
+    """0.4.5: step 5's notice when step 1's figure, edge rule, interior cut or calibration CV (two decimals; P1,
+    plot_area_of) is not the one the plots were measured with (SA, the record): the table and the map show the
+    record's until Measure is pressed (the automatic measure after a cleaning keeps the record's choices too). None
+    when they agree or for a record of 0.3.6 (no figure: its own notice)."""
+    if not SA or not SA.get("method") or not P1:
+        return None
+    now, was = [], []
+    m1, m0 = sarea.method_key(P1.get("method")), sarea.method_key(SA["method"])
+    if m1 != m0:
+        now.append(f"figure {sarea.METHODS[m1]}")
+        was.append(f"figure {sarea.METHODS[m0]}")
+    r1, r0 = sarea.rule_key(P1.get("rule")), sarea.rule_key(SA.get("rule"))
+    if r1 != r0:
+        now.append(f"edge rule {sarea.EDGE_RULES[r1]}")
+        was.append(f"edge rule {sarea.EDGE_RULES[r0]}")
+    i1, i0 = float(P1.get("interior") or 0.0), float(SA.get("interior_m") or 0.0)
+    if abs(i1 - i0) > 1e-9:
+        now.append(f"interior cut {i1:,.2f} m")
+        was.append(f"interior cut {i0:,.2f} m")
+    c1, c0 = (round(float(sarea.cv_value(v) or 0.0), 2) for v in (P1.get("cv"), SA.get("cv_pct")))
+    if c1 != c0:                                       # the calibration CV (two decimals): its calibration range
+        now.append(f"calibration CV {c1:,.2f} %" if c1 else "no calibration CV")
+        was.append(f"calibration CV {c0:,.2f} %" if c0 else "no calibration CV")
+    if not now:
+        return None
+    return (f"Step 1 now has {', '.join(now)}; the table and the map below show {', '.join(was)}, as these plots "
+            f"were measured. Press Measure to measure them with {', '.join(now)} and show it.")
+
+
 def small_area_map_caption(MD: dict, legacy: bool = False) -> str:
     """The caption under the small area's map. A record of 0.3.6 (legacy: its table is the cleaned map average) says
-    that the strips are drawn as grain / ground counts them and that Measure gives that figure beside the table."""
+    that the strips are drawn as grain / ground counts them and that Measure gives that figure beside the table.
+    0.4.5: the caption names the figure the map follows (MD's method) and what its strong readings are, and counts
+    them per plot (plot_counts); the cleaned map average and SMS's query say that their strips are the clean file's."""
+    meth = MD.get("method") or "ground"
+    fw = MD.get("fig_words") or "grain / ground"
     how = ("Grain / ground counts every one of them." if not legacy else
            f"The strips are drawn as grain / ground (0.3.7) counts them; the table above is the "
            f"{sarea.LEGACY_METHOD_TEXT}: Measure gives grain / ground beside it.")
+    if meth != "ground" and not legacy:
+        how = (f"{fw[:1].upper()}{fw[1:]} counts only the strong ones; the faint ones near the plots it does not "
+               "count, and the hover and the card of each say why.")
+    pc = MD.get("plot_counts") or []
+    if pc and not legacy:
+        how += (f" The map follows the figure shown ({fw}): strong, {MD.get('strong_text') or fw}"
+                + ("; put back in a plot by hand here, where its strip counts under the figure's rule"
+                   if MD.get("n_plot_back") and meth != "ground" else "")
+                + ". Readings counted per plot: "
+                + ", ".join(f"{n_} {a_:,}" + (f" (of the {b_:,} its figure counts)" if a_ != b_ else "")
+                            for n_, a_, b_ in pc) + "."
+                + (" Where the map has fewer than the figure counts, the others are not drawn: a reading logged twice "
+                   f"is drawn once, and the map shows at most {int(MD.get('max_drawn') or 0):,} readings."
+                   if any(a_ != b_ for _n, a_, b_ in pc) else ""))
     n_out = int(MD.get("n_out", int(MD.get("n_auto", 0)) - int(MD.get("n_grey", 0))))
-    return (f"Each reading's strip as logged (distance x width, ending at its logged point), coloured by its dry "
+    lead = ("Each reading's strip as logged (distance x width, ending at its logged point), coloured by its dry "
             f"yield on the scale under the map ({MD['lo']:,.2f} red to {MD['hi']:,.2f} green bu/ac, as the general "
-            "map): faint, the part inside the line strong; a reading the cleaning removed in the grey of Play the "
+            "map): faint, the part inside the line strong" if meth == "ground" or legacy else
+            "Each reading's strip as the clean file has it (its distance x width there, ending at its point there: "
+            "Optimize Swath Widths narrows some strips and moves them; a reading the import left out, or one whose "
+            "clean strip has no area, as logged), coloured by its dry yield in the clean file (as logged x "
+            "Swath_Scl, the yield the figure counts; as logged for a reading the import left out) on the scale under "
+            "the map "
+            f"({MD['lo']:,.2f} red to {MD['hi']:,.2f} green bu/ac, the readings {fw} counts): strong where "
+            f"{fw} counts it, faint where it does not")
+    return (lead + "; a reading the cleaning removed in the grey of Play the "
               "harvest where its strip reaches into a polygon"
             + (f" ({MD['n_grey']:,} here)" if MD.get("n_grey") else "")
             + ", in orange outside every polygon"
@@ -9124,12 +9346,16 @@ def small_area_map_caption(MD: dict, legacy: bool = False) -> str:
                if MD.get("n_plot_removed") else "")
             + (f", a reading put back in a plot by hand here in the replay's colour of a reading kept by hand "
                f"({MD['n_plot_back']:,} here)" if MD.get("n_plot_back") else "")
-            + f", the polygons in yellow. {how} Point at a reading for its dry yield, what happened to it, the "
-              "share of its strip inside and its bushels; click it (tap on a phone) for its card under the map: "
+            + f", the polygons in yellow. {how} Point at a reading for its dry yield, what happened to it, "
+            + ("the share of its strip inside and its bushels" if meth == "ground" or legacy else
+               f"whether {fw} counts it (and why not) and its bushels there")
+            + "; click it (tap on a phone) for its card under the map: "
               "the card of Play the harvest (dry yield, moisture and speed with the 3-sigma limits, swath width and "
               "distance, the small area, the state; its small area line names the polygon where the reading counts "
               "most, with the share Play the harvest shows, rounded to 0.1 %), then the lines of the polygon clicked "
-              "(the share of its strip inside, exact, its bushels, the area inside, its part of the polygon's grain "
+              "("
+            + (f"whether {fw} counts it and why; for grain / ground, " if meth != "ground" and not legacy else "")
+            + "the share of its strip inside, exact, its bushels, the area inside, its part of the polygon's grain "
               "and ground) and the whole calculation: the grain counted, its clipped area, its part of the ground and "
               "what SMS's query and the cleaned map average did with it. Point at or click a polygon's line for its "
               "sums."
@@ -9464,6 +9690,9 @@ def small_area_box(C: dict, tag: str | None = None, maps=None):
                     + (f" · interior: {float(SA['interior_m']):g} m off each end" if SA.get("interior_m") else "")
                     + (f" · measured again after the cleaning of {html.escape(str(SA['measured_after']))}"
                        if SA.get("auto") and SA.get("measured_after") else ""))
+        note_ = sa_figure_notice(P1, SA)                 # 0.4.5: step 1's choice is not the one measured
+        if note_:
+            st.warning(note_, icon=":material/swap_horiz:")
         small_area_figures(SA, k)
         sa_hand_panel(SA, tag, k)                        # 0.4.4: the readings edited by hand in the plots
         rows = []
@@ -12572,45 +12801,65 @@ DONE.update(steps_done())
 # Step 1: every file the later steps use. The open row (upload or a path), the field files (the field boundary and the
 # zone map), the input and its units (Extract), then for the file on screen its plot boundary and, folded, its import
 # settings (SMS's default unless changed and applied there).
+def open_files_line():
+    """Step 1's line of the data already open, at the head of 1 Yield data (0.4.5): the input (or the work), the files
+    and their readings, as the work on screen knows them; nothing before any data is opened."""
+    if not ss.datasets:
+        return
+    name = ss.get("input_label") or ss.get("work_name") or default_work_name()
+    n_f = len(ss.datasets)
+    counts = [int(D.get("n") or 0) or _point_count(D.get("shp") or "") for D in ss.datasets.values()]
+    n_r = None if any(c is None for c in counts) else sum(counts)   # (a work of an older version: read the file)
+    with st.container(border=True, key="open_files"):
+        st.markdown(f":material/check: **{_md_text(cand_line(str(name)))}** · open · {n_f:,} file"
+                    + ("s" if n_f != 1 else "") + (f" · {n_r:,} readings" if n_r is not None else ""),
+                    help="Upload files or give a path below and Open to start a new work.")
+
+
 def step1_files():
     with st.container(border=True, key="oced_step_1"):
         step_card(1, sub=file_sub(STEPS[0][3]))
-        seq_title(1, "Yield data", "the raw data of the machine or a point export")
-        with (st.expander("Open other data", type="compact", key="open_box", icon=":material/folder_open:")
-              if ss.datasets else st.container()):
-            c_up, c_path = st.columns([1.35, 1], vertical_alignment="bottom")
-            with c_up:
-                ups = st.file_uploader("Upload files", accept_multiple_files=True,
-                                       key=f"uploads_{int(ss.get('up_nonce') or 0)}",
-                                       help="Combines: a zipped card or JD-Data folder, the files of a GreenStar card, "
-                                            "zipped ISOXML task data (TASKDATA sets, also a zip of zips), a yield "
-                                            "point export or its .kml / .kmz. Planters and sprayers: the as-applied point "
-                                            "export (.shp + .shx + .dbf + .prj, or a zip). Any other point shapefile of a "
-                                            "machine too.")
-            with c_path:
-                with st.container(horizontal=True, vertical_alignment="bottom"):
-                    st.text_input("or a file or folder on this computer", key="path_in",
-                                  placeholder=r"C:\...\JD-Data   or   C:\...\card.cn1",
-                                  help="A folder is read where it is; a .zip is unpacked into the work folder.")
-                    if st.button("Open", type="primary", icon=":material/folder_open:", key="open_btn"):
-                        p_in = (ss.get("path_in") or "").strip()
-                        # a path is the user's latest choice unless it is the one opened last (still typed in the box)
-                        fresh_path = bool(p_in) and p_in != str(ss.get("last_open_path") or "")
-                        if ups and fresh_path:
-                            st.toast("Both files to upload and a path are given: remove the uploaded files or empty the "
-                                     "path, then Open", icon=":material/warning:")
-                        elif (ups or p_in) and field_files_held_and_path():
-                            st.toast(held_path_msg(" and ".join(FF_SLOT_NAMES[w] for w in field_files_held_and_path()),
-                                                   "Open"), icon=":material/warning:")
-                        elif ups:
-                            request_open(("upload", ups))
-                        elif p_in:
-                            request_open(("path", p_in))
-                        else:
-                            st.toast("Upload files or type a path first", icon=":material/info:")
-            if ups:
-                st.caption("These files wait for Open: opening another step first empties this field (a path typed "
-                           "is kept). The field boundary, zone map and plot boundary below are kept.")
+        # 0.4.5: 1 Yield data is never folded: the panel with the navy edge of 2 to 4 (brand: open_box) and the tint of
+        # their slots (open_slot), the files open in it, the upload box and the path (the same keys and messages as the
+        # folded 'Open other data' of before)
+        with st.container(key="open_box"):
+            with st.container(key="open_slot"):         # the tint of the slots of 2 to 4
+                seq_title(1, "Yield data", "the raw data of the machine or a point export")
+                open_files_line()
+                c_up, c_path = st.columns([1.35, 1], vertical_alignment="bottom")
+                with c_up:
+                    ups = st.file_uploader("Upload files", accept_multiple_files=True,
+                                           key=f"uploads_{int(ss.get('up_nonce') or 0)}",
+                                           help="Combines: a zipped card or JD-Data folder, the files of a GreenStar "
+                                                "card, zipped ISOXML task data (TASKDATA sets, also a zip of zips), a "
+                                                "yield point export or its .kml / .kmz. Planters and sprayers: the "
+                                                "as-applied point export (.shp + .shx + .dbf + .prj, or a zip). Any "
+                                                "other point shapefile of a machine too.")
+                with c_path:
+                    with st.container(horizontal=True, vertical_alignment="bottom"):
+                        st.text_input("or a file or folder on this computer", key="path_in",
+                                      placeholder=r"C:\...\JD-Data   or   C:\...\card.cn1",
+                                      help="A folder is read where it is; a .zip is unpacked into the work folder.")
+                        if st.button("Open", type="primary", icon=":material/folder_open:", key="open_btn"):
+                            p_in = (ss.get("path_in") or "").strip()
+                            # a path is the user's latest choice unless it is the one opened last (still typed in
+                            # the box)
+                            fresh_path = bool(p_in) and p_in != str(ss.get("last_open_path") or "")
+                            if ups and fresh_path:
+                                st.toast("Both files to upload and a path are given: remove the uploaded files or "
+                                         "empty the path, then Open", icon=":material/warning:")
+                            elif (ups or p_in) and field_files_held_and_path():
+                                held = " and ".join(FF_SLOT_NAMES[w] for w in field_files_held_and_path())
+                                st.toast(held_path_msg(held, "Open"), icon=":material/warning:")
+                            elif ups:
+                                request_open(("upload", ups))
+                            elif p_in:
+                                request_open(("path", p_in))
+                            else:
+                                st.toast("Upload files or type a path first", icon=":material/info:")
+                if ups:
+                    st.caption("These files wait for Open: opening another step first empties this field (a path typed "
+                               "is kept). The field boundary, zone map and plot boundary below are kept.")
         field_files_panel()                    # 2-4: the field boundary, zone map and plot boundary: always visible
         if ss.open_request:
             req, ss.open_request = ss.open_request, None
@@ -12636,10 +12885,9 @@ def step1_files():
             st.warning(deep, icon=":material/warning:")
         cands, cand, cand_lab = ss.cands, None, None
         if cands is None and ss.datasets:
-            st.caption(f":material/folder_open: Saved work **{ss.get('work_name') or default_work_name()}**"
-                       + (f" · {ss.input_label}" if ss.get("input_label") else "")
-                       + f" · {len(ss.datasets)} file" + ("s" if len(ss.datasets) != 1 else ""),
-                       help="Open other data above to start a new work.")
+            # (its input, files and readings are in 1 Yield data's white box above: the work's name only)
+            st.caption(f":material/folder_open: Saved work **{_md_text(ss.get('work_name') or default_work_name())}**",
+                       help="Upload files or give a path in 1 Yield data above and Open to start a new work.")
             for w in (ss.get("left_out") or []):                 # left out when this work's data was opened
                 st.warning(w, icon=":material/warning:")
         if cands is not None:
