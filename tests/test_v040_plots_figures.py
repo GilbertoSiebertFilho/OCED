@@ -100,8 +100,10 @@ def test_the_small_area_map_draws_the_general_maps_strips_and_hover():
 def test_the_hover_template_is_the_general_maps():
     ns = _app_defs({"html": H}, "MAP_TIP_STYLE", "map_tooltip", "plot_tooltip", "SA_TIP_MORE", "SA_TIP_CLASS")
     # the general map's hover, as before 0.4.0 (without plots, and with them)
-    assert ns["map_tooltip"]("Dry yield") == {"html": "<b>Dry yield</b>: {v}", "style": {
-        "backgroundColor": "#00358E", "color": "white", "fontSize": "12px"}}
+    # 0.4.4: in the light card of the harvest replay's card (white, navy text, light edge, rounded, soft shadow)
+    assert ns["map_tooltip"]("Dry yield") == {"html": "<b>Dry yield</b>: {v}", "style": ns["MAP_TIP_STYLE"]}
+    assert ns["MAP_TIP_STYLE"]["backgroundColor"] == "#FFFFFF" and ns["MAP_TIP_STYLE"]["color"] == "#00358E"
+    assert ns["MAP_TIP_STYLE"]["fontSize"] == "12px"
     gen = ns["plot_tooltip"]("Dry yield")
     assert gen["html"] == ('<span style="display:{hd}"><b>Dry yield</b>: {v}</span>'
                            '<span style="display:none;display:{pd}"><b>Plot</b> {plot}</span>')
@@ -135,7 +137,7 @@ def test_the_small_area_rows_are_on_the_general_maps_colour_scale(field):
     ns = _app_defs({"st": st, "sarea": sa, "np": np, "pd": pd, "html": H, "replay_view": replay_view},
                    "small_area_map_data", "SA_MAP_MARGIN_M", "SA_MAP_MAX", "SA_FILL", "SA_LINE", "SA_YIELD",
                    "SA_STRIP_ALPHA", "ATTR_INFO", "rgba_of", "fmt_value", "SA_GREY", "SA_GREY_RGB", "SA_PART_GREY",
-                   "SA_FT2_PER_AC", "sa_replay_cards", "sa_reading_card", "_sa_n")
+                   "SA_FT2_PER_AC", "sa_replay_cards", "sa_reading_card", "_sa_n", "sa_edit_of", "SA_BACK_GROUND")
     fz = field["R"]["files"]["flagged_zip"]
     MD = ns["small_area_map_data"](fz, 0.0, field["four"], 0.0, "clip", "ground")
     M = sa.detail_of(fz, field["four"], "clip", margin_m=ns["SA_MAP_MARGIN_M"], method="ground")

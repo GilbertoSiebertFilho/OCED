@@ -894,7 +894,8 @@ def test_the_plot_boundary_is_read_when_given_and_drawn_on_the_maps_before_measu
     d.run()
     assert _plot_line(d, "plots.geojson") == f"plots.geojson · 2 polygon(s) · {ac:,.2f} ac"
     assert d.at.session_state["plot_area"][tag]["source"][0] == "upload"
-    assert _files_in(wd) == before and _tmp_reads() == tmp0      # read in a temporary folder, deleted
+    # read in a temporary folder, deleted (all_readings/: step 2's Map 1, every reading, written when step 2 opened)
+    assert {f for f in _files_in(wd) if f.split(os.sep)[0] != "all_readings"} == before and _tmp_reads() == tmp0
     d.open(2)
     assert _deck_paths(d)[0] == _rings(poly)
     d.open(3)

@@ -4,9 +4,10 @@ AppTest, synthetic data only, the app as it runs (marker lazy_tabs: only the ope
 
 Step 1: the four inputs together at the top, numbered in this order: 1 Yield data, 2 Field boundary, 3 Management
 zone map, 4 Plot boundary (its expander, keys and messages as before), then the import settings folded below.
-Step 2: 'Map 1' Raw data · SMS default import; with your import settings, 'Map 2' With your import settings, the
-settings changed (before → after, with units) right under its title and its cards on top of its map; the replay is
-the next map; settings that leave no located reading draw no title (no map). Steps 3, 4 and 5: each map of the tab
+Step 2 (0.4.4): 'Map 1' Raw data · all readings (the file read with 0.00-10,000.00 bu/ac) and, always, 'Map 2' Ready
+for the cleaning · SMS default import, or · your import settings with the settings changed (before → after, with
+units) under the settings in use, and its cards on top of its map; the replay is the next map; settings that leave
+no located reading draw no title (no map). Steps 3, 4 and 5: each map of the tab
 with its numbered navy title, numbered from the maps really drawn. The badges are navy (#00358E). The caption of the
 corrected yield names the same factors as the pill's help (corrected_column).
 
@@ -117,25 +118,34 @@ def test_step_2_map_1_and_map_2_with_the_settings_changed(field, tmp_path, monke
     _open(d, field["shp"])
     d.open(2)
     fl = _flat(d.at)
-    # SMS's default import: the raw map and the replay, numbered
-    assert _map_titles(fl) == [(1, "Raw data · SMS default import"), (2, "Harvest replay · the data in use")]
+    # SMS's default import: every reading, the data the cleaning starts from (always drawn) and the replay, numbered
+    assert _map_titles(fl) == [(1, "Raw data · all readings"), (2, "Ready for the cleaning · SMS default import"),
+                               (3, "Harvest replay · the data in use")]
     assert not any(t == "markdown" and v.startswith("**Changed from SMS's default import**") for t, v in fl)
-    # the raw map's cards on top of it
-    i1 = _at(fl, lambda e: e[0] == "markdown" and "Raw data · SMS default import" in e[1])
+    # each map's cards on top of it; Map 2 says in one line that its settings are SMS's default
+    i1 = _at(fl, lambda e: e[0] == "markdown" and "Raw data · all readings" in e[1])
     i_m1 = _at(fl, lambda e: e[0] == "metric", i1)
     assert i_m1 < _at(fl, lambda e: e[0] == "expander" and e[1] == "Map", i1)
+    i2 = _at(fl, lambda e: e[0] == "markdown" and "Ready for the cleaning · SMS default import" in e[1])
+    i_def = _at(fl, lambda e: e[0] == "caption" and e[1] == "These are SMS's default import settings for this file.",
+                i2)
+    assert i2 < i_def < _at(fl, lambda e: e[0] == "metric", i2) < _at(fl, lambda e: e[0] == "expander" and
+                                                                      e[1] == "Map", i2)
     d.open(1)
     _apply_import(d.at, max=150.0)                        # your import settings: a lower max. yield volume
     d.tab = d.at.session_state["step_tab"] if "step_tab" in d.at.session_state else d.tab
     d.open(2)
     fl = _flat(d.at)
-    assert _map_titles(fl) == [(1, "Raw data · SMS default import"), (2, "With your import settings"),
+    assert _map_titles(fl) == [(1, "Raw data · all readings"), (2, "Ready for the cleaning · your import settings"),
                                (3, "Harvest replay · the data in use")]
-    i2 = _at(fl, lambda e: e[0] == "markdown" and "With your import settings" in e[1])
+    i2 = _at(fl, lambda e: e[0] == "markdown" and "Ready for the cleaning · your import settings" in e[1])
+    i_use = _at(fl, lambda e: e[0] == "caption" and e[1].startswith("Import settings in use: "), i2)
     i_ch = _at(fl, lambda e: e[0] == "markdown" and e[1].startswith("**Changed from SMS's default import**"), i2)
     i_card = _at(fl, lambda e: e[0] == "metric", i2)
     i_map = _at(fl, lambda e: e[0] == "expander" and e[1] == "Map", i2)
-    assert i2 + 1 == i_ch < i_card < i_map                # title, the changes right under it, the cards, the map
+    # title, the settings in use, the changes, the cards, the map
+    assert i2 + 1 == i_use and i_use + 1 == i_ch < i_card < i_map
+    assert "max. yield volume 150.00 bu/ac" in fl[i_use][1]
     lines = [ln[2:] for ln in fl[i_ch][1].splitlines() if ln.startswith("- ")]
     assert len(lines) == 1, lines
     assert re.fullmatch(r"Max\. yield volume (none|\d[\d,]*\.\d\d bu/ac) → 150\.00 bu/ac", lines[0]), lines
@@ -147,9 +157,10 @@ def test_step_2_map_1_and_map_2_with_the_settings_changed(field, tmp_path, monke
 
 
 def test_step_2_settings_with_no_located_reading_draw_no_map_title(field, tmp_path, monkeypatch):
-    """Your settings leave no reading with a position: no map of them and so no title for it (nor a replay); the raw
-    map is then the only map of the tab, its title without a number; the settings changed are still listed, under a
-    plain heading 'Your import settings · no map' (not a map title, so the numbering stays right)."""
+    """Your settings leave no reading with a position: no map of them and so no title for it (nor a replay); the map of
+    every reading is then the only map of the tab, its title without a number, every reading of it left out by Map 2's
+    settings; the settings in use and those changed are still listed, under a plain heading 'Your import settings · no
+    map' (not a map title, so the numbering stays right)."""
     from tests.app_steps import _apply_import
     d = Drive(tmp_path / "ws", monkeypatch)
     _open(d, field["shp"])
@@ -158,11 +169,15 @@ def test_step_2_settings_with_no_located_reading_draw_no_map_title(field, tmp_pa
     d.open(2)
     fl = _flat(d.at)
     assert any("leave no reading with a position" in w.value for w in d.at.warning)
-    assert _map_titles(fl) == [(None, "Raw data · SMS default import")]
+    assert _map_titles(fl) == [(None, "Raw data · all readings")]
+    n = d.at.session_state["datasets"][d.at.session_state["active"]]["import_default"]["n"]
+    assert any(t == "caption" and v.startswith(f"{n:,} readings left out by the import settings of Map 2 ({n:,} below "
+                                               "the min. yield volume of 9,999.00 bu/ac)") for t, v in fl), fl
     # the list of the settings changed under a plain heading of its own (no number: no map follows it)
     i_h = _at(fl, lambda e: e[0] == "markdown" and e[1] == "**Your import settings · no map**")
     i_ch = _at(fl, lambda e: e[0] == "markdown" and e[1].startswith("**Changed from SMS's default import**"))
-    assert i_h + 1 == i_ch and 'oced-map-num' not in fl[i_h][1]
+    assert i_h + 2 == i_ch and 'oced-map-num' not in fl[i_h][1]
+    assert fl[i_h + 1][0] == "caption" and fl[i_h + 1][1].startswith("Import settings in use: ")
     ch = fl[i_ch][1]
     lines = [ln[2:] for ln in ch.splitlines() if ln.startswith("- ")]
     assert lines and re.fullmatch(r"Min\. yield volume (none|\d[\d,]*\.\d\d bu/ac) → 9,999\.00 bu/ac", lines[0]), lines
@@ -170,9 +185,9 @@ def test_step_2_settings_with_no_located_reading_draw_no_map_title(field, tmp_pa
 
 def test_step_2_with_the_default_import_not_at_hand_draws_the_data_once(field, tmp_path, monkeypatch):
     """SMS's default import of the file is not at hand (its shapefile and the readings it is built from gone from the
-    work folder, so it cannot be built again): step 2's first map shows the import in use (Raw data · your import
-    settings); the data is not drawn a second time (no 'With your import settings' title, no second map) and no list
-    of changes is made up: one caption says there is nothing to compare with."""
+    work folder, so it cannot be built again, nor the map of every reading): step 2 draws one map of the data, the
+    import in use (Ready for the cleaning · your import settings), a caption saying why every reading cannot be shown,
+    and no list of changes made up: one caption says there is nothing to compare with."""
     from tests.app_steps import _apply_import
     d = Drive(tmp_path / "ws", monkeypatch)
     _open(d, field["shp"])
@@ -190,9 +205,12 @@ def test_step_2_with_the_default_import_not_at_hand_draws_the_data_once(field, t
                 os.remove(stem + ext)
     d.open(2)
     fl = _flat(d.at)
-    assert _map_titles(fl) == [(1, "Raw data · your import settings"), (2, "Harvest replay · the data in use")]
+    assert _map_titles(fl) == [(1, "Ready for the cleaning · your import settings"),
+                               (2, "Harvest replay · the data in use")]
     assert any(t == "caption" and v == "SMS's default import of this file is not at hand: nothing to compare with."
                for t, v in fl)
+    assert any(t == "caption" and v == "The map of every reading (min. 0.00 bu/ac, max. 10,000.00 bu/ac) cannot be "
+               "made: the readings it is read from are no longer on disk." for t, v in fl), fl
     assert not any(t == "markdown" and v.startswith("**Changed from SMS's default import**") for t, v in fl)
     assert not any(t == "caption" and v.startswith("Your settings give every import value") for t, v in fl)
     assert sum(1 for t, v in fl if t == "expander" and v == "Map") == 1

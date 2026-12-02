@@ -246,9 +246,13 @@ def test_app_operations_center_export(tmp_path, monkeypatch):
     assert "product barley; weight to volume 48.00 lb/bu; dry moisture 14.50 %" in det
     assert "yield volume from 0.000 bu/ac, no maximum" in det
     point = "SMS's generic import of a point file, which keeps every reading"
-    src = next(c.value for c in at.caption if c.value.startswith("Where the values came from"))
-    assert ("weight to volume 48.00 lb/bu (SMS product table)" in src and f"min. yield volume 0.000 bu/ac "
-            f"({point})" in src and "John Deere crop" not in src and "(from the file)" not in src)
+    # 0.4.4: step 2 has Map 1 (every reading) and Map 2 (the import in use), each with its Import details: the
+    # import in use names SMS's generic import of a point file, Map 1 its own read (every reading)
+    srcs = [c.value for c in at.caption if c.value.startswith("Where the values came from")]
+    src = next(s for s in srcs if f"min. yield volume 0.000 bu/ac ({point})" in s)
+    assert ("weight to volume 48.00 lb/bu (SMS product table)" in src and "John Deere crop" not in src
+            and "(from the file)" not in src)
+    assert any("min. yield volume 0.000 bu/ac (every reading, step 2's Map 1)" in s for s in srcs)
     IM = at.session_state["datasets"][at.session_state["active"]]["sms_import"]
     assert IM["fmt"] == "jd_ops_center" and IM["family"] == "point" and IM["n_in"] == IM["n_all"] == 300
     assert "Point export: SMS's generic import, every reading kept" in str(switch(at).help)

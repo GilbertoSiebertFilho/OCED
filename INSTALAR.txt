@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.3 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.4 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -63,6 +63,9 @@ Onde ficam os resultados
      e 4, e a cópia editada <nome>_edited.shp) e without_cleaning\ (os arquivos do passo 2 sem limpeza: o shapefile e
      o shapefile para o DIFM);
    - small_area\<nome>\ (o arquivo de polígonos da área pequena, guardado com o trabalho);
+   - all_readings\ (o Map 1 do passo 2, todas as leituras do arquivo, <nome>_all_readings.shp com o
+     <nome>_all_readings.json que diz de onde foi lido: só para ver; não entra no trabalho salvo e é refeito quando
+     falta);
    - oced_work.json (o trabalho salvo: abre de novo pelo painel lateral, também depois de mover a pasta).
    Os mesmos arquivos são baixados pelos botões do passo 6. Para gravar a colheita limpa no formato bruto do
    monitor (passo 6), o cartão ou os logs de onde ela foi extraída precisam continuar no computador (na pasta
@@ -72,6 +75,48 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.4
+   - Passo 5 (Plots): tirar ou voltar leituras dentro de uma parcela, sem limpar de novo. Um clique numa leitura do
+     mapa da pequena área abre o cartão dela (o mesmo cartão do Play the harvest) com os botões "Remove from this
+     plot" (tirar a leitura desta parcela), "Put back in this plot" (voltar uma leitura que a limpeza removeu, quando
+     a faixa dela no arquivo limpo conta no valor escolhido: na média do mapa limpo pela regra da borda, na consulta
+     do SMS só com a faixa inteira dentro; senão o cartão diz por que não há botão) e "Undo" (desfazer a edição dessa
+     leitura).
+   - Só aquela parcela é medida de novo: a limpeza, o mapa limpo, os shapefiles limpo e flagged, os arquivos do DIFM
+     e as outras parcelas ficam como estão.
+   - Uma leitura tirada sai de todos os valores da parcela (o grain / ground perde o grão dela e a área que só a
+     faixa dela cobria, sobreposições contadas uma vez só; a média do mapa limpo e a consulta do SMS também a perdem).
+     Uma leitura voltada conta com a faixa que o arquivo limpo tem onde essa faixa conta pela regra de cada valor
+     (a regra da borda na média do mapa limpo, a faixa inteira dentro na consulta do SMS), e o cartão diz em qual. O
+     grain / ground já conta todas as leituras, também as que a limpeza removeu, então voltar uma leitura não muda
+     nada nele: o cartão diz isso em vez de mostrar o botão.
+   - Embaixo da tabela da pequena área cada parcela mostra quantas leituras foram tiradas e voltadas à mão, e quais
+     (pela identificação: colheitadeira | dataset | registro | hora, como no Edit points), com o botão "Clear the hand
+     edits of this plot" para limpar as edições de uma parcela. No mapa elas aparecem nas cores das edições à mão do
+     replay, com a legenda.
+   - As edições ficam salvas com o trabalho (voltam ao reabrir) e com o arquivo (medidas de novo depois de cada
+     limpeza dele), e são escritas no CSV da pequena área (três colunas no fim, hand_removed, hand_put_back e
+     hand_ids, só quando há edição à mão), no registro, no replay das parcelas e na seção da pequena área do
+     relatório.
+   - A caixa que aparece ao passar o mouse sobre os mapas agora é o cartão claro do replay (fundo branco, texto
+     azul-marinho, borda clara, cantos arredondados, sombra suave), no lugar da caixa azul-marinho.
+   - Passo 2 (Raw map), dois mapas de cada arquivo de colheita. Map 1 "Raw data · all readings": o arquivo lido como
+     a importação padrão do SMS, mas com a min. yield volume em 0.00 bu/ac e a max. yield volume em 10,000.00 bu/ac
+     (todas as outras configurações como o padrão do SMS): todas as leituras do arquivo, só para ver. As leituras que
+     as configurações de importação do Map 2 deixam de fora aparecem nele em azul-claro (#009CDE, com contorno
+     azul-marinho, por cima das outras, em faixas ou em pontos, e uma legenda que diz o nome da cor) e são contadas
+     numa linha embaixo do mapa, com o motivo (abaixo da min. yield volume, acima da max. yield volume, start ou
+     stop delay, com os valores).
+   - Map 2 "Ready for the cleaning · SMS default import" (ou "· your import settings" quando elas foram mudadas no
+     passo 1, "· the file as it is" com None) aparece sempre: as configurações de importação em uso (duas casas
+     decimais, com as unidades), uma linha dizendo que são as do padrão do SMS ou a lista do que mudou (antes →
+     depois), e os quadros comparados com o Map 1. A limpeza começa do Map 2, como antes: a importação em uso, a
+     limpeza, os arquivos do DIFM e todos os arquivos gravados são os mesmos da 0.4.3.
+   - O Map 1 é lido uma vez por arquivo na pasta all_readings\ do trabalho. Quando ele não pode ser lido (sem
+     registro da importação, leituras fora do disco, importação que falhou), o passo 2 diz por quê e mostra o
+     primeiro mapa da 0.4.3 (a importação padrão do SMS), ou só o mapa dos dados em uso.
+   - Os resultados da limpeza são os mesmos da 0.4.3; sem edição à mão, tudo o que a pequena área escreve também.
 
 Novidades da 0.4.3
    - Passo 1: as quatro entradas ficam juntas no alto, numa sequência numerada: 1 Yield data (os dados de
@@ -156,8 +201,10 @@ Novidades da 0.4.0
      configurações de importação ficam fechadas em "Import settings · advanced" de cada arquivo: quem não abre
      continua com o padrão do SMS.
    - Boundary das parcelas: lido ao ser dado (polígonos e acres, ou o erro) e já desenhado nos mapas dos passos 2 e 5.
-   - Passo 2 (Raw map): o mapa das leituras importadas com o boundary, os quadros que seguem o atributo escolhido,
-     os detalhes da importação e o "Play the harvest" das leituras em uso (com "Without cleaning").
+   - Passo 2 (Raw map): o Map 1 com todas as leituras do arquivo (0.00-10,000.00 bu/ac, só para ver, as que o Map 2
+     deixa de fora em azul-claro) e o Map 2 com os dados de onde a limpeza começa (a importação em uso), cada um com
+     o boundary, os quadros que seguem o atributo escolhido e os detalhes da importação; depois o "Play the harvest"
+     das leituras em uso (com "Without cleaning").
    - Passo 3 (Cleaning): as configurações, Clean, os resultados, o mapa limpo e as tabelas.
    - Passo 4 (Clean map): o mapa limpo com o boundary do talhão e o "Play the harvest" da limpeza para remover ou
      manter pontos à mão (Reprocess, que mede as parcelas de novo).

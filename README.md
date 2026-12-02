@@ -5,9 +5,42 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.3** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.4** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.4:* step 5 (Plots) edits the plots by hand without cleaning again. A click on a reading of the
+small area's map opens its card (the card of *Play the harvest*) with *Remove from this plot* (a reading counted in
+the plot clicked), *Put back in this plot* (a reading the cleaning removed whose strip in the clean file would count
+in the figure chosen: the cleaned map average under its edge rule, SMS's query only with the whole strip inside; else
+the card says why there is no button) and *Undo* (a reading edited there by hand). Only that plot is measured again: the cleaning,
+the clean map, the clean and flagged files, the DIFM files and the other plots stay as they are. A reading removed
+leaves every figure of the plot (grain / ground loses its grain and the ground its strip alone covered, overlaps still
+counted once; the cleaned map average and SMS's query lose it); a reading put back counts with its strip as the
+clean file has it where that strip counts under each figure's rule (the cleaned map average's edge rule, SMS's whole
+strip inside), and its card says which. Grain / ground already counts every reading, those the
+cleaning removed included, so the card says that putting one back changes nothing there instead of offering it. Under
+the small area's table each plot shows the readings removed and put back by hand (by their ids, *combine | dataset |
+record | time* as *Edit points* names them) with *Clear the hand edits of this plot*; on the map they are drawn in
+the replay's colours of the edits by hand, with their chips. The edits are kept with the work (reopened with it) and
+with the file (measured again after every cleaning of it), and written in the small area's CSV (three columns at its
+end, `hand_removed`, `hand_put_back`, `hand_ids`, only when there is a hand edit), its record, the replay of the
+plots and the report's small area section. The hover of every map of the readings is now the light card of the
+replay's card (white, navy text, a light edge, rounded corners, a soft shadow) instead of the navy box. Step 2 (Raw
+map) draws two maps of a harvest file. *Map 1 · Raw data · all readings* is the file read as SMS's default import
+reads it but with the min. yield volume at 0.00 bu/ac and the max. yield volume at 10,000.00 bu/ac (every other
+import setting as SMS's default): every reading of the file, for viewing only. The readings that Map 2's import
+settings leave out are drawn on it in light blue (#009CDE, outlined in navy and over the others, as strips or as
+points, with a chip under the legend that names the colour) and counted in a line under it with their reasons
+(below the min. yield volume, above the max. yield volume, a start or stop delay, with the values). *Map 2 · Ready for the cleaning · SMS default import* (*· your import settings* when they
+were changed in step 1, *· the file as it is* with *None*) is always drawn: the import settings in use (two decimals,
+with their units), SMS's default said in one line or the settings changed from it (before → after), and its cards
+against Map 1. The cleaning starts from Map 2, as before: the import in use, the cleaning, the DIFM files and every
+file written are the same as in 0.4.3. Map 1 is read once per file into `all_readings/` of the work folder (with a
+small `.json` saying what it was read from; not in the work's record, made again when missing). When it cannot be
+read (no record of the import, its readings gone, a failed import), step 2 says why and draws 0.4.3's first map, or
+the one map of the data in use. The cleaning results are the same as in 0.4.3, and without a hand edit so is
+everything the small area writes.
 
 *Changes in 0.4.3:* step 1 gives its four inputs in one numbered sequence at the top: 1 Yield data, 2 Field
 boundary, 3 Management zone map, 4 Plot boundary (the import settings stay folded below them). Every map has a title
@@ -521,11 +554,16 @@ and every step follows the file picked.
      only to files of the same product, a product chosen only to the files that had this file's product, with its own
      values for each, and a file the change brings nothing is left as it is). *Import: None* uses the file with no
      import as SMS (an export as it is written; raw data decoded again as the monitor logged it). Values equal to SMS's default go back to the
-     default import. Once applied, step 2 shows the changed data beside SMS's default; step 3 cleans it, and the file's earlier cleaning is set aside
+     default import. Once applied, step 2's Map 2 is the changed data, with the settings changed from SMS's default; step 3 cleans it, and the file's earlier cleaning is set aside
      (`superseded/`). Switched back on, the file goes back to SMS's default; when it has a cleaning, a dialog asks
      first. A work saved by 0.3.0 whose import was made under an older rule keeps it, and the import settings say that one Apply
      imports it with today's rule. Planter and sprayer files have no import settings.
-2. **Raw map.** The data as SMS's default import gives it: a line naming
+2. **Raw map.** Two maps of a harvest file (0.4.4). *Map 1 · Raw data · all readings*: the file read as SMS's
+   default import reads it with the min. yield volume at 0.00 bu/ac and the max. yield volume at 10,000.00 bu/ac,
+   every reading for viewing only, the readings Map 2's import settings leave out in light blue (#009CDE) and
+   counted under it with their reasons. *Map 2 · Ready for the cleaning*: the import in use (SMS's default import,
+   or your import settings), what step 3 cleans, always drawn, with the import settings in use, SMS's default in one
+   line or the settings changed from it (before → after), and its cards against Map 1. Each map has a line naming
    the import (a badge — *SMS default*; *Older rule* for an import a work saved by 0.3.0 made under an older
    rule; *Import failed*; *As it is* for a planter or sprayer file — and its product, weight to volume, dry
    moisture and yield volume limits; a decoding option that is not SMS's is named on it), a strip of cards
@@ -535,9 +573,11 @@ and every step follows the file picked.
    in small expanders: the **header width as logged** per combine (an initial audit: the most common width should
    be the header's), the import record (the readings in the data and left out, what was recomputed, where each
    value came from), the decoder's report, the table of every attribute, the first records and the extracted
-   points. When the file has its own import settings (step 1), the changed data follows: its import line (*Your
-   settings* and what changed), four cards (readings, area, mean and average dry yield) with the difference to SMS's
-   default and its map on the default's colour scale (the same colour is the same value). Then *Play the harvest* of
+   points. Map 2's cards (readings, area, mean and average dry yield, total) give the difference to Map 1; with
+   your own import settings its title says so and the settings changed are listed under the settings in use. A
+   planter or sprayer file has one map (*Raw data · the file as it is*); when every reading cannot be read (no record
+   of the import, its readings gone, a failed import) a line says why and the first map is SMS's default import
+   (0.4.3's), or the one map is the data in use. Then *Play the harvest* of
    the readings in use (zones, *Edit points*) and *Without cleaning* (the data used as it is, with its edits by hand).
 3. **Cleaning: 3-sigma.** Each file keeps its own field boundary and settings; one file or all of them at once.
    - *Harvest:* the SMS 3-sigma sequence as SMS Advanced runs it. With a boundary the readings outside it are set
@@ -614,8 +654,11 @@ and every step follows the file picked.
    reading), its files (the table as CSV, the points, the counted parts and the grain / ground strips as zipped
    shapefiles) and *Change in step 1*; then *Play the harvest · the plots*, a replay of the cleaning of its own that
    shows the plots in yellow, each reading's share inside a plot and the plot's grain / ground (no *Edit points*
-   there: the edits by hand are made in step 4, whose *Reprocess* measures the plots again). Without a plot boundary
-   the step says so in one line (give the polygon file in step 1, *Plot boundary*).
+   there: the edits by hand are made in step 4, whose *Reprocess* measures the plots again). From 0.4.4 a reading's
+   card on the small area's map also edits that plot alone, without cleaning again: *Remove from this plot*, *Put
+   back in this plot* and *Undo*; under the table, the readings edited by hand in each plot and *Clear the hand edits
+   of this plot* (see *Changes in 0.4.4*). Without a plot boundary the step says so in one line (give the polygon file
+   in step 1, *Plot boundary*).
 6. **Final files.** On screen: *What each file is* (folded), the table of the cleaned files with the
    import each cleaning started from, then per file its downloads, one line on its file for DIFM (*About the file for
    DIFM* folded under it) and the box of the monitor's format. For each file: the clean shapefile (the kept readings with every attribute of the
@@ -773,11 +816,12 @@ a quarter or more of the readings is said (a map of another field, or one that c
 map belongs to its work: it is given in step 1 (Files, Management zone map) and every replay shows it; a file's own
 zone map given in its replay by an earlier version is kept in the work folder (`zones/<tag>/`) and still shown, and a
 file that cannot be read is a message. Each map has a title right above it that says what it is, and in a tab that
-draws more than one map (steps 2 to 5) a navy number: *Map 1* the raw data in SMS's default import, *Map 2* the data
-with your import settings (with the settings changed, before → after) and so on; step 3 the clean map and the removed
-points. A title is drawn only where its map is: an import with no located reading has none (its settings changed are
-listed under *Your import settings · no map*), and a tab left with one map has no number. When SMS's default import
-of a file is not at hand, *Map 1* is the import in use and step 2 says there is nothing to compare it with.
+draws more than one map (steps 2 to 5) a navy number: in step 2 *Map 1* every reading of the file (0.00-10,000.00
+bu/ac), *Map 2* the data the cleaning starts from (SMS's default import, or your import settings with the settings
+changed, before → after), then the replay and so on; step 3 the clean map and the removed points. A title is drawn
+only where its map is: an import with no located reading has none (its settings are listed under *Your import
+settings · no map*), and a tab left with one map has no number. When SMS's default import of a file is not at hand,
+step 2 draws the import in use alone and says there is nothing to compare it with.
 
 **Readings removed or kept by hand, from the replay.** In *Play the harvest* of a cleaning (step 4), *Edit points*
 (in the title card of the player) pauses and shows the whole field. A click on a kept reading marks it to be removed

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """0.3.6 in the app (app/oced.py) through Streamlit's AppTest, synthetic data only: the boxes above a map show the
 total dry bushels and follow the attribute chosen on the map (moisture, speed: its mean and area-weighted average
-with its unit, no total), in step 1 and step 3; the small area cut after the cleaning in step 3 gives the same
+with its unit, no total), in step 2 (both its maps) and step 3; the small area cut after the cleaning in step 3 gives the same
 figures as the engine module (the command line's route).
 
     python -m pytest -q tests/test_app_small_area.py
@@ -71,22 +71,28 @@ def test_boxes_total_bu_follow_the_attribute_and_small_area(field, tmp_path, mon
     shp1 = V1["shp"]
     m, a, t = _numbers(shp1, "Yld_Vol_Dr")
     assert _metric(at, "Total dry bu").value == f"{t:,.2f} bu"
-    # step 1: moisture chosen on the map -> the boxes give the moisture's mean and average, no total
-    k1 = _key(at, "attr_raw_")
-    at.session_state[k1] = "Moisture__"
+    # step 2: moisture chosen on its maps (0.4.4: Map 1, every reading, and Map 2, the import in use, each with its
+    # boxes) -> the boxes give the moisture's mean and average, no total
+    k1s = [k for k in at.session_state.filtered_state if str(k).startswith(("attr_raw_", "attr_imp_"))]
+    assert len(k1s) == 2, k1s
+
+    def pick(col):
+        for k1 in k1s:
+            at.session_state[k1] = col
+    pick("Moisture__")
     _run(at)
     mm, ma, _ = _numbers(shp1, "Moisture__")
     assert _metric(at, "Mean moisture").value == f"{mm:,.2f} %"
     assert _metric(at, "Average moisture, area-weighted").value == f"{ma:,.2f} %"
     assert _metric(at, "Total dry bu") is None and _metric(at, "Mean dry yield") is None
-    # step 1: speed, in mph
-    at.session_state[k1] = "Speed_mph_"
+    # step 2: speed, in mph
+    pick("Speed_mph_")
     _run(at)
     sm1, sa1, _ = _numbers(shp1, "Speed_mph_")
     assert _metric(at, "Mean speed").value == f"{sm1:,.2f} mph"
     assert _metric(at, "Average speed, area-weighted").value == f"{sa1:,.2f} mph"
     assert _metric(at, "Total dry bu") is None
-    at.session_state[k1] = "Yld_Vol_Dr"
+    pick("Yld_Vol_Dr")
     _run(at)
     assert _metric(at, "Mean dry yield").value == f"{m:,.2f} bu/ac"
 

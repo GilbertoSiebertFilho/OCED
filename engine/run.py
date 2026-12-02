@@ -92,7 +92,7 @@ import pandas as pd
 from engine.formats import common, detect
 from engine.clean import yield_clean
 
-__version__ = "0.4.3"           # the version of OCED (app/brand.py VERSION; written into the ISOXML sets OCED writes)
+__version__ = "0.4.4"           # the version of OCED (app/brand.py VERSION; written into the ISOXML sets OCED writes)
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHP_EXTS = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 WORKDIR_TAG_CHARS = 20          # characters of the tag in a work folder's name (path length: new_workdir)
@@ -824,12 +824,14 @@ def clean(shp: str, out_dir: str, settings: dict | None = None, log=print, sourc
 
 def small_area_after_clean(R: dict, polygons_path: str, rule: str = "clip", log=print, extra: dict | None = None,
                            method: str = "ground", cv_pct=None, interior_m: float = 0.0,
-                           decoded: str | None = None) -> dict:
+                           decoded: str | None = None, plot_edits: dict | None = None) -> dict:
     """The small area cut AFTER the whole-field cleaning (engine/clean/small_area.py), the same on the command line
     (--small-area / --edge-rule) and in the app: reads the cleaning's flagged file, writes <tag>_small_area.csv and
     <tag>_small_area.zip next to it, adds R['small_area'] (also to the cleaning JSON on disk) and makes the report
     again with its section. The clean, flagged and DIFM files are not touched. extra: keys added to the record (the
-    app: when it was measured again after a cleaning, and the figures before it). Returns the record."""
+    app: when it was measured again after a cleaning, and the figures before it). plot_edits (0.4.4): the readings
+    removed from a plot or put back in it by hand (small_area.plot_edits_of): only the plots are measured with them,
+    the cleaning stays as it is. Returns the record."""
     from engine.clean import small_area
     F = R.get("files") or {}
     fz = F.get("flagged_zip")
@@ -840,7 +842,7 @@ def small_area_after_clean(R: dict, polygons_path: str, rule: str = "clip", log=
     # grain / ground also reads the readings the import left out: from the decoded file given (the app's), else the
     # one the cleaning's import record names (found again in the work's decoded/ folder)
     rec = small_area.run(fz, polygons_path, out, tag, rule, log=log, method=method, cv_pct=cv_pct,
-                         interior_m=interior_m, decoded=decoded, R=R)
+                         interior_m=interior_m, decoded=decoded, R=R, plot_edits=plot_edits)
     if extra:
         rec.update(extra)
     R["small_area"] = rec

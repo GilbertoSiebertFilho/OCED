@@ -45,7 +45,9 @@ Record, version 1:
                feature: {tag: [polygon indices]} (the polygon of a several-field boundary file each file uses),
                found: [{path, name, kinds, n_polygons, area_ac}]}   polygon files found in the input (never applied)
     small_area  (0.3.7, optional) {tag: {path, name, rule}}  the small area kept per harvest file, measured again
-                after every cleaning of it (its polygon file copied into the work, small_area/<tag>/)
+                after every cleaning of it (its polygon file copied into the work, small_area/<tag>/); 0.4.4:
+                plot_edits {plot: {remove: [ids], put_back: [ids]}}, the readings removed from a plot or put back
+                in it by hand (step 5), only when there is one
 A folder written before saved works existed (decoded/ and clean/<tag>/*_cleaning.json, no oced_work.json) is listed
 with legacy=True, its record rebuilt in memory from those files; nothing is written into it until it is saved. Such a
 record holds no inputs_left_out of its own: inputs_left_out(record) takes what its files carry (the decode reports
@@ -308,7 +310,9 @@ def make_record(workdir: str, name: str, *, input_label=None, active=None, datas
     sa = {t: {"path": relpath(A.get("path"), workdir), "name": A.get("name") or os.path.basename(str(A.get("path"))),
               "rule": A.get("rule"),
               # 0.3.7: the figure, the calibration CV and the interior cut, kept only when not the default
-              **{k: A[k] for k in ("method", "cv", "interior") if A.get(k) not in (None, "", 0, 0.0, "ground")}}
+              **{k: A[k] for k in ("method", "cv", "interior") if A.get(k) not in (None, "", 0, 0.0, "ground")},
+              # 0.4.4: the readings removed from a plot or put back in it by hand, only when there is one
+              **({"plot_edits": A["plot_edits"]} if A.get("plot_edits") else {})}
           for t, A in (small_area or {}).items() if A and A.get("path")}
     if sa:
         rec["small_area"] = sa

@@ -96,6 +96,27 @@ SAME_SPOT_DEG = 1e-7                      # one logged position: within 1e-7 deg
 CV_HELP = ("The load-to-load coefficient of variation of this combine's calibration (monitor / scale), in %. Measure it "
            "on this combine: monitor against the scale, load by load. Empty or 0: no range.")
 SETS = {"kept": "after the cleaning (the readings it kept)", "raw": "without the cleaning (the readings as imported)"}
+# 0.4.4: readings removed from a plot or put back in it by hand (step 5, the small area's map), per plot and reading.
+# Only the plots are measured again: the cleaning, its clean, flagged and DIFM files stay as they are. The CSV has
+# these columns at its end, and the record its 'plot_edits', only when there is a hand edit (else byte for byte 0.4.3)
+HAND_COLUMNS = ["hand_removed", "hand_put_back", "hand_ids"]
+HAND_LEFT_OUT = "left out: "              # the id of a reading the import left out (not in the flagged file)
+HAND_RULE = ("readings removed from a plot or put back in it by hand (step 5), per plot: a reading removed leaves "
+             "every figure of that plot (the cleaned map average, SMS's query, and grain / ground with the ground its "
+             "strip alone covered; overlaps still counted once); a reading the cleaning removed and put back counts "
+             "with its strip as the clean file has it (Wdth_Opt x Dist_Opt, yield x Swath_Scl) where that strip counts "
+             "under each figure's rule: the cleaned map average under its edge rule, SMS's query when the whole strip "
+             "is inside (a put back that neither counts is not applied); grain / ground already counts every reading, "
+             "those the cleaning removed included, so putting one back changes nothing there. The other plots, the "
+             "cleaning and its files are not changed")
+HAND_WHY = {"gone": "no longer in this cleaning (no reading has this id)",
+            "outside": "its strip has no part inside this plot",
+            "not_counted": ("its strip in the clean file would count in neither the cleaned map average (its edge "
+                            "rule) nor SMS's query (the whole strip inside): putting it back changes nothing"),
+            "kept": "kept by the cleaning: already counted",
+            "left_out": "left out by the import: not in the clean file, so it cannot be put back",
+            "no_strip": "no strip in the clean file (cut before or by Optimize Swath Widths): nothing to put back",
+            "no_plot": "no plot of this name in the plot boundary"}
 
 
 def rule_key(rule) -> str:
@@ -399,11 +420,12 @@ WHY = {"clip": "footprint clipped by the line: the part inside counted",
        "point_out": "point outside: not counted",
        "no_area": "no width or no distance: no area to count",
        "outside": "outside the polygon: not counted",
-       "removed": "removed by the cleaning: not counted"}
+       "removed": "removed by the cleaning: not counted",
+       "plot_removed": "removed by hand from this plot: not counted"}
 
 
 def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = DEFAULT_RULE,
-            detail_margin_m: float = 0.0, cols: dict | None = None) -> dict:
+            detail_margin_m: float = 0.0, cols: dict | None = None, keep_by: dict | None = None) -> dict:
     """{'rule', 'crs', 'polygons': [{name, area_ac, kept: figures, raw: figures}], 'rows': {name: (index of the
     kept readings that count, area counted ac, yield used)}, 'readings': {name: per-reading rows}}. The per-reading
     rows (every reading of the flagged file whose strip at the clean file's position touches the polygon grown by
@@ -413,7 +435,9 @@ def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = D
     strip) and part (the part counted: the strip clipped to the polygon under 'clip', the whole strip otherwise; None
     not counted), both shapely geometries in M['crs']. The counted rows are exactly those of the figures 'kept'.
     cols: the columns the cleaning used (columns_of(flagged, R)); None: found in the flagged file as the cleaning
-    finds them. M['columns'] says which were read."""
+    finds them. M['columns'] says which were read. keep_by (0.4.4): {polygon name: the Keep of every row for that
+    polygon} with the hand edits of the plots (plot_keep): the kept set of that polygon only (its rows then have
+    'hand': 'removed' / 'put_back' / ''); the set without the cleaning ('raw') is never changed."""
     rule = rule_key(rule)
     if flagged.crs is None:
         flagged = flagged.set_crs(4326)
@@ -436,8 +460,9 @@ def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = D
     for name, g in zip(polys["name"], polys.geometry):
         shapely.prepare(g)
         rec = {"name": name, "area_ac": float(g.area / M2_PER_AC)}
+        kk = keep_by.get(name) if keep_by else None       # this plot's Keep with its hand edits (0.4.4)
         for s in ("kept", "raw"):
-            base = keep if s == "kept" else np.ones(len(keep), bool)
+            base = (keep if kk is None else kk) if s == "kept" else np.ones(len(keep), bool)
             L, W = P[s]["len_ft"], P[s]["wid_ft"]
             full_ac = np.nan_to_num(L) * np.nan_to_num(W) / FT2_PER_AC
             if rule == "point":
@@ -467,17 +492,20 @@ def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = D
             if s == "kept":
                 ii = np.flatnonzero(hit)
                 rows[name] = (ii, area[ii], P["kept"]["yield"][ii])
-                detail[name] = _detail(g, fps["kept"], XY["kept"], hit, area, full_ac, P, rule, lab, detail_margin_m)
+                detail[name] = _detail(g, fps["kept"], XY["kept"], hit, area, full_ac, P, rule, lab, detail_margin_m,
+                                       kk)
         res.append(rec)
     return {"rule": rule, "rule_text": EDGE_RULES[rule], "crs": crs.to_string(), "position": P["position"],
             "yield_column": P["yield_column"], "columns": P["columns"], "polygons": res, "rows": rows,
             "readings": detail, "geoms": geoms, "n": int(len(flagged))}
 
 
-def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m) -> dict:
+def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m, kk=None) -> dict:
     """The per-reading rows of one polygon (measure): the counted readings of the kept set with their share, area and
     bushels as the figures count them, and the other readings whose strip touches the polygon (or its margin), with
-    why they are not counted."""
+    why they are not counted. kk: this polygon's Keep with its hand edits (0.4.4), else the cleaning's: the rows then
+    say 'hand' ('removed': kept by the cleaning, removed from this plot by hand, why 'plot_removed'; 'put_back': removed
+    by the cleaning, put back in this plot by hand; '')."""
     gm = g.buffer(float(margin_m)) if margin_m and margin_m > 0 else g
     near = shapely.intersects(gm, fps) | hit
     idx = np.flatnonzero(near)
@@ -488,7 +516,8 @@ def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m) -> dict:
     pin = shapely.contains_xy(g, xy[0][idx], xy[1][idx])
     share = np.where(fa > 0, inter / np.where(fa > 0, fa, 1.0), np.where(pin, 1.0, 0.0))
     counted = hit[idx]
-    keep = P["keep"][idx]
+    keep0 = P["keep"][idx]
+    keep = keep0 if kk is None else kk[idx]
     yv = P["kept"]["yield"][idx]
     a_c = np.where(counted, area[idx], 0.0)
     ok = counted & np.isfinite(yv) & np.isfinite(a_c)
@@ -496,7 +525,7 @@ def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m) -> dict:
     why = []
     for j in range(len(idx)):
         if not keep[j]:
-            why.append("removed")
+            why.append("plot_removed" if keep0[j] else "removed")
         elif counted[j]:
             why.append("no_area" if fa[j] <= 0 else ("clip" if rule == "clip" else
                                                      "full_in" if rule == "full" else "point_in"))
@@ -509,10 +538,29 @@ def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m) -> dict:
     part = np.array([None] * len(idx), dtype=object)
     for j in np.flatnonzero(counted):
         part[j] = inter_g[j] if rule == "clip" else fp[j]
-    return {"idx": idx, "counted": counted, "why": why, "share": share, "full_ac": full_ac[idx], "area_ac": a_c,
-            "yield": yv, "bu": bu, "removed_by": P["rem"][idx], "machine": lab["machine"][idx],
-            "time": lab["time"][idx], "record": lab["order"][idx], "fp": fp, "part": part,
-            "yield_column": P["yield_column"]}
+    out = {"idx": idx, "counted": counted, "why": why, "share": share, "full_ac": full_ac[idx], "area_ac": a_c,
+           "yield": yv, "bu": bu, "removed_by": P["rem"][idx], "machine": lab["machine"][idx],
+           "time": lab["time"][idx], "record": lab["order"][idx], "fp": fp, "part": part,
+           "yield_column": P["yield_column"]}
+    if kk is not None:
+        out["hand"] = np.where(keep0 & ~keep, "removed", np.where(~keep0 & keep, "put_back", "")).astype(object)
+    # 0.4.4: a reading the cleaning removed with a part inside (one that can be put back in this plot by hand): whether
+    # its clean strip would count if put back, as measure() counts it: under this rule (back_in) and under SMS's query,
+    # the whole strip inside (back_whole); False for every other reading. Display and the record only
+    can = ~keep0 & (share > 0)
+    whole = np.zeros(len(idx), bool)
+    if can.any():
+        gb = g.buffer(COVER_TOL_M)
+        shapely.prepare(gb)
+        whole[can] = shapely.covers(gb, fp[can])
+    if rule == "point":
+        b_in = can & pin
+    elif rule == "full":
+        b_in = whole.copy()
+    else:
+        b_in = can & ((inter > 0) | (fa <= 0))
+    out["back_in"], out["back_whole"] = b_in, whole
+    return out
 
 
 def _n(v, d):
@@ -540,6 +588,8 @@ def reading_text(D: dict, j: int, polygon: str, rule: str) -> list:
     if w == "removed":
         out.append("Removed by hand (Edit points): its yield is not used" if removed_by_hand(D, j) else
                    f"Removed by the cleaning ({D['removed_by'][j] or '?'}): its yield is not used")
+    elif w == "plot_removed":
+        out.append(f"Removed by hand from {polygon} (step 5): its yield is not used in this plot")
     else:
         out.append(f"Yield used {_n(y, 2)} bu/ac (the clean file's: {D.get('yield_column') or OCED_COLUMNS['yield']}"
                    " x Swath_Scl)")
@@ -555,10 +605,12 @@ def reading_text(D: dict, j: int, polygon: str, rule: str) -> list:
         out.append(f"Point outside ({100 * sh:.0f} % of the strip inside): not counted")
     elif w == "no_area":
         out.append("No width or no distance: counted with no area")
-    elif w == "removed":
+    elif w in ("removed", "plot_removed"):
         out.append(f"{100 * sh:.0f} % of its strip inside: not counted")
     else:
         out.append("Outside the polygon: not counted")
+    if D.get("hand") is not None and D["hand"][j] == "put_back":
+        out.append(f"Removed by the cleaning ({D['removed_by'][j] or '?'}), put back in {polygon} by hand (step 5)")
     if D["counted"][j]:
         out.append(f"{_n(y, 2)} bu/ac x {a:.5f} ac = {b:.4f} bu, counted in {polygon}")
     return out
@@ -583,7 +635,10 @@ def counts_most(M: dict) -> dict:
         if not D:
             continue
         sh_all = np.asarray(D["share"], float)
-        for j in np.flatnonzero(np.asarray(D["touch"], bool) & (sh_all > 0)):
+        on = np.asarray(D["touch"], bool) & (sh_all > 0)
+        if D.get("hand") is not None:                  # 0.4.4: a reading removed from this plot by hand counts not
+            on &= np.asarray(D["hand"], object) != "removed"
+        for j in np.flatnonzero(on):
             key = (str(D["src"][j]), int(D["row"][j]))
             if sh_all[j] > out.get(key, (0, 0.0))[1]:
                 out[key] = (k, float(sh_all[j]))
@@ -656,6 +711,7 @@ def table(M: dict) -> pd.DataFrame:
     imported), the CSV columns: the 0.3.6 columns, then (0.3.7) the method and its figure, grain / ground (ground_),
     SMS's query (sms_), the spread inside the polygon and the calibration range, on the 'kept' row of each polygon."""
     out = []
+    hand = bool(M.get("plot_edits"))                    # 0.4.4: the hand edits' columns, at the end, only with edits
     for p in M["polygons"]:
         for s in ("kept", "raw"):
             f = p[s]
@@ -680,8 +736,16 @@ def table(M: dict) -> pd.DataFrame:
                             "spread_pct": sp.get("pct"), "calibration_cv_pct": ca.get("cv_pct"),
                             "calibration_lo_bu_ac": ca.get("lo"), "calibration_hi_bu_ac": ca.get("hi"),
                             "interior_m": M.get("interior_m")})
+            if hand and s == "kept":
+                H = p.get("hand") or {}
+                row.update({"hand_removed": len(H.get("removed") or []),
+                            "hand_put_back": len(H.get("put_back") or []), "hand_ids": hand_ids_text(H)})
             out.append(row)
-    return pd.DataFrame(out, columns=CSV_COLUMNS)
+    T = pd.DataFrame(out, columns=CSV_COLUMNS + (HAND_COLUMNS if hand else []))
+    if hand:                                            # whole numbers in the CSV (empty on the 'raw' rows)
+        for c in HAND_COLUMNS[:2]:
+            T[c] = T[c].astype("Int64")
+    return T
 
 
 def _read_flagged(flagged_path: str) -> gpd.GeoDataFrame:
@@ -714,17 +778,19 @@ def _decoded_for(flagged_path, decoded, import_rec, R=None):
 
 def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str = DEFAULT_RULE, log=print,
         method: str = DEFAULT_METHOD, cv_pct=None, interior_m: float = 0.0, decoded: str | None = None,
-        import_rec: dict | None = None, R: dict | None = None) -> dict:
+        import_rec: dict | None = None, R: dict | None = None, plot_edits: dict | None = None) -> dict:
     """Measure the polygons of polygons_path on the cleaning's flagged file and write <tag>_small_area.csv,
     <tag>_small_area.zip (the kept readings counted in the cleaned map average), <tag>_small_area_parts.zip (their
     counted parts) and <tag>_small_area_ground.zip (every reading's strip clipped by the line, as grain / ground counts
     it) into out_dir. method: the figure the record leads with (grain / ground by default; all three are always
     measured); cv_pct: the calibration CV (%) for the calibration range and the pair table; interior_m: metres off
     each end of the polygons along their long axis; decoded / import_rec: the decoded file of the harvest file and the
-    import record (else found from the cleaning: R, or the cleaning JSON next to the flagged file). Returns the record
-    (JSON-safe) kept as R['small_area']."""
+    import record (else found from the cleaning: R, or the cleaning JSON next to the flagged file). plot_edits (0.4.4):
+    the readings removed from a plot or put back in it by hand (plot_edits_of; measure_all); with none, everything
+    written is what 0.4.3 wrote, byte for byte. Returns the record (JSON-safe) kept as R['small_area']."""
     rule = rule_key(rule)
     method = method_key(method)
+    E = plot_edits_of(plot_edits)
     fl = _read_flagged(flagged_path)
     polys, notes = read_polygons(polygons_path)
     log(f"small area: {len(polys)} polygon(s) of {os.path.basename(polygons_path)}, figure {METHODS[method]}, edge "
@@ -732,7 +798,8 @@ def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str
     D, dpath, IM, dnote = _decoded_for(flagged_path, decoded, import_rec, R)
     # the columns the cleaning read (its record: R, else the cleaning JSON next to the flagged file)
     cols = columns_of(fl, R if isinstance(R, dict) else cleaning_record(flagged_path))
-    M = measure_all(fl, polys, rule, method, decoded=D, cv_pct=cv_pct, interior_m=interior_m, cols=cols)
+    M = measure_all(fl, polys, rule, method, decoded=D, cv_pct=cv_pct, interior_m=interior_m, cols=cols,
+                    plot_edits=E)
     CU = M["columns"]
     os.makedirs(out_dir, exist_ok=True)
     csv = os.path.join(out_dir, f"{tag}_small_area.csv")
@@ -751,6 +818,10 @@ def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str
             sub["SA_Yld_Dr"] = yv
             sub["SA_Share"] = [by_idx[int(i)][0] for i in ii]
             sub["SA_Bu"] = [by_idx[int(i)][1] for i in ii]
+            if E:                                        # 0.4.4: a reading put back in this plot by hand says so
+                hb = dict(zip(np.asarray(Dd["idx"]).tolist(), (Dd.get("hand") if Dd.get("hand") is not None
+                                                               else [""] * len(Dd["idx"]))))
+                sub["SA_Hand"] = ["put back" if hb.get(int(i)) == "put_back" else "" for i in ii]
             parts.append(sub)
     shp_zip = None
     if parts:
@@ -787,6 +858,9 @@ def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str
            "duplicates": int(M["duplicates"]), "interior_m": float(M["interior_m"]), "cv_pct": M["cv_pct"],
            "pairs": M["pairs"], "polygons": _json_polys(M["polygons"]),
            "files": {"csv": csv, "zip": shp_zip, "parts_zip": parts_zip, "ground_zip": ground_zip}}
+    if E:                                                # 0.4.4: only with hand edits (else the record of 0.4.3)
+        rec["plot_edits"] = E
+        rec["hand_rule"] = HAND_RULE
     if not legacy_columns(CU):
         # a file cleaned under its own column names (an Operations Center export ...): the columns read, said in the
         # record (a file with OCED's names keeps the record of before, byte for byte)
@@ -882,7 +956,9 @@ def parts_frame(M: dict) -> gpd.GeoDataFrame | None:
         for j in c:
             out.append({"SA_Poly": str(name)[:80], "SA_Row": int(D["idx"][j]), "SA_Share": float(D["share"][j]),
                         "SA_Area_ac": float(D["area_ac"][j]), "SA_Yld_Dr": float(D["yield"][j]),
-                        "SA_Bu": float(D["bu"][j]), "SA_Rule": M["rule"], "SA_Why": WHY[D["why"][j]][:250],
+                        "SA_Bu": float(D["bu"][j]), "SA_Rule": M["rule"],
+                        "SA_Why": ((("put back by hand in this plot; " if D.get("hand") is not None
+                                     and D["hand"][j] == "put_back" else "") + WHY[D["why"][j]])[:250]),
                         "geometry": D["part"][j]})
     if not out:
         return None
@@ -912,10 +988,11 @@ def write_parts(M: dict, out_dir: str, tag: str) -> str | None:
 
 def detail_of(flagged_path: str, polygons_path: str, rule: str = DEFAULT_RULE, margin_m: float = 10.0,
               method: str | None = None, decoded: str | None = None, interior_m: float = 0.0,
-              cv_pct=None) -> dict:
+              cv_pct=None, plot_edits: dict | None = None) -> dict:
     """measure() of a cleaning's flagged file (a .zip or a .shp) and a polygon file, with the per-reading rows of the
     readings within margin_m of the polygons: what the app's map of the small area draws. With method (0.3.7):
-    measure_all, so the rows of grain / ground (ground_rows) are there too, the decoded file given or found."""
+    measure_all, so the rows of grain / ground (ground_rows) are there too, the decoded file given or found, and the
+    hand edits of the plots (0.4.4) applied."""
     fl = _read_flagged(flagged_path)
     polys, _ = read_polygons(polygons_path)
     R = cleaning_record(flagged_path)               # the columns the cleaning read, from its record
@@ -924,7 +1001,7 @@ def detail_of(flagged_path: str, polygons_path: str, rule: str = DEFAULT_RULE, m
         return measure(fl, polys, rule, detail_margin_m=margin_m, cols=cols)
     D, _p, _im, _note = _decoded_for(flagged_path, decoded, None, R)
     return measure_all(fl, polys, rule, method, decoded=D, cv_pct=cv_pct, interior_m=interior_m,
-                       detail_margin_m=margin_m, cols=cols)
+                       detail_margin_m=margin_m, cols=cols, plot_edits=plot_edits)
 
 
 def _f(v, d=2):
@@ -946,7 +1023,8 @@ def polygon_text(p: dict) -> str:
             f"{r['readings']:,} readings, {_f(r['area_ac'], 3)} ac, {_f(r['total_dry_bu'])} bu, "
             f"{_f(r['dry_yield_bu_ac'])} bu/ac; the cleaning removed {r.get('removed_by_cleaning', 0):,}"
             + (" (" + ", ".join(f"{s} {n}" for s, n in (r.get("removed_by_step") or {}).items()) + ")"
-               if r.get("removed_by_step") else ""))
+               if r.get("removed_by_step") else "")
+            + (f"; in this plot by hand: {hand_count_text(p['hand'])}" if p.get("hand") else ""))
 
 
 def summary_text(rec: dict) -> str:
@@ -1015,6 +1093,8 @@ def report_section(story, R, num) -> int:
                              "yes" if q["beyond"] else "no"])
             w5 = cr.TEXT_W / 5.0
             story.append(cr._table(prow, [w5] * 5, small=True))
+        if X.get("plot_edits"):                     # 0.4.4: only with hand edits (else the section of 0.4.3)
+            hand_report(story, X)
         report_figures(story, X)
         story.append(Paragraph(e_("The cleaned map average in detail (the readings the cleaning kept, and the "
                                   "readings as imported):"), cr.BODY))
@@ -1562,7 +1642,7 @@ def _spread(yv, a, pid, seg_m, ground, name):
             "passes": int(len(ups)), "draws": N_BOOT, "block_m": BLOCK_M, "seed": SEED}
 
 
-def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0) -> tuple:
+def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0, drop=None, back=None) -> tuple:
     """Grain / ground of one polygon g (in the readings' crs) from ground_readings A: (figures, per-reading rows).
     Figures: readings (touching the polygon), readings_area (with an area inside), grain_bu, ground_ac,
     dry_yield_bu_ac (grain / ground), ground_pct (of the polygon), moisture_pct (grain-weighted), kept /
@@ -1571,7 +1651,11 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0) ->
     TRANSIENT_M m of a pass) and transient_ground_pct, transient_warning, no_yield, spread (_spread). Rows (the
     readings touching, and with margin_m those near): idx (in A), touch, share, full_ac, clip_ac, ground_ac (its part
     of the ground), yield, grain, status (kept / removed / hand / left_out), removed_by, step, machine, time, record,
-    sms_in (counted by SMS's query), src, row, fp, part (the clipped strip), transient, len_ft, wid_ft."""
+    sms_in (counted by SMS's query), src, row, fp, part (the clipped strip), transient, len_ft, wid_ft. drop / back
+    (0.4.4, the hand edits of this plot): the indices in A of the readings removed from this polygon by hand (they
+    leave its figures: no grain, no part of the ground, no part drawn; 'touch' stays geometric) and of those put back
+    (nothing changes here: grain / ground already counts them); the rows then say 'hand' ('removed' / 'put_back' /
+    '')."""
     from engine.clean.manual_edits import STEP as HAND
     from engine.clean.yield_clean import IMPORT_MIN_STEP
     fps = A["fp"]
@@ -1579,6 +1663,8 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0) ->
     gm = g.buffer(float(margin_m)) if margin_m and margin_m > 0 else g
     near = np.sort(np.asarray(tree.query(gm, predicate="intersects"), np.int64))
     m = len(near)
+    edited = drop is not None or back is not None
+    dr = np.isin(near, np.asarray(list(drop) if drop is not None else [], np.int64)) if m else np.zeros(0, bool)
     touch = shapely.intersects(g, fps[near]) if m else np.zeros(0, bool)
     clipped = shapely.intersection(fps[near], g) if m else np.array([], object)
     fa = shapely.area(fps[near]) if m else np.zeros(0)
@@ -1586,8 +1672,8 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0) ->
     full_ac = A["full_ac"][near]
     clip_ac = share * full_ac
     yv = A["yield"][near]
-    grain = np.where(np.isfinite(yv), yv, 0.0) * clip_ac
-    areal = touch & (fa > 0) & (share > 0)
+    grain = np.where(np.isfinite(yv) & ~dr, yv, 0.0) * clip_ac
+    areal = touch & (fa > 0) & (share > 0) & ~dr
     cl = np.array([clipped[j] if areal[j] else None for j in range(m)], dtype=object)
     parts = np.zeros(m)
     ground = 0.0
@@ -1595,7 +1681,7 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0) ->
         jj = np.flatnonzero(areal)
         parts[jj] = _ground_parts(np.asarray([cl[j] for j in jj], dtype=object), A["order"][near][jj])
         ground = float(shapely.area(shapely.union_all([cl[j] for j in jj])) / M2_PER_AC)
-    T = touch
+    T = touch & ~dr                                     # the readings counted (all touching without hand edits)
     keep, rem, src, step = A["keep"][near], A["rem"][near], A["src"][near], A["step"][near]
     hand = (src == "flagged") & ~keep & np.array([str(r) == HAND for r in rem], bool)
     auto = (src == "flagged") & ~keep & ~hand
@@ -1624,12 +1710,17 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0) ->
     status = np.where(left, "left_out", np.where(hand, "hand", np.where(auto, "removed", "kept"))).astype(object)
     sms_in = set(sms_in or ())
     sin = np.array([(src[j] == "flagged" and int(A["row"][near][j]) in sms_in) for j in range(m)], bool)
-    rows = {"idx": near, "touch": T, "share": share, "full_ac": full_ac, "clip_ac": clip_ac, "ground_ac": parts,
+    rows = {"idx": near, "touch": touch, "share": share, "full_ac": full_ac, "clip_ac": clip_ac, "ground_ac": parts,
             "yield": yv, "grain": grain, "status": status, "removed_by": rem, "step": step,
             "machine": A["machine"][near], "time": A["time"][near], "record": A["record"][near], "sms_in": sin,
             "src": src, "row": A["row"][near], "fp": fps[near], "part": cl, "transient": trans,
             "len_ft": A["len_ft"][near], "wid_ft": A["wid_ft"][near], "moisture": mo,
             "yield_column": A.get("yield_column") or OCED_COLUMNS["yield"]}
+    if edited:
+        bk = np.isin(near, np.asarray(list(back) if back is not None else [], np.int64)) if m else np.zeros(0, bool)
+        rows["hand"] = np.where(dr, "removed", np.where(bk, "put_back", "")).astype(object)
+    if "id" in A:
+        rows["id"] = A["id"][near]
     return fig, rows
 
 
@@ -1652,6 +1743,9 @@ def ground_text(D: dict, j: int, polygon: str, cleaned: dict | None = None) -> l
     stt = str(D["status"][j])
     by = str(D["removed_by"][j] or "?") if stt == "removed" else str(D["step"][j] or "?")
     out.append(STATUS_TEXT[stt].format(by=by))
+    hd = hand_of(D, j)
+    if hd:
+        out.append(HAND_CARD[hd].format(p=polygon))
     y, full, sh, ca = float(D["yield"][j]), float(D["full_ac"][j]), float(D["share"][j]), float(D["clip_ac"][j])
     out.append(f"Yield {_n(y, 2)} bu/ac dry, as imported ({D.get('yield_column') or OCED_COLUMNS['yield']})")
     out.append(f"Strip as logged {_n(float(D['wid_ft'][j]), 1)} ft x {_n(float(D['len_ft'][j]), 1)} ft = "
@@ -1664,18 +1758,23 @@ def ground_text(D: dict, j: int, polygon: str, cleaned: dict | None = None) -> l
         out.append(f"Whole strip inside the line: {ca:.5f} ac")
     else:
         out.append(f"Clipped by the line: {100 * sh:.0f} % inside: {ca:.5f} of {full:.5f} ac")
-    if D["touch"][j]:
+    if D["touch"][j] and hd == "removed":
+        out.append("Grain counted: none (removed by hand from this plot) · its part of the ground: none")
+    elif D["touch"][j]:
         out.append(f"Grain counted {_n(y, 2)} bu/ac x {full:.5f} ac x {100 * sh:.1f} % = "
                    f"{float(D['grain'][j]):.4f} bu")
         ga = float(D["ground_ac"][j])
         out.append(f"Its part of the ground {ga:.5f} ac"
                    + (f" ({max(ca - ga, 0.0):.5f} ac already covered by earlier readings)" if ca - ga > 5e-7 else ""))
-    if D["src"][j] == "flagged" and stt == "kept":
+    inmap = D["src"][j] == "flagged" and ((stt == "kept" and hd != "removed") or hd == "put_back")
+    if hd == "removed":
+        out.append("SMS's query and the cleaned map average: removed by hand from this plot: not counted")
+    elif inmap:
         out.append("SMS's query: whole strip inside: counted" if D["sms_in"][j] else
                    "SMS's query: its strip is not whole inside: not counted")
     else:
         out.append("SMS's query: not in the cleaned map: not counted")
-    if cleaned is not None and D["src"][j] == "flagged" and stt == "kept":
+    if cleaned is not None and inmap:
         c = cleaned.get(int(D["row"][j]))
         out.append(f"Cleaned map average: {c[0]:.5f} ac, {c[1]:.4f} bu" if c else "Cleaned map average: not counted")
     if D["transient"][j] and D["touch"][j]:
@@ -1700,6 +1799,9 @@ def ground_card_text(D: dict, j: int, polygon: str, cleaned: dict | None = None)
     stt = str(D["status"][j])
     by = str(D["removed_by"][j] or "?") if stt == "removed" else str(D["step"][j] or "?")
     out.append(STATUS_TEXT[stt].format(by=by))
+    hd = hand_of(D, j)
+    if hd:
+        out.append(HAND_CARD[hd].format(p=polygon))
     y, full, sh, ca = float(D["yield"][j]), float(D["full_ac"][j]), float(D["share"][j]), float(D["clip_ac"][j])
     out.append(f"Yield {_n(y, 2)} bu/ac dry, as imported ({D.get('yield_column') or OCED_COLUMNS['yield']})")
     out.append(f"Strip as logged {_n(float(D['wid_ft'][j]), 2)} ft x {_n(float(D['len_ft'][j]), 2)} ft = "
@@ -1712,18 +1814,23 @@ def ground_card_text(D: dict, j: int, polygon: str, cleaned: dict | None = None)
         out.append(f"Whole strip inside the line: {_ft2(ca)}")
     else:
         out.append(f"Clipped by the line: {_n(100 * sh, 2)} % inside: {_ft2(ca)} of {_ft2(full)}")
-    if D["touch"][j]:
+    if D["touch"][j] and hd == "removed":
+        out.append("Grain counted: none (removed by hand from this plot) · its part of the ground: none")
+    elif D["touch"][j]:
         out.append(f"Grain counted {_n(y, 2)} bu/ac x {_ft2(full)} x {_n(100 * sh, 2)} % ÷ "
                    f"{_n(FT2_PER_AC, 2)} ft²/ac = {_n(float(D['grain'][j]), 2)} bu")
         ga = float(D["ground_ac"][j])
         out.append(f"Its part of the ground {_ft2(ga)}"
                    + (f" ({_ft2(max(ca - ga, 0.0))} already covered by earlier readings)" if ca - ga > 5e-7 else ""))
-    if D["src"][j] == "flagged" and stt == "kept":
+    inmap = D["src"][j] == "flagged" and ((stt == "kept" and hd != "removed") or hd == "put_back")
+    if hd == "removed":
+        out.append("SMS's query and the cleaned map average: removed by hand from this plot: not counted")
+    elif inmap:
         out.append("SMS's query: whole strip inside: counted" if D["sms_in"][j] else
                    "SMS's query: its strip is not whole inside: not counted")
     else:
         out.append("SMS's query: not in the cleaned map: not counted")
-    if cleaned is not None and D["src"][j] == "flagged" and stt == "kept":
+    if cleaned is not None and inmap:
         c = cleaned.get(int(D["row"][j]))
         out.append(f"Cleaned map average: {_ft2(c[0])}, {_n(c[1], 2)} bu" if c else "Cleaned map average: not counted")
     if D["transient"][j] and D["touch"][j]:
@@ -1782,14 +1889,19 @@ def ground_hover_fields(D: dict, j: int, polygon: str) -> dict:
     calculation (ground_text) is the card a click on the reading shows."""
     stt = str(D["status"][j])
     full, sh = float(D["full_ac"][j]), float(D["share"][j])
-    if not D["touch"][j]:
+    hd = hand_of(D, j)
+    if hd == "removed":
+        shl, shv = f"Removed by hand from {polygon}", f"{100 * sh:.2f} % of its strip inside · not counted"
+    elif not D["touch"][j]:
         shl, shv = f"Outside {polygon}", "not counted"
     elif full <= 0:
         shl, shv = f"In {polygon}", "no width or no distance, no area"
     else:
         shl, shv = f"Inside {polygon}", f"{100 * sh:.2f} % of its strip · {_hv(float(D['grain'][j]))} bu"
-    return {"st": HOVER_STATUS[stt].format(by=str(D["removed_by"][j] or "?")), "shl": shl, "sh": shv,
-            "ck": HOVER_CLICK}
+    st_ = HOVER_STATUS[stt].format(by=str(D["removed_by"][j] or "?"))
+    if hd == "put_back":
+        st_ += f" · put back in {polygon} by hand"
+    return {"st": st_, "shl": shl, "sh": shv, "ck": HOVER_CLICK}
 
 
 def ground_hover_text(D: dict, j: int, polygon: str) -> list:
@@ -1848,10 +1960,242 @@ def cv_value(cv_pct):
     return v if np.isfinite(v) and v > 0 else None
 
 
+# ================================================================================================================
+# 0.4.4: readings removed from a plot or put back in it by hand (step 5), the plots measured again, nothing else
+# ================================================================================================================
+
+HAND_CARD = {"removed": "Removed by hand from {p} (step 5): it leaves this plot's figures (grain / ground, the cleaned "
+                        "map average, SMS's query); the other plots and the cleaning are not changed",
+             "put_back": "Put back in {p} by hand (step 5): counted with its strip as the clean file has it where that "
+                         "strip counts under each figure's rule (the cleaned map average under its edge rule, SMS's "
+                         "query when the whole strip is inside: see below); grain / ground already counted it"}
+
+
+def hand_of(D: dict, j: int) -> str:
+    """The hand edit of row j of a polygon's rows (measure's or measure_ground's): 'removed', 'put_back' or ''."""
+    H = D.get("hand")
+    return str(H[j]) if H is not None else ""
+
+
+def plot_edits_of(E) -> dict:
+    """The hand edits of the plots, validated: {plot name: {'remove': [ids], 'put_back': [ids]}}, each list sorted and
+    unique, the plots in name order, a plot without an edit left out; {} for none (None, {} or empty lists).
+    ValueError for something that is not such a dict, or for a reading both removed from and put back in one plot."""
+    if not E:
+        return {}
+    if not isinstance(E, dict):
+        raise ValueError(f"small area: the hand edits of the plots must be a dict, not {type(E).__name__}")
+    out = {}
+    for name, e in E.items():
+        if not isinstance(e, dict):
+            raise ValueError(f"small area: the hand edits of plot {name!r} must be a dict with 'remove' and "
+                             "'put_back'")
+        lists = {}
+        for k in ("remove", "put_back"):
+            v = e.get(k) or []
+            if not isinstance(v, (list, tuple)) or any(not isinstance(x, str) or not x for x in v):
+                raise ValueError(f"small area: the hand edits of plot {name!r}: '{k}' must be a list of reading ids")
+            lists[k] = sorted(set(v))
+        both = set(lists["remove"]) & set(lists["put_back"])
+        if both:
+            raise ValueError(f"small area: plot {name!r}: a reading both removed and put back by hand: "
+                             f"{sorted(both)[0]}")
+        if lists["remove"] or lists["put_back"]:
+            out[str(name)] = lists
+    return dict(sorted(out.items()))
+
+
+def _unique_ids(keys) -> np.ndarray:
+    """The ids as given, a key shared by several readings made one per reading: ' #1', ' #2' ... in row order."""
+    keys = np.asarray(keys, dtype=object)
+    if not len(keys):
+        return keys
+    s = pd.Series(keys, dtype=object)
+    dup = s.duplicated(keep=False).to_numpy()
+    if not dup.any():
+        return keys
+    k = s.groupby(s, sort=False).cumcount().to_numpy() + 1
+    out = keys.copy()
+    out[dup] = [f"{a} #{b}" for a, b in zip(out[dup], k[dup])]
+    return out
+
+
+def flagged_ids(flagged) -> np.ndarray:
+    """The id of every row of the flagged file for the hand edits of the plots: the reading's key as Edit points takes
+    it (manual_edits.flagged_keys: machine | dataset | record id | time, the same every time the same data is cleaned),
+    one per reading (_unique_ids); 'row <n>' when the file cannot give keys."""
+    from engine.clean import manual_edits as me
+    try:
+        keys = np.asarray(me.flagged_keys(flagged)[0], dtype=object)
+    except Exception:                                   # noqa: BLE001 - no key columns: the row
+        keys = np.array([f"row {i}" for i in range(len(flagged))], dtype=object)
+    return _unique_ids(keys)
+
+
+def reading_ids(A: dict, fid) -> np.ndarray:
+    """The id of every reading of ground_readings' A: a flagged file's row its flagged_ids id, a reading the import
+    left out HAND_LEFT_OUT + machine | dataset | record | time (one per reading)."""
+    src = np.asarray(A["src"], object)
+    out = np.empty(len(src), dtype=object)
+    f = src == "flagged"
+    out[f] = np.asarray(fid, dtype=object)[np.asarray(A["row"])[f].astype(np.int64)]
+    d = ~f
+    if d.any():
+        out[d] = _unique_ids([HAND_LEFT_OUT + "|".join(str(x) for x in t)
+                              for t in zip(A["machine"][d], A["dataset"][d], A["record"][d], A["time"][d])])
+    return out
+
+
+def back_ok(P: dict) -> np.ndarray:
+    """Per row of the flagged file: the clean file has a strip for it (distance and width with an area, a yield): a
+    reading the cleaning removed that can be put back in a plot by hand."""
+    K = P["kept"]
+    L, W, Y = (np.asarray(K[k], float) for k in ("len_ft", "wid_ft", "yield"))
+    return np.isfinite(L) & np.isfinite(W) & (L > 0) & (W > 0) & np.isfinite(Y)
+
+
+def plot_keep(E: dict, P: dict, fid) -> dict:
+    """{plot name: the Keep of every row of the flagged file for that plot}: the cleaning's Keep, the readings removed
+    from the plot by hand False, those put back True when the clean file has a strip for them (back_ok; P: prepare's
+    arrays). Only the plots with a hand edit."""
+    keep = np.asarray(P["keep"], bool)
+    pos = {k: i for i, k in enumerate(np.asarray(fid, dtype=object).tolist())}
+    ok = back_ok(P)
+    out = {}
+    for name, e in E.items():
+        kk = keep.copy()
+        rm = [pos[i] for i in e["remove"] if i in pos]
+        pb = [pos[i] for i in e["put_back"] if i in pos]
+        kk[rm] = False
+        pb = [r for r in pb if not keep[r] and ok[r]]
+        kk[pb] = True
+        out[name] = kk
+    return out
+
+
+def hand_record(e: dict, G: dict, D: dict | None, keep, ok, fid_pos: dict, all_ids: set, left_ids: set) -> dict:
+    """What the hand edits of one plot did (the record's polygon 'hand'): removed / put_back (the ids applied, sorted)
+    and not_applied [{id, edit, why}] (HAND_WHY's words). G: the plot's grain / ground rows (with 'id'), D: its rows
+    of the cleaned map average (measure's: the readings whose clean strip touches it; 'back_in' / 'back_whole' say
+    where a put back counts: a put back that counts in neither the cleaned map average nor SMS's query is not
+    applied); keep: the cleaning's Keep, ok: back_ok, fid_pos: {id: flagged row}, all_ids: every id of the cleaning,
+    left_ids: those the import left out."""
+    touch = set()
+    if G is not None and "id" in G:
+        on = np.asarray(G["touch"], bool) & (np.asarray(G["share"], float) > 0)
+        touch |= set(np.asarray(G["id"], dtype=object)[on].tolist())
+    near_rows, counts = set(), None
+    if D is not None:
+        near_rows = set(np.asarray(D["idx"])[np.asarray(D["share"], float) > 0].tolist())
+        if D.get("back_in") is not None:
+            counts = set(np.asarray(D["idx"])[np.asarray(D["back_in"], bool)
+                                              | np.asarray(D["back_whole"], bool)].tolist())
+    rev = {v: k for k, v in fid_pos.items()}
+    touch |= {rev[r] for r in near_rows if r in rev}
+    out = {"removed": [], "put_back": [], "not_applied": []}
+    for i in e.get("remove") or []:
+        if i not in all_ids:
+            out["not_applied"].append({"id": i, "edit": "remove", "why": HAND_WHY["gone"]})
+        elif i not in touch:
+            out["not_applied"].append({"id": i, "edit": "remove", "why": HAND_WHY["outside"]})
+        else:
+            out["removed"].append(i)
+    for i in e.get("put_back") or []:
+        r = fid_pos.get(i)
+        why = (HAND_WHY["left_out"] if i in left_ids else HAND_WHY["gone"] if r is None else
+               HAND_WHY["kept"] if keep[r] else HAND_WHY["no_strip"] if not ok[r] else
+               HAND_WHY["outside"] if r not in near_rows else
+               HAND_WHY["not_counted"] if counts is not None and r not in counts else None)
+        if why:
+            out["not_applied"].append({"id": i, "edit": "put back", "why": why})
+        else:
+            out["put_back"].append(i)
+    return out
+
+
+def hand_ids_text(H: dict) -> str:
+    """The readings a plot's hand edits removed and put back, as the CSV's hand_ids writes them ('' for none)."""
+    parts = []
+    if H.get("removed"):
+        parts.append("removed: " + ", ".join(H["removed"]))
+    if H.get("put_back"):
+        parts.append("put back: " + ", ".join(H["put_back"]))
+    return "; ".join(parts)
+
+
+def hand_count_text(H: dict) -> str:
+    """'2 removed, 1 put back' (and the edits not applied) of a plot's hand edits."""
+    n_na = len(H.get("not_applied") or [])
+    return (f"{len(H.get('removed') or []):,} removed, {len(H.get('put_back') or []):,} put back"
+            + (f", {n_na:,} not applied" if n_na else ""))
+
+
+def hand_notes(E: dict, polys: list) -> list:
+    """The record's notes of the hand edits: per plot the edits not applied (the first ten), and the plots of the
+    edits that are not in the plot boundary."""
+    names = {str(p["name"]) for p in polys}
+    out = [f"{n}: {HAND_WHY['no_plot']}: its {len(e['remove']) + len(e['put_back']):,} hand edit(s) not applied"
+           for n, e in E.items() if n not in names]
+    for p in polys:
+        na = (p.get("hand") or {}).get("not_applied") or []
+        if na:
+            out.append(f"{p['name']}: {len(na):,} hand edit(s) not applied: "
+                       + "; ".join(f"{x['edit']} {x['id']} ({x['why']})" for x in na[:10])
+                       + (f"; and {len(na) - 10:,} more" if len(na) > 10 else ""))
+    return out
+
+
+def hand_report(story, X: dict):
+    """The report's part of the hand edits of the plots (report_section; only when the record has them): the rule,
+    a table of the readings removed, put back and not applied per plot, then each plot's ids."""
+    from reportlab.platypus import Paragraph
+    from engine.report import clean_report as cr
+    e_ = cr._e
+    story.append(Paragraph("<b>Readings removed or put back by hand in the plots</b>", cr.BODY))
+    story.append(Paragraph(e_(_first_cap(X.get("hand_rule") or HAND_RULE) + "."), cr.BODY))
+    rows = [["Plot", "Removed by hand", "Put back by hand", "Not applied"]]
+    for p in X.get("polygons") or []:
+        H = p.get("hand")
+        if H:
+            rows.append([e_(str(p["name"])), f"{len(H.get('removed') or []):,}", f"{len(H.get('put_back') or []):,}",
+                         f"{len(H.get('not_applied') or []):,}"])
+    w = cr.TEXT_W / 4.0
+    story.append(cr._table(rows, [w] * 4, small=True))
+    for p in X.get("polygons") or []:
+        H = p.get("hand")
+        if H and hand_ids_text(H):
+            story.append(Paragraph(e_(f"{p['name']}: {hand_ids_text(H)}."), cr.CAP))
+
+
+def _first_cap(s) -> str:
+    s = str(s)
+    return s[:1].upper() + s[1:]
+
+
+def _back_not_counted(e: dict, D: dict, fid_pos: dict, keep) -> set:
+    """The ids of a plot's put backs (e['put_back']) whose clean strip would count in neither the cleaned map average
+    (its edge rule) nor SMS's query (the whole strip inside) although it has a part inside (D: measure's rows of the
+    plot, with back_in / back_whole): not applied (hand_record, HAND_WHY['not_counted']). Their rows in D say what
+    the cleaning did with them again (why 'removed', no 'hand'), and grain / ground does not mark them put back."""
+    pos = {int(r): j for j, r in enumerate(np.asarray(D["idx"]).tolist())}
+    share, b_in, b_wh = (np.asarray(D[k]) for k in ("share", "back_in", "back_whole"))
+    out = set()
+    for i in e.get("put_back") or []:
+        r = fid_pos.get(i)
+        j = pos.get(int(r)) if r is not None else None
+        if j is None or keep[r] or not share[j] > 0 or b_in[j] or b_wh[j]:
+            continue
+        out.add(i)
+        if D.get("hand") is not None:
+            D["hand"][j] = ""
+        D["why"][j] = "removed"
+    return out
+
+
 def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = DEFAULT_RULE,
                 method: str = DEFAULT_METHOD, decoded: gpd.GeoDataFrame | None = None, cv_pct=None,
                 interior_m: float = 0.0, grid_heading: bool = True, detail_margin_m: float = 0.0,
-                cols: dict | None = None) -> dict:
+                cols: dict | None = None, plot_edits: dict | None = None) -> dict:
     """The three figures of every polygon (section J): measure() under the edge rule (the cleaned map average, and the
     readings as imported), measure() under 'full' (SMS's query: the kept readings whose whole strip is inside) and
     grain / ground (measure_ground over ground_readings; with `decoded` also the readings the import left out). The
@@ -1859,8 +2203,12 @@ def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str
     method, method_text, ground_rows {name: rows}, cleaned_rows {name: {flagged row: (ac, bu)}}, pairs, cv_pct,
     interior_m, ground_notes, duplicates, decoded_added, convergence_deg; per polygon 'ground', 'sms', 'figure' and
     'calibration'. cols: the columns the cleaning used (columns_of(flagged, R)); None: found in the flagged file as
-    the cleaning finds them."""
+    the cleaning finds them. plot_edits (0.4.4, plot_edits_of): per plot the readings removed from it or put back in
+    it by hand, by id (flagged_ids / reading_ids; every grain / ground row has its 'id'): that plot alone is measured
+    with them (HAND_RULE), its polygon gets 'hand' (hand_record), M 'plot_edits' and the notes say what was not
+    applied. Without edits everything is as in 0.4.3."""
     method = method_key(method)
+    E = plot_edits_of(plot_edits)
     rule = rule_key(rule)
     if flagged.crs is None:
         flagged = flagged.set_crs(4326)
@@ -1871,18 +2219,36 @@ def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str
         crs0 = (flagged.crs if not flagged.crs.is_geographic else
                 gpd.GeoSeries(flagged.geometry.values, crs=flagged.crs).estimate_utm_crs())
         polygons, notes = interior_polygons(polygons, im, crs0)
-    M = measure(flagged, polygons, rule, detail_margin_m=detail_margin_m, cols=cols)
-    MS = M if rule == "full" else measure(flagged, polygons, "full", cols=cols)
+    # the readings' ids only where something uses them: the hand edits, and the map's cards (a margin around the
+    # polygons, detail_of); a flagged file of many rows takes a while to key
+    need_ids = bool(E) or bool(detail_margin_m and detail_margin_m > 0)
+    fid = flagged_ids(flagged) if need_ids else None
+    KB, P0 = None, None
+    if E:
+        P0 = prepare(flagged, cols)
+        KB = plot_keep(E, P0, fid)
+    M = measure(flagged, polygons, rule, detail_margin_m=detail_margin_m, cols=cols, keep_by=KB)
+    MS = M if rule == "full" else measure(flagged, polygons, "full", cols=cols, keep_by=KB)
     A = ground_readings(flagged, M["crs"], decoded=decoded, grid_heading=grid_heading, cols=cols)
+    if need_ids:
+        A["id"] = reading_ids(A, fid)
     G_rows, C_rows = {}, {}
     cv = cv_value(cv_pct)
+    if E:
+        fid_pos = {v: i for i, v in enumerate(fid.tolist())}
+        all_ids = set(A["id"].tolist()) | set(fid.tolist())
+        left_ids = set(A["id"][A["src"] == "decoded"].tolist())
     for k, (p, g) in enumerate(zip(M["polygons"], M["geoms"])):
         ps = MS["polygons"][k]
         p["sms"] = {f: ps["kept"].get(f) for f in ("readings", "area_ac", "total_dry_bu", "dry_yield_bu_ac")}
-        fig, rows = measure_ground(A, g, p["name"], sms_in=MS["rows"][p["name"]][0].tolist(),
-                                   margin_m=detail_margin_m)
-        p["ground"] = fig
+        e = E.get(str(p["name"]))
         D = M["readings"][p["name"]]
+        nc = _back_not_counted(e, D, fid_pos, P0["keep"]) if e else set()
+        drop = np.flatnonzero(np.isin(A["id"], e["remove"])) if e else None
+        back = np.flatnonzero(np.isin(A["id"], [i for i in e["put_back"] if i not in nc])) if e else None
+        fig, rows = measure_ground(A, g, p["name"], sms_in=MS["rows"][p["name"]][0].tolist(),
+                                   margin_m=detail_margin_m, drop=drop, back=back)
+        p["ground"] = fig
         c = np.asarray(D["counted"], bool)
         C_rows[p["name"]] = dict(zip(np.asarray(D["idx"])[c].tolist(),
                                      zip(np.asarray(D["area_ac"], float)[c].tolist(),
@@ -1892,6 +2258,11 @@ def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str
         p["figure"] = y
         p["calibration"] = ({"cv_pct": cv, "lo": y * (1 - 1.96 * cv / 100), "hi": y * (1 + 1.96 * cv / 100),
                              "half": 1.96 * cv / 100 * y} if (cv and y is not None) else None)
+        if e:
+            p["hand"] = hand_record(e, rows, D, P0["keep"], back_ok(P0), fid_pos, all_ids, left_ids)
+    if E:
+        notes = notes + hand_notes(E, M["polygons"])
+        M["plot_edits"] = E
     M.update(method=method, method_text=METHODS[method], ground_rows=G_rows, cleaned_rows=C_rows,
              pairs=pair_table(M["polygons"], method, cv), cv_pct=cv, interior_m=im,
              ground_notes=notes + A["notes"], duplicates=A["duplicates"], decoded_added=A["decoded_added"],

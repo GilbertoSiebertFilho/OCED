@@ -67,7 +67,7 @@ def clean(tmp_path_factory):
 # the definitions small_area_map_data needs from app/oced.py (0.4.2: the replay's card of a reading, the grey)
 SA_MAP_DEFS = ("SA_MAP_MARGIN_M", "SA_MAP_MAX", "SA_FILL", "SA_LINE", "SA_YIELD", "SA_STRIP_ALPHA", "ATTR_INFO",
                "rgba_of", "fmt_value", "SA_GREY", "SA_GREY_RGB", "SA_PART_GREY", "SA_FT2_PER_AC", "sa_replay_cards",
-               "sa_reading_card", "_sa_n")
+               "sa_reading_card", "_sa_n", "sa_edit_of", "SA_BACK_GROUND")   # 0.4.4: the card's hand edits
 
 
 def _app_defs(ns, *names):

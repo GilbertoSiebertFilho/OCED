@@ -17,17 +17,21 @@ Six steps, as tabs across the top of the page (only the open one is drawn):
     carries its own dry yield and dry mass, as SMS's exports do, with a warning when it does not). Planters and
     sprayers: the as-applied point export (a shapefile); any other point shapefile of a machine too. What a point
     file is (harvest, seeding, application, other points) is read from its columns (engine.clean.applied3s.
-    detect_operation). Step 2 (Raw map) shows the file's default import (SMS's): its import line
-    with a badge, its strip of cards and its map (one button per attribute colours the strips the header swept over
+    detect_operation). Step 2 (Raw map, 0.4.4) shows two maps of a harvest file: Map 1, every reading of the file for
+    viewing (all_view: SMS's default import with the yield volume limits at 0 and 10,000 bu/ac), the readings Map 2's
+    import settings leave out in light blue and counted under it; Map 2, the import in use that the cleaning starts
+    from (SMS's default import, or the user's settings with what they change). Each has its import line with a badge,
+    its strip of cards and its map (one button per attribute colours the strips the header swept over
     the satellite image, or the points; the legend, the statistics and the histogram beside it; the field boundary,
     when given, drawn on it), then the details in compact expanders (the header width as logged, the import record,
     the decoder's report, the attributes, the first records, the extracted points).
   Step 1 (Files) also holds, folded, the import settings: the switch 'Use SMS's default settings' (on: the data is
     SMS's default import). Off: the import settings of
     the file, editable, with Apply (this file, or every harvest file on its own SMS default), or no import as SMS
-    ('None': an export as written, raw data decoded again as the monitor logged it); applied, step 2 shows its own
-    strip of cards (against SMS's default) and map (on the default's colour scale). Back on: back to the default, asked first in a
-    dialog when the file has a cleaning (it is set aside). Planter and sprayer files have no import settings.
+    ('None': an export as written, raw data decoded again as the monitor logged it); applied, step 2's Map 2 is that
+    data, with the settings changed from SMS's default and its cards against Map 1. Back on: back to the default,
+    asked first in a dialog when the file has a cleaning (it is set aside). Planter and sprayer files have no import
+    settings.
   3 Cleaning. A harvest file: the SMS 3-sigma sequence of Ag Leader SMS Advanced (engine.run.clean, method
     sms3sigma): S0 import check, S1 Clip To Field Boundary, S2 Optimize Swath Widths (once; 2 or 3 passes repeat
     an SMS chain where Clip + Optimize Swath Widths was added that many times), S3 moisture, S4 speed (the
@@ -519,7 +523,7 @@ def _forget_work(clear_inputs: bool = False):
     ss.left_out = []                 # the inputs left out when this work's data was opened (a damaged zip)
     ss.workdir = None
     ss.input_label = ss.work_saved = ss.work_saved_at = ss.work_msg = None
-    for k in ("work_name", "work_name_for", "active_pick", "save_request", "default_failed"):
+    for k in ("work_name", "work_name_for", "active_pick", "save_request", "default_failed", "all_views"):
         ss.pop(k, None)
     prefixes = WORK_PER_FILE_KEYS + (("path_in", "uploads", "ff_path_", "ff_up_") if clear_inputs else ())
     for k in [k for k in ss if str(k).startswith(prefixes)]:
@@ -932,13 +936,19 @@ def plot_name_layers(marks: dict | None, ring_id: str | None = None, label_id: s
     return out
 
 
-MAP_TIP_STYLE = {"backgroundColor": "#00358E", "color": "white", "fontSize": "12px"}   # the hover box of the maps
+# the hover box of every map of the readings (0.4.4): the light card of the harvest replay's card of a reading
+# (engine/replay_player.html .glass / .rp-card: white, the navy text, a light navy edge, rounded corners, a soft
+# shadow), at the size it had (12 px); before 0.4.4 a navy box with white text
+MAP_TIP_STYLE = {"backgroundColor": "#FFFFFF", "color": "#00358E", "fontSize": "12px", "lineHeight": "1.4",
+                 "border": "1px solid rgba(0,53,142,0.14)", "borderRadius": "10px", "padding": "8px 11px",
+                 "boxShadow": "0 1px 2px rgba(16,24,40,0.06), 0 10px 30px rgba(0,38,107,0.16)"}
 
 
 def map_tooltip(label: str, plots: bool = False, more: str = "", cls: str | None = None) -> dict:
     """The hover of the maps of the readings (explorer's, the general map, and the small area's): the reading's
-    value as '<b>label</b>: v' (v: fmt_value, two decimals and the unit) in the navy box. plots: a map with plot
-    lines, whose line says 'Plot <name>' instead: one template serves every layer and the chart leaves a field an
+    value as '<b>label</b>: v' (v: fmt_value, two decimals and the unit) in the light card of MAP_TIP_STYLE (0.4.4;
+    the navy box before). plots: a map with plot lines, whose line says 'Plot <name>' instead: one template serves
+    every layer and the chart leaves a field an
     object lacks as it is written, so each part is shown by an inline display the rows switch ('hd' none on a plot's
     line, 'pd' inline): a placeholder left as written is not a display value and the browser drops it. more: html
     added after it, in the same pattern (the small area's lines, SA_TIP_MORE); cls: a class around the whole (the
@@ -1016,6 +1026,22 @@ def legend(kind, cmap, lo, hi, unit, t0=None, cats=None, counts=None, note: str 
             f'<div class="oced-bar" style="background:linear-gradient(90deg,{stops})"></div>'
             f'<span>{html.escape(fmt_value(hi, unit, kind, t0))}</span>'
             + (f'<span>· {html.escape(note)}</span>' if note else "") + '</div>')
+
+
+def mark_chip(fill, line, text: str) -> str:
+    """One chip under a map's legend (HTML): a strip's colour (fill, outlined in line, rgba lists) and what it is."""
+    f = "rgba({},{},{},{:.2f})".format(*list(fill)[:3], list(fill)[3] / 255)
+    e = "rgba({},{},{},{:.2f})".format(*list(line)[:3], list(line)[3] / 255)
+    return (f'<div style="display:flex;flex-wrap:wrap"><span style="display:inline-flex;align-items:center;gap:6px;'
+            f'margin:2px 14px 2px 0;font-size:0.84rem"><span style="width:14px;height:12px;border-radius:3px;'
+            f'background:{f};border:2px solid {e}"></span>{html.escape(text)}</span></div>')
+
+
+def _lower_first(text) -> str:
+    """A label inside a sentence: its first letter in lower case, the rest as written ('Left out by ... of Map 2' ->
+    'left out by ... of Map 2')."""
+    t = str(text or "")
+    return t[:1].lower() + t[1:]
 
 
 SD_LABEL = "SD (population, as SMS)"                    # the map panel's SD: ddof 0, as SMS's Edit Legend
@@ -1140,7 +1166,7 @@ def _more_pick(key: str):
 def explorer(shp: str, key: str, height: int = 520, default: str | None = None, outline=None, extras: bool = True,
              scale_of: str | None = None, base_for: dict | None = None, labels: dict | None = None,
              col_help: dict | None = None, data: str | None = None, col_from: dict | None = None,
-             plots: dict | None = None):
+             plots: dict | None = None, mark: dict | None = None):
     """The map of a point file coloured by the attribute chosen on the pills (six of them, the others under 'More',
     the way the readings are drawn at the right), with its legend under it and its statistics and histogram beside
     it. outline: the field boundary (rings of [lon, lat]) drawn over the strips; extras False: no attribute table and
@@ -1152,7 +1178,9 @@ def explorer(shp: str, key: str, height: int = 520, default: str | None = None, 
     the map shows, after the column in the side heading ('SMS default (step 2)', 'your settings', 'clean (step 3)':
     data_word); col_from: {column: what its values are computed from} (yield_sources), said after the column's
     name in the side heading; plots: the plot boundary (plot_marks: its rings, a line whose hover names its plot,
-    and each plot's name inside it), drawn over the outline."""
+    and each plot's name inside it), drawn over the outline; mark: {rows: a boolean per reading of the file, fill,
+    line (rgba), label, hover}: those readings drawn in that colour (outlined, over the others) whatever the attribute,
+    with a chip under the legend (step 2's Map 1: the readings the import settings of Map 2 leave out, 0.4.4)."""
     if not shp or not os.path.exists(shp):
         st.error("The file is no longer on disk.", icon=":material/error:")
         return
@@ -1213,27 +1241,58 @@ def explorer(shp: str, key: str, height: int = 520, default: str | None = None, 
         if pv.empty:
             rows = np.flatnonzero(np.isfinite(df["lon"].to_numpy()) & np.isfinite(df["lat"].to_numpy()))
             if len(rows) > MAP_N:
-                rows = np.sort(np.random.default_rng(0).choice(rows, MAP_N, replace=False))
+                # every marked reading stays drawn (the chip counts them all); the sample fills the rest
+                mk0 = np.asarray((mark or {}).get("rows") if (mark or {}).get("rows") is not None else [], bool)
+                mk0 = mk0[rows] if len(mk0) == len(df) else np.zeros(len(rows), bool)
+                keep, rest = rows[mk0], rows[~mk0]
+                if len(keep) > MAP_N:                     # (a very large count: a sample of them too)
+                    keep = np.random.default_rng(1).choice(keep, MAP_N, replace=False)
+                n_rest = max(MAP_N - len(keep), 0)
+                if len(rest) > n_rest:
+                    rest = np.random.default_rng(0).choice(rest, n_rest, replace=False)
+                rows = np.sort(np.concatenate([keep, rest]))
             pv = pd.DataFrame({"lon": df["lon"].to_numpy()[rows], "lat": df["lat"].to_numpy()[rows], "row": rows})
         rows = pv["row"].to_numpy(int)
         vr = v[rows]
         rgba = rgba_of(vr, kind, cmap, lo, hi, cats)
         txt = [fmt_value(x, unit, kind, t0, cats) for x in vr]
+        m_all = np.asarray((mark or {}).get("rows") if (mark or {}).get("rows") is not None else [], bool)
+        m_all = m_all if len(m_all) == len(df) else np.zeros(len(df), bool)
+        mk = m_all[rows]                                 # the marked readings among those drawn
+        if mk.any():
+            rgba[mk] = mark.get("fill") or ALL_LEFT_FILL
+            txt = [t + f" · {mark.get('hover') or mark.get('label')}" if m else t for t, m in zip(txt, mk)]
         if pdk is None:
             st.map(pd.DataFrame({"lat": pv["lat"], "lon": pv["lon"]}), height=height)
         else:
             layers = []
             has = pv["polygon"].notna().to_numpy() if "polygon" in pv else np.zeros(len(pv), bool)
-            if has.any():
+            if (has & ~mk).any():
+                h_ = has & ~mk
                 layers.append(strips_layer(pd.DataFrame(
-                    {"polygon": pv["polygon"][has].tolist(), "rgb": rgba[has].tolist(),
-                     "v": [t for t, h in zip(txt, has) if h]})))
-            if (~has).any():
+                    {"polygon": pv["polygon"][h_].tolist(), "rgb": rgba[h_].tolist(),
+                     "v": [t for t, h in zip(txt, h_) if h]})))
+            if (~has & ~mk).any():
+                p_ = ~has & ~mk
                 layers.append(pdk.Layer("ScatterplotLayer", data=pd.DataFrame(
-                    {"lon": pv["lon"].to_numpy()[~has], "lat": pv["lat"].to_numpy()[~has],
-                     "rgb": rgba[~has].tolist(), "v": [t for t, h in zip(txt, has) if not h]}),
+                    {"lon": pv["lon"].to_numpy()[p_], "lat": pv["lat"].to_numpy()[p_],
+                     "rgb": rgba[p_].tolist(), "v": [t for t, h in zip(txt, p_) if h]}),
                     get_position=["lon", "lat"], get_fill_color="rgb", get_radius=2, radius_min_pixels=1.5,
                     radius_max_pixels=6, pickable=True))
+            if (has & mk).any():                         # the marked strips over every unmarked reading, outlined
+                h_ = has & mk
+                layers.append(strips_layer(pd.DataFrame(
+                    {"polygon": pv["polygon"][h_].tolist(), "rgb": rgba[h_].tolist(),
+                     "line": [list(mark.get("line") or ALL_LEFT_LINE)] * int(h_.sum()),
+                     "v": [t for t, h in zip(txt, h_) if h]}), line=True))
+            if (~has & mk).any():                        # the marked points (no strip) over the others, outlined
+                p_ = ~has & mk
+                layers.append(pdk.Layer("ScatterplotLayer", data=pd.DataFrame(
+                    {"lon": pv["lon"].to_numpy()[p_], "lat": pv["lat"].to_numpy()[p_],
+                     "rgb": rgba[p_].tolist(), "v": [t for t, h in zip(txt, p_) if h]}),
+                    get_position=["lon", "lat"], get_fill_color="rgb", get_radius=2, radius_min_pixels=1.5,
+                    radius_max_pixels=6, stroked=True, get_line_color=list(mark.get("line") or ALL_LEFT_LINE),
+                    line_width_min_pixels=1, pickable=True))
             ol = outline_layer(outline)
             if ol is not None:
                 layers.append(ol)
@@ -1253,12 +1312,18 @@ def explorer(shp: str, key: str, height: int = 520, default: str | None = None, 
                  tooltip=map_tooltip(label, plots=bool((plots or {}).get("rings"))))
         counts = pd.Series(v[np.isfinite(v)].astype(int)).value_counts().to_dict() if kind == "cat" else None
         legend(kind, cmap, lo, hi, unit, t0, cats, counts, note=scale_note)
+        if m_all.any():
+            st.html(mark_chip(mark.get("fill") or ALL_LEFT_FILL, mark.get("line") or ALL_LEFT_LINE,
+                              f"{mark.get('label')} ({int(m_all.sum()):,})"
+                              + (f" · {mark.get('name')}" if mark.get("name") else "")))
     # what the map shows, behind the "?" of the side heading (the column's own text first when the caller gives one)
     how = ((f"All {len(df):,} readings" if len(pv) >= len(df) else f"A random {len(pv):,} of the {len(df):,} readings")
            + (" as the strips their header swept" if "polygon" in pv else " as points")
            + (", coloured from the 2nd to the 98th percentile" + (" of SMS's default import" if scale_note else "")
               if kind != "cat" else "")
            + ". Point at a strip to read its value; nothing is interpolated."
+           + (f" The readings in {mark.get('name') or 'their own colour'}, outlined: "
+              f"{_lower_first(mark.get('label'))}." if m_all.any() else "")
            + ((" The cyan lines are the field boundary and the plots" if outline else " The cyan lines are the plots")
               + ", each plot's name inside it (a small plot's name appears as the map is zoomed in); point at a "
                 "plot's line for its name." if (plots or {}).get("rings") else
@@ -3023,7 +3088,8 @@ def drop_cleaning(tag: str) -> list:
 
 
 # ------------------------------------------------------------------------------------------------ the two imports
-# Each harvest file keeps two imports: the DEFAULT import (step 2's map: what SMS's import gives the source with its
+# Each harvest file keeps two imports (and step 2 reads a third for its Map 1, all_view: every reading, a view only):
+# the DEFAULT import (what SMS's import gives the source with its
 # Processing Settings untouched, written when the file is opened or extracted and never overwritten by step 1's import settings) and
 # the ACTIVE import (D["shp"], D["n"], D["sms_import"], D["source"]: what the cleaning and every output read; the
 # default until the user applies own settings in step 1). D["import_default"] = {shp, n, mtime, sms_import, source
@@ -3067,7 +3133,8 @@ def import_basis(D: dict) -> dict | None:
 
 
 def default_view(D: dict) -> dict:
-    """What step 2 shows of a file: its default import ({shp, n, sms_import, report, op, yield, area_ac, zip, source,
+    """What step 2 shows of a file as SMS's default import (its Map 2 while the file is on it; the settings of the user
+    are compared with it): its default import ({shp, n, sms_import, report, op, yield, area_ac, zip, source,
     error, older, is_default}); a file without a default block (or one not built yet) shows its active import
     (is_default False)."""
     DF = default_of(D)
@@ -3106,6 +3173,289 @@ def default_resolved(B: dict) -> dict:
     whose tasks were read as one crop (extract one_crop) with that product, as the command line's --product)."""
     S = si.settings({"product": B["product"]} if (B or {}).get("product") else {})
     return si.resolve(S, (B or {}).get("crop"), (B or {}).get("monitor"), (B or {}).get("fmt"))
+
+
+# ------------------------------------------------------------------------------------------------ every reading
+# Step 2's Map 1 (0.4.4): every reading of a harvest file, for viewing only. The file is read as SMS's default import
+# reads it (the same readings, weight to volume, dry moisture, labels) but with the min. yield volume at 0 and the
+# max. yield volume at 10,000 bu/ac, so that no yield limit of the import leaves a reading out (a reading with no
+# yield still has nothing to draw). Map 2 is the import in use, what the cleaning starts from: the cleaning never
+# starts from this read. It is written under <work>/all_readings/<tag>_all_readings.* (the readings file itself when
+# the read changes nothing), with <tag>_all_readings.json beside it saying what it was read from, so that a work
+# opened again reads it once; nothing of it goes into the work's record (oced_work.json), the final files or DIFM,
+# and a missing or stale one is made again from the readings.
+ALL_MIN_YIELD = 0.0                  # bu/ac: no minimum of the import leaves a reading out
+ALL_MAX_YIELD = 10000.0              # bu/ac: SMS's max. yield volume of John Deere files
+ALL_DIR = "all_readings"
+ALL_SUFFIX = "_all_readings"
+ALL_REV = 1                          # the rule of this read: a change of it makes every Map 1 again
+ALL_SOURCE = "every reading, step 2's Map 1"
+ALL_LIMITS_TEXT = f"min. {ALL_MIN_YIELD:,.2f} bu/ac, max. {ALL_MAX_YIELD:,.2f} bu/ac"
+# the readings of Map 1 that the import settings of Map 2 leave out: light blue (#009CDE, the small area's 'left out
+# by the import'), outlined in navy (#00358E), over the colours of the attribute
+ALL_LEFT_HEX = "#009CDE"
+ALL_LEFT_FILL = [0, 156, 222, 235]
+ALL_LEFT_LINE = [0, 53, 142, 255]
+ALL_LEFT_NAME = "light blue"
+ALL_LEFT_LABEL = "Left out by the import settings of Map 2"
+ALL_SPINNER = "Reading every reading of the file for Map 1 ..."
+ALL_LEFT_SPINNER = "Matching every reading of Map 1 with the import settings of Map 2 ..."
+ALL_HELP = ("Every reading of the file, for viewing only: SMS's default import of it with the min. yield volume at "
+            f"{ALL_MIN_YIELD:,.2f} bu/ac and the max. yield volume at {ALL_MAX_YIELD:,.2f} bu/ac, every other "
+            "Processing Setting untouched (the same weight to volume and dry moisture). The cleaning starts from Map "
+            "2, never from this map.")
+
+
+def all_resolved(B: dict) -> dict:
+    """The settings of Map 1's read of a file (SMS's default import, default_resolved, with the min. and max. yield
+    volume at ALL_MIN_YIELD and ALL_MAX_YIELD), their source named ALL_SOURCE (not 'you')."""
+    S = {"min_yield": ALL_MIN_YIELD, "max_yield": ALL_MAX_YIELD}
+    if (B or {}).get("product"):
+        S["product"] = B["product"]
+    R = si.resolve(si.settings(S), (B or {}).get("crop"), (B or {}).get("monitor"), (B or {}).get("fmt"))
+    R["sources"] = {**(R.get("sources") or {}), "min_yield": ALL_SOURCE, "max_yield": ALL_SOURCE}
+    return R
+
+
+def _file_ver(shp: str | None) -> list | None:
+    """[mtime, size] of a shapefile's .shp and .dbf (None when one is missing): a file changed on disk is another
+    file for Map 1's read."""
+    out = []
+    for e in (".shp", ".dbf"):
+        p = os.path.splitext(str(shp or ""))[0] + e
+        try:
+            s_ = os.stat(p)
+        except OSError:
+            return None
+        out += [round(float(s_.st_mtime), 3), int(s_.st_size)]
+    return out
+
+
+def _json_plain(o):
+    """json.dump's default for an import record: numpy numbers as Python numbers, anything else as text."""
+    return o.item() if hasattr(o, "item") else str(o)
+
+
+def all_view(tag: str, D: dict) -> dict | None:
+    """Step 2's Map 1 of a harvest file: every reading, in the form of default_view ({shp, n, sms_import, report, ...,
+    is_all True}; older_decode and older of the default when its readings are an older version's decode, which this
+    read shares). {"why": reason} when it cannot be made (no record of the import, its crop not read yet, SMS's import
+    of the file failed, the readings gone, the read failed); None for a planter or sprayer file (nothing is imported).
+    Read once per readings file and settings (the file and its .json under <work>/all_readings/; ss.all_views)."""
+    if not D.get("yield", True):
+        return None
+    B = import_basis(D)
+    if B is None:
+        return {"why": "this file keeps no record of its import"}
+    if B.get("pending"):
+        return {"why": basis_pending_note(B)}
+    if default_of(D).get("error"):
+        return {"why": "SMS's import of this file failed"}
+    src = ew.resolve_moved(B["all_readings"], ss.workdir)
+    if not src or not os.path.exists(src):
+        return {"why": "the readings it is read from are no longer on disk"}
+    try:
+        R = all_resolved(B)
+    except Exception as e:                               # noqa: BLE001 - said, never a crash of the page
+        return {"why": f"its settings could not be made ({_error_reason(e)})"}
+    # what the read depends on, known without reading the file (this session's cache: no read on a rerun)
+    rep_o = default_of(D).get("report") if isinstance(default_of(D).get("report"), dict) else D.get("report")
+    opt = (rep_o or {}).get("options") if isinstance((rep_o or {}).get("options"), dict) else {}
+    pre = json.dumps([ALL_REV, _norm_p(src), _file_ver(src), {k: R.get(k) for k in si.DEFAULTS}, R.get("family"),
+                      D.get("kind"), B.get("crop"), B.get("monitor"), opt.get("crop")], sort_keys=True,
+                     default=_json_plain)
+    folder = os.path.join(ss.workdir, ALL_DIR)
+    target = os.path.join(folder, f"{tag}{ALL_SUFFIX}.shp")
+    side = os.path.splitext(target)[0] + ".json"
+    cache = ss.setdefault("all_views", {})
+    got = cache.get(tag)
+    if isinstance(got, dict) and got.get("pre") == pre and got.get("why"):
+        return {"why": got["why"]}                    # failed in this session for these readings: not tried again
+    if not (isinstance(got, dict) and got.get("pre") == pre and got.get("ver") == _file_ver(got.get("shp"))):
+        got = None
+    if got is None:
+        try:
+            labels = crop_labels(D, B, R, src=src)       # (a point export's own labels: read from the file)
+            keep = label_keep(D, R)
+        except Exception as e:                           # noqa: BLE001 - said, never a crash of the page
+            return {"why": f"its labels could not be read ({_error_reason(e)})"}
+        key = json.dumps([pre, labels, keep], sort_keys=True, default=_json_plain)
+        try:
+            with open(side, encoding="utf-8") as fh:
+                J = json.load(fh)
+            if isinstance(J, dict) and J.get("key") == key and J.get("ver") and J.get("ver") == _file_ver(J.get("shp")):
+                got = J
+        except (OSError, ValueError):
+            pass
+    if got is None:
+        try:
+            os.makedirs(folder, exist_ok=True)
+            nxt = os.path.join(folder, f"{tag}{ALL_SUFFIX}_next.shp")
+            _remove_files(_parts(os.path.splitext(nxt)[0]))
+            try:
+                with st.spinner(ALL_SPINNER):            # once per file (then its record): a large file takes a while
+                    rep = si.apply(src, nxt, R, labels=labels, keep_crop=keep)
+            except Exception:
+                _remove_files(_parts(os.path.splitext(nxt)[0]))
+                raise
+            if _norm_p(rep["path"]) == _norm_p(src):
+                shp = src                                # nothing changed, nothing left out: the readings file
+                _remove_files(_parts(os.path.splitext(target)[0]))
+            else:
+                shp, _w = _swap_in(nxt, target)          # (held open: the complete _next file is used)
+            rec = _import_record(R, rep, src, B.get("monitor"), B.get("fmt"), B.get("crop"))
+            got = {"key": key, "pre": pre, "shp": shp, "n": int(rep["n_out"]), "sms_import": rec,
+                   "ver": _file_ver(shp)}
+            try:
+                with open(side, "w", encoding="utf-8") as fh:
+                    json.dump(got, fh, default=_json_plain)
+            except OSError:                              # (read again in the next session)
+                pass
+        except Exception as e:                           # noqa: BLE001 - said under step 2's map, never a crash
+            cache[tag] = {"pre": pre, "why": f"the readings could not be read with these limits ({_error_reason(e)})"}
+            return {"why": cache[tag]["why"]}
+    cache[tag] = got
+    V0 = default_view(D)
+    V = {k: V0.get(k) for k in ("report", "op", "yield", "area_ac", "zip", "source", "kind", "label")}
+    V.update({"shp": got["shp"], "n": int(got["n"]), "sms_import": copy.deepcopy(got["sms_import"]),
+              "import_min": None, "error": None, "is_default": False, "is_all": True,
+              "older_decode": V0.get("older_decode"), "older": V0.get("older") if V0.get("older_decode") else None,
+              "raw_gone": V0.get("raw_gone")})
+    return V
+
+
+def all_badge(VA: dict, D: dict) -> tuple:
+    """(kind, text, help) of Map 1's import line: SMS's default badge (or the Older rule of readings an older version
+    decoded, with the default's help) and the default's values, then 'every reading' with Map 1's limits (two
+    decimals)."""
+    RS = (VA.get("sms_import") or {}).get("resolved") or {}
+    tail = f" · every reading ({ALL_LIMITS_TEXT})"
+    if VA.get("older_decode"):
+        return "older", older_decode_text(VA, RS).rsplit(" · ", 1)[0] + tail, older_decode_help(D, VA)
+    txt, hlp = import_values_text(RS).rsplit(" · ", 1)[0] + tail, ALL_HELP
+    dec = decoding_not_sms(VA.get("source"), VA.get("report"))
+    if dec:
+        txt += " · decoded with: " + ", ".join(dec)
+        hlp += " This decoding option is not SMS's: Decoding options, step 1."
+    return "default", txt, hlp
+
+
+@st.cache_data(max_entries=8, show_spinner=ALL_LEFT_SPINNER)
+def _all_left_cached(src: str, ver, r_all: str, r_use: str) -> dict:
+    """The readings of Map 1 that the import R_use leaves out (sms_import.all_import_values with Map 1's settings and
+    with R_use on the same readings file, read only): {mask (over Map 1's readings, in its order), by {left-out step:
+    n}, extra (readings R_use keeps that Map 1 has not), n1, n2}."""
+    a = si.all_import_values(src, json.loads(r_all))["step"].to_numpy(dtype=object)
+    b = si.all_import_values(src, json.loads(r_use))["step"].to_numpy(dtype=object)
+    in1, in2 = a == "", b == ""
+    left = in1 & ~in2
+    by = pd.Series(b[left]).value_counts().to_dict() if left.any() else {}
+    return {"mask": left[in1], "by": {str(k): int(v) for k, v in by.items()}, "extra": int((~in1 & in2).sum()),
+            "n1": int(in1.sum()), "n2": int(in2.sum())}
+
+
+def all_left(VA: dict, D: dict) -> dict:
+    """What the import settings of Map 2 (the import in use, D) leave out of Map 1 (VA): {known, n, by {left-out step:
+    n}, extra, mask (over Map 1's readings) or None, why}. Known when the import in use is made from the same readings
+    as Map 1 and matches them reading for reading (its count), or when it is that readings file itself."""
+    IMa, IM2 = VA.get("sms_import") or {}, D.get("sms_import") or {}
+    src = IMa.get("all_readings")
+    n2 = D.get("n") if D.get("n") is not None else _point_count(D.get("shp"))
+    out = {"known": False, "n": 0, "by": {}, "extra": 0, "mask": None, "why": ""}
+    RS2 = IM2.get("resolved")
+    if not isinstance(RS2, dict) or not RS2:
+        if _norm_p(D.get("shp")) == _norm_p(src):        # the readings file as it is: Map 1 is all in it
+            out.update(known=True, extra=max(int(n2 or 0) - int(VA.get("n") or 0), 0))
+            return out
+        out["why"] = "Map 2 is not imported as SMS from these readings, so they are not matched one for one"
+        return out
+    src2 = ew.resolve_moved(IM2["all_readings"], ss.workdir) if IM2.get("all_readings") else None
+    if _norm_p(src2) != _norm_p(src):
+        out["why"] = "Map 2 is imported from other readings of this file, so they are not matched one for one"
+        return out
+    R_all = dict(IMa.get("resolved") or {}, family=IMa.get("family"), sources=IMa.get("sources") or {})
+    R_use = dict(RS2, family=IM2.get("family"), sources=IM2.get("sources") or {})
+    try:
+        L = _all_left_cached(str(src), _file_ver(src), json.dumps(R_all, sort_keys=True, default=_json_plain),
+                             json.dumps(R_use, sort_keys=True, default=_json_plain))
+    except Exception as e:                               # noqa: BLE001 - said under the map
+        out["why"] = f"the readings could not be read again ({_error_reason(e)})"
+        return out
+    n1 = VA.get("n")
+    if (n1 is None or L["n1"] != int(n1)) or (n2 is not None and L["n2"] != int(n2)):
+        out["why"] = "Map 2 does not match these readings one for one (the readings or the import changed since)"
+        return out
+    out.update(known=True, n=int(L["mask"].sum()), by=dict(L["by"]), extra=int(L["extra"]), mask=L["mask"])
+    return out
+
+
+def _min_num(v) -> str:
+    """A min. yield volume's number: two decimals, more (up to six) when two would hide its value; 'none' for none."""
+    if v is None or v == si.AUTO:
+        return "none"
+    x, d = float(v), 2
+    while d < 6 and abs(x - round(x, d)) > 1e-9:
+        d += 1
+    return f"{x:,.{d}f}"
+
+
+def _min_text(v) -> str:
+    """A min. yield volume with its unit: two decimals, more (up to six) when two would hide its value."""
+    n = _min_num(v)
+    return n if n == "none" else f"{n} bu/ac"
+
+
+def left_reason_text(step: str, RS: dict) -> str:
+    """A left-out step of the import (sms_import's names) with the value of the import that took it: 'below the min.
+    yield volume of 5.00 bu/ac', 'in the start delay of 2.00 s' ..."""
+    RS = RS or {}
+    if step == "below the min. yield volume":
+        return f"below the min. yield volume of {_min_text(RS.get('min_yield'))}"
+    if step == "above the max. yield volume":
+        return f"above the max. yield volume of {_fmt_setting(RS.get('max_yield'), 2, 'bu/ac')}"
+    if step in ("start delay", "stop delay"):
+        return f"in the {step} of {_fmt_setting(RS.get(step.split()[0] + '_delay_s'), 2, 's')}"
+    if step == "no yield":
+        return "with no yield"
+    return str(step)
+
+
+def all_left_caption(L: dict, RS2: dict) -> str:
+    """The line under Map 1: how many of its readings the import settings of Map 2 leave out and why (their colour on
+    the map), the readings of Map 2 that Map 1 has not (beyond its limits), or why they cannot be told."""
+    if not L.get("known"):
+        return f"The readings the import settings of Map 2 leave out cannot be shown on this map: {L.get('why')}."
+    if L["n"]:
+        parts = [f"{int(v):,} {left_reason_text(k, RS2)}" for k, v in sorted(L["by"].items(), key=lambda kv: -kv[1])]
+        txt = (f"{int(L['n']):,} {'reading' if int(L['n']) == 1 else 'readings'} left out by the import settings of "
+               f"Map 2 ({'; '.join(parts)}), drawn in {ALL_LEFT_NAME} ({ALL_LEFT_HEX}) on this map.")
+    else:
+        txt = "0 readings left out by the import settings of Map 2: every reading of this map is in Map 2."
+    if L.get("extra"):
+        x = int(L["extra"])
+        txt += (f" {x:,} {'reading' if x == 1 else 'readings'} of Map 2 {'lies' if x == 1 else 'lie'} outside "
+                f"{ALL_MIN_YIELD:,.2f}-{ALL_MAX_YIELD:,.2f} bu/ac (or {'has' if x == 1 else 'have'} no yield) and "
+                f"{'is' if x == 1 else 'are'} not on this map.")
+    return txt
+
+
+def settings_in_use_text(RS: dict) -> str:
+    """'Import settings in use: product wheat · weight to volume 60.00 lb/bu · ...': every import setting of a
+    resolved import, two decimals and its unit (the min. yield volume with more when two would hide it)."""
+    parts = [f"product {RS.get('product') or 'not known'}",
+             f"weight to volume {_fmt_setting(RS.get('test_weight_lb_bu'), 2, 'lb/bu')}",
+             f"dry moisture {_fmt_setting(RS.get('dry_moisture_pct'), 2, '%')}",
+             f"expand dry moisture {'on' if RS.get('expand_dry_moisture') else 'off'}",
+             "manual swath " + (f"on ({_fmt_setting(RS.get('manual_swath_ft'), 2, 'ft')})" if RS.get("use_manual_swath")
+                                else "off"),
+             "manual moisture " + (f"on ({_fmt_setting(RS.get('manual_moisture_pct'), 2, '%')})"
+                                   if RS.get("use_manual_moisture") else "off"),
+             f"min. yield volume {_min_text(RS.get('min_yield'))}",
+             f"max. yield volume {_fmt_setting(RS.get('max_yield'), 2, 'bu/ac')}",
+             f"start delay {_fmt_setting(RS.get('start_delay_s') or 0.0, 2, 's')}",
+             f"stop delay {_fmt_setting(RS.get('stop_delay_s') or 0.0, 2, 's')}",
+             f"flow shift {_fmt_setting(RS.get('flow_shift_s') or 0.0, 2, 's')}"]
+    return "Import settings in use: " + " · ".join(parts)
 
 
 def _fmt_setting(v, d, unit: str | None = None) -> str:
@@ -3941,7 +4291,7 @@ def yield_sources(V: dict, columns) -> dict:
 
 def older_decode_text(V: dict, RS: dict) -> str:
     """The import line of a default made from the readings an older version decoded with a product, with the
-    import's yield volume limits: 'decoded by an older OCED with product barley (48.00 lb/bu, 14.50 %) · 5.000-300.00
+    import's yield volume limits: 'decoded by an older OCED with product barley (48.00 lb/bu, 14.50 %) · 5.00-300.00
     bu/ac' when the import keeps the yields those readings carry (no product to convert them with), 'decoded by an
     older OCED with product barley, the yields converted with wheat (60.00 lb/bu, 13.50 %) · ...' when it converts
     them with its own product's weight to volume and dry moisture (the card names its crop)."""
@@ -4064,10 +4414,10 @@ def apply_as_is(tag: str, warns: list | None = None) -> str:
 
 
 def back_to_default(tag: str, msg: str | None = None, warns: list | None = None, tried: bool = False) -> str:
-    """The file back to its default import (SMS's default, step 2's map): a pointer swap, the user's import deleted, the
-    cleaning set aside. Safe in a callback. Returns a line for the user (warns: as apply_custom); ValueError when the
-    default cannot be made (the reason when its write failed: a file held open, a full disk). tried: the caller has
-    just tried to build the default (apply_custom): it is not imported a second time."""
+    """The file back to its default import (SMS's default, step 2's Map 2): a pointer swap, the user's import deleted,
+    the cleaning set aside. Safe in a callback. Returns a line for the user (warns: as apply_custom); ValueError when
+    the default cannot be made (the reason when its write failed: a file held open, a full disk). tried: the caller
+    has just tried to build the default (apply_custom): it is not imported a second time."""
     D = ss.datasets[tag]
     if not tried and default_needs_build(tag, retry=True):
         ensure_default(tag, retry=True)
@@ -7867,10 +8217,16 @@ SA_YIELD = "Yld_Vol_Dr"          # the column whose label, unit and colour map (
 SA_STRIP_ALPHA = 90
 SA_GREY = "#5E6B79"              # the replay's grey of a removed reading (replay_player.html GREY)
 SA_GREY_RGB = [int(SA_GREY[1:3], 16), int(SA_GREY[3:5], 16), int(SA_GREY[5:7], 16)]
+# 0.4.4: a reading removed from a plot or put back in it by hand here (step 5) in the replay's colours of the edits by
+# hand (engine/replay_player.html const COL_RM, removed by hand, #C2185B = 194, 24, 91, and COL_KP, kept by hand,
+# #0B63CE = 11, 99, 206; a test keeps them equal), written out so each table stands on its own
+SA_HAND_RM = "#C2185B"
+SA_HAND_KP = "#0B63CE"
 SA_FILL = {"removed": [245, 166, 35, 120], "hand": [171, 71, 188, 130], "left_out": [0, 156, 222, 110],
-           "removed_in": SA_GREY_RGB + [150]}
+           "removed_in": SA_GREY_RGB + [150], "plot_removed": [194, 24, 91, 120], "plot_back": [11, 99, 206, 110]}
 SA_LINE = {"removed": [245, 166, 35, 230], "hand": [171, 71, 188, 235], "left_out": [0, 156, 222, 230],
-           "removed_in": SA_GREY_RGB + [235], "": [0, 0, 0, 0]}
+           "removed_in": SA_GREY_RGB + [235], "plot_removed": [194, 24, 91, 255], "plot_back": [11, 99, 206, 255],
+           "": [0, 0, 0, 0]}
 SA_PART_GREY = SA_GREY_RGB + [220]   # the part inside the line of a reading the cleaning removed (rgba_of's alpha)
 
 
@@ -8036,11 +8392,13 @@ def small_area_again(tag: str, res: dict, C_prev: dict | None, log=lambda m: Non
 
 
 def small_area_opts(tag: str, A: dict | None) -> dict:
-    """The small area's options kept with the file (method, calibration CV, interior cut) and the decoded file of
-    the harvest file (the readings the import left out), as engine.run.small_area_after_clean takes them."""
+    """The small area's options kept with the file (method, calibration CV, interior cut; 0.4.4 the hand edits of the
+    plots) and the decoded file of the harvest file (the readings the import left out), as
+    engine.run.small_area_after_clean takes them."""
     A = A or {}
     return {"method": sarea.method_key(A.get("method") or sarea.DEFAULT_METHOD), "cv_pct": sarea.cv_value(A.get("cv")),
-            "interior_m": float(A.get("interior") or 0.0), "decoded": import_readings_of(tag)}
+            "interior_m": float(A.get("interior") or 0.0), "decoded": import_readings_of(tag),
+            "plot_edits": A.get("plot_edits") or None}
 
 
 def _sa_remove(tag: str):
@@ -8096,7 +8454,7 @@ def _sa_cap(s) -> str:
 
 
 def sa_reading_card(D: dict, j: int, p: dict, full: list, tip: dict, rc: dict | None, most: tuple | None = None,
-                    heads: dict | None = None) -> dict:
+                    heads: dict | None = None, cleaned: dict | None = None) -> dict:
     """The card of one reading of the small area's map (a click on it), 0.4.2. head and rows: the replay's card of the
     reading (rc, engine.replay.reading_cards' entry of its flagged row); a reading the import left out, or any reading
     when the replay's card could not be made, has its own values in the same lines and words, and its combine's number
@@ -8105,7 +8463,9 @@ def sa_reading_card(D: dict, j: int, p: dict, full: list, tip: dict, rc: dict | 
     0.1 %), small_area.counts_most, the polygon and figure Play the harvest names; no line when the strip has no part
     inside a polygon, as the player. sa_rows: the small area's lines of the polygon p clicked, exact (the hover's
     share inside and bushels, the area inside, its part of the polygon's grain and ground). title / lines: the whole
-    calculation (small_area.ground_card_text). Two decimals and a unit on every number. Display only."""
+    calculation (small_area.ground_card_text). Two decimals and a unit on every number. Display only. cleaned (0.4.4):
+    the polygon's {flagged row: (ac, bu)} of the cleaned map average, for the line of a reading put back by hand (the
+    figures it counts in, sa_put_back_text)."""
     from engine import replay as rp_
     E = html.escape
     name = str(p["name"])
@@ -8146,7 +8506,13 @@ def sa_reading_card(D: dict, j: int, p: dict, full: list, tip: dict, rc: dict | 
                      "text": f"{pm['name']} · {_sa_n(q / 10)} % of its strip inside · grain / ground {gm} bu/ac"})
     # the small area's lines of the polygon clicked: the hover's (with two decimals), the area inside, its part of it
     G = p.get("ground") or {}
-    if touch and full_ac > 0:
+    hd = sarea.hand_of(D, j)                            # 0.4.4: removed from this plot or put back in it by hand
+    if hd == "removed":
+        sa_rows = [{"label": "By hand", "text": f"removed from {name}: not counted in this plot"},
+                   {"label": "Area inside",
+                    "text": f"{_sa_n(float(D['clip_ac'][j]) * SA_FT2_PER_AC)} ft² of "
+                            f"{_sa_n(full_ac * SA_FT2_PER_AC)} ft² ({_sa_n(100 * sh)} %), not counted"}]
+    elif touch and full_ac > 0:
         sa_rows = [{"label": tip["shl"],
                     "text": f"{_sa_n(100 * sh)} % of its strip · {_sa_n(D['grain'][j], 'bu')}"},
                    {"label": "Area inside",
@@ -8162,6 +8528,8 @@ def sa_reading_card(D: dict, j: int, p: dict, full: list, tip: dict, rc: dict | 
             sa_rows.append({"label": f"Part of {name}", "text": " · ".join(part)})
     else:
         sa_rows = [{"label": tip["shl"], "text": tip["sh"]}]           # outside it, or no area: no number
+    if hd == "put_back":
+        sa_rows.insert(0, {"label": "By hand", "text": sa_put_back_text(D, j, name, cleaned)})
     # the 'Reading:' line (machine · time as in the file · record): a decoder that writes UTC (a John Deere file) has
     # its time said to be UTC there, as the head above writes this computer's clock time (engine.replay.reading_times)
     title = str(full[0])
@@ -8195,9 +8563,82 @@ def sa_card_html(card: dict) -> str:
     return "".join(out)
 
 
+SA_BACK_GROUND = ("Put back changes nothing for grain / ground: it already counts every reading, those the cleaning "
+                  "removed included.")
+
+
+def sa_put_back_text(D: dict, j: int, name: str, cleaned: dict | None) -> str:
+    """The card's line of a reading put back in plot `name` by hand (0.4.4): the figures it counts in, as its strip in
+    the clean file counts under each figure's rule (the cleaned map average: cleaned, the polygon's {flagged row: (ac,
+    bu)}; SMS's query: the grain / ground row's sms_in, its whole strip inside)."""
+    in_cl = cleaned is not None and int(D["row"][j]) in cleaned
+    in_sms = bool(D["sms_in"][j])
+    if in_cl and in_sms:
+        return f"put back in {name}: counted in its cleaned map average and SMS's query"
+    if in_cl:
+        return (f"put back in {name}: counted in its cleaned map average; not in SMS's query (its strip in the clean "
+                "file is not whole inside)")
+    if in_sms:
+        return (f"put back in {name}: counted in SMS's query; not in its cleaned map average (its edge rule does not "
+                "count its strip in the clean file)")
+    return (f"put back in {name}: counted in neither its cleaned map average nor SMS's query (its strip in the clean "
+            "file does not count under their rules)")
+
+
+def sa_edit_of(D: dict, j: int, name: str, method: str, cleaned: dict, det: dict, rule: str = "clip") -> dict:
+    """What the card of an entry of the small area's map offers by hand (0.4.4), in the plot of the entry (name):
+    {poly, id (the reading's id, small_area.reading_ids; None: no button), hand ('removed' / 'put_back' / '': Undo
+    for an edited one), remove (counted in this plot under the figure chosen: grain / ground every reading with a part
+    inside, the cleaned map average its counted readings, SMS's query its readings whose whole strip is inside),
+    back (the figure is the cleaned map average or SMS's query and the reading is one the cleaning removed whose clean
+    strip, det {flagged row: (area ac, yield, share, back_in, back_whole)} of small_area.measure's rows, has an area
+    and would count in that figure: the cleaned map average under its edge rule `rule` (back_in), SMS's query with the
+    whole strip inside (back_whole)), back_in (the figures a put back counts in, for the button's help), note (why
+    there is no button, or SA_BACK_GROUND)}."""
+    hd = sarea.hand_of(D, j)
+    rid = str(D["id"][j]) if D.get("id") is not None else None
+    stt, src, row = str(D["status"][j]), str(D["src"][j]), int(D["row"][j])
+    inside = bool(D["touch"][j]) and float(D["share"][j]) > 0 and float(D["full_ac"][j]) > 0
+    if method == "ground":
+        counted = inside
+    elif method == "sms":
+        counted = src == "flagged" and stt == "kept" and bool(D["sms_in"][j])
+    else:
+        counted = src == "flagged" and stt == "kept" and row in cleaned
+    d = det.get(row) if src == "flagged" else None
+    strip = bool(method != "ground" and src == "flagged" and stt in ("removed", "hand") and d is not None
+                 and d[0] > 0 and np.isfinite(d[1]) and d[2] > 0)
+    b_in, b_whole = (bool(d[3]), bool(d[4])) if strip and len(d) > 4 else (strip, strip)
+    back = strip and (b_whole if method == "sms" else b_in)
+    figs = [f for f, ok in (("cleaned map average", b_in), ("SMS's query", b_whole)) if ok and strip]
+    note = None
+    if not hd:
+        if method == "ground" and src == "flagged" and stt in ("removed", "hand"):
+            note = SA_BACK_GROUND
+        elif method != "ground" and stt == "left_out":
+            note = "Left out by the import: not in the clean file, so it cannot be put back."
+        elif method != "ground" and stt in ("removed", "hand") and not strip:
+            note = f"Its strip in the clean file has no part inside {name}: nothing to put back."
+        elif method == "sms" and stt in ("removed", "hand") and not back:
+            note = (f"Its strip in the clean file is not whole inside {name}: SMS's query would not count it, so "
+                    "putting it back would change nothing.")
+        elif method != "ground" and stt in ("removed", "hand") and not back:
+            r_ = sarea.rule_key(rule)
+            note = ((f"Its point in the clean file is outside {name}: the cleaned map average (edge rule: the "
+                     "reading's point inside) would not count it" if r_ == "point" else
+                     f"Its strip in the clean file is not whole inside {name}: the cleaned map average (edge rule: "
+                     "the whole strip inside) would not count it" if r_ == "full" else
+                     f"Its strip in the clean file does not count in {name}'s cleaned map average")
+                    + ", so putting it back would change nothing.")
+        elif not counted and not back:
+            note = f"Not counted in {name}'s {sarea.METHODS.get(method, method)}: nothing to remove."
+    return {"poly": str(name), "id": rid, "hand": hd, "remove": bool(counted and not hd and rid),
+            "back": bool(back and not hd and rid), "back_in": figs, "note": note}
+
+
 @st.cache_data(max_entries=6, show_spinner="Drawing the small area ...")
 def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, rule: str, method: str = "ground",
-                        decoded: str | None = None, interior: float = 0.0) -> dict:
+                        decoded: str | None = None, interior: float = 0.0, edits: str | None = None) -> dict:
     """The map of a small area (small_area.detail_of: the per-reading rows of measure(), within SA_MAP_MARGIN_M of the
     polygons), as pydeck data in WGS 84, drawn as the general map draws the readings (0.4.0: strips_layer's rows,
     'polygon', 'rgb', 'v', on rgba_of's colour scale of the dry yield, lo to hi the 2nd to 98th percentile of the
@@ -8218,13 +8659,17 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     clicked and the whole calculation (small_area.ground_card_text: two decimals and units). n_drawn, n_all, n_hand,
     n_auto, n_grey, n_out and n_left count readings, each once; card_note: why the replay's card could not be made
     (None when it could). Display only: the figures (detail_of) are the ones the table, the report and the record
-    have."""
+    have. 0.4.4: edits (the work's hand edits of the plots as JSON, sa_edits_json; None: none) measured as the table
+    measures them: an entry removed from its plot by hand is drawn in the replay's colour of a reading removed by
+    hand (SA_HAND_RM), its part not drawn (not counted); one put back in the replay's colour of a reading kept by
+    hand (SA_HAND_KP), its part in its yield's colour; the reading's whole strip is drawn from its edited entry; each
+    reading's card has 'edit' (sa_edit_of: the buttons of the card); n_plot_removed / n_plot_back count readings."""
     import geopandas as gpd
     # 0.3.7: the strips as grain / ground counts them (every reading as logged, clipped by the line), whatever the
     # figure chosen; each card says the grain, the clipped area, the part of the ground, SMS's query and the
     # cleaned map average of the reading
     M = sarea.detail_of(flagged_zip, poly, rule, margin_m=SA_MAP_MARGIN_M, method=method, decoded=decoded,
-                        interior_m=interior)
+                        interior_m=interior, plot_edits=json.loads(edits) if edits else None)
     rows = []
     for k, p in enumerate(M["polygons"]):
         D = M["ground_rows"].get(p["name"])
@@ -8245,11 +8690,15 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
     most = sarea.counts_most(M)
     n_all = len({key_of(k, j) for c, k, j in rows})
     rows = rows[:SA_MAP_MAX]
-    lead = {}
+    lead, edited = {}, {}
     for c, k, j in rows:
         key = key_of(k, j)
+        if sarea.hand_of(M["ground_rows"][M["polygons"][k]["name"]], j) and key not in edited:
+            edited[key] = (k, j)                       # 0.4.4: the whole strip drawn from its edited entry
         if key not in lead or (key in most and most[key][0] == k + 1):
             lead[key] = (k, j)
+    lead.update(edited)
+    det = {}                                           # per polygon {flagged row: its clean strip} (sa_edit_of)
     yv = [float(M["ground_rows"][M["polygons"][k]["name"]]["yield"][j]) for c, k, j in rows if c == 0]
     yv = np.asarray([v for v in yv if np.isfinite(v)], float)
     lo, hi = (float(np.nanpercentile(yv, 2)), float(np.nanpercentile(yv, 98))) if len(yv) else (0.0, 1.0)
@@ -8274,11 +8723,27 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
         full = sarea.ground_card_text(D, j, name, M["cleaned_rows"].get(name))
         rc = RC["cards"].get(key[1]) if key[0] == "flagged" else None
         mo = (M["polygons"][most[key][0] - 1], int(np.round(1000 * most[key][1]))) if key in most else None
-        cards.append(sa_reading_card(D, j, M["polygons"][k], full, tip, rc, most=mo, heads=RC["heads"]))
+        cards.append(sa_reading_card(D, j, M["polygons"][k], full, tip, rc, most=mo, heads=RC["heads"],
+                                     cleaned=M["cleaned_rows"].get(name)))
+        if name not in det:
+            R_ = M["readings"].get(name) or {}
+            n_ = len(R_.get("idx", []))
+            det[name] = dict(zip(np.asarray(R_.get("idx", []), int).tolist(),
+                                 zip(np.asarray(R_.get("full_ac", []), float).tolist(),
+                                     np.asarray(R_.get("yield", []), float).tolist(),
+                                     np.asarray(R_.get("share", []), float).tolist(),
+                                     np.asarray(R_.get("back_in", np.zeros(n_, bool)), bool).tolist(),
+                                     np.asarray(R_.get("back_whole", np.zeros(n_, bool)), bool).tolist())))
+        cards[-1]["edit"] = sa_edit_of(D, j, name, method, M["cleaned_rows"].get(name) or {}, det[name],
+                                       rule=M.get("rule") or rule)
         why = {"hand": "hand", "removed": "removed", "left_out": "left_out"}.get(str(D["status"][j]), "")
         if why == "removed" and key in inside:
             why = "removed_in"                             # removed by the cleaning, inside a polygon: the grey
-        states[key] = why
+        hd = sarea.hand_of(D, j)
+        if hd:                                             # 0.4.4: removed from / put back in this plot by hand
+            why = "plot_removed" if hd == "removed" else "plot_back"
+        if hd or not str(states.get(key, "")).startswith("plot_"):
+            states[key] = why
         meta.append((why, float(D["yield"][j]), tip, bool(D["touch"][j]), len(cards) - 1))
     G1 = gpd.GeoSeries(fps, crs=M["crs"]).to_crs(4326) if fps else []
     keep_parts = [q for q in parts if q is not None]
@@ -8320,10 +8785,12 @@ def small_area_map_data(flagged_zip: str, mt: float, poly: str, poly_mt: float, 
                           "c": len(cards) - 1})
             pts += r
     # the chips and the caption count readings (each once, whichever polygons' rows hold it)
-    n_of = {w: sum(1 for v in states.values() if v == w) for w in ("hand", "removed", "removed_in", "left_out")}
+    n_of = {w: sum(1 for v in states.values() if v == w)
+            for w in ("hand", "removed", "removed_in", "left_out", "plot_removed", "plot_back")}
     return {"strips": strips, "parts": counted, "lines": lines, "cards": cards, "n_drawn": len(states), "n_all": n_all,
             "n_hand": n_of["hand"], "n_auto": n_of["removed"] + n_of["removed_in"], "n_grey": n_of["removed_in"],
             "n_out": n_of["removed"], "n_left": n_of["left_out"], "card_note": RC["error"],
+            "n_plot_removed": n_of["plot_removed"], "n_plot_back": n_of["plot_back"],
             "lon": [a for a, b in pts], "lat": [b for a, b in pts], "lo": lo, "hi": hi,
             "sums": [sarea.polygon_sum_text(p) for p in M["polygons"]], "rule_text": M["rule_text"]}
 
@@ -8335,7 +8802,7 @@ SA_TIP_CLASS = "oced-sa-tip"
 # (gg, nr: small_area.ground_sum_fields) where 'pd' is 'inline', then the click (ck)
 SA_TIP_MORE = ('<span style="display:{hd}"><br><b>Reading</b>: {st}<br><b>{shl}</b>: {sh}</span>'
                '<span style="display:none;display:{pd}"><br><b>Grain / ground</b>: {gg}<br><b>Readings</b>: {nr}'
-               '</span><br>{ck}')
+               '</span><br><span style="color:#4B5563;font-size:11px">{ck}</span>')   # the replay card's grey
 # the small area's hover kept inside the map: deck.gl puts its tooltip at the cursor (top left corner there) and never
 # turns it, so near the map's right or bottom edge a tooltip runs out of the map and is cut. This observer moves the
 # small area's tooltip (marked by SA_TIP_CLASS) to the left of / above the cursor when it would run out, with the CSS
@@ -8392,12 +8859,13 @@ def _md_text(s) -> str:
     return out
 
 
-def small_area_card(MD: dict, k: str, sig: str):
+def small_area_card(MD: dict, k: str, sig: str, tag: str | None = None):
     """Under the small area's map: the whole card of the reading (or polygon line) clicked: the replay's card of the
     reading, the small area's lines and everything the hover showed before 0.3.8 (small_area.ground_card_text: what
     the cleaning or the import did with it, its yield and strip, the clip by the line, the grain counted, its part of
     the ground, SMS's query, the cleaned map average; on a polygon's line grain / ground's sum and the cleaned map
-    average's, ground_sum_card_text and polygon_sum_card_text), with two decimals and units."""
+    average's, ground_sum_card_text and polygon_sum_card_text), with two decimals and units. 0.4.4, with tag: a
+    reading's card has the buttons of its hand edit in the plot clicked (sa_edit_buttons)."""
     P = ss.get(f"sa_pick_{k}") or {}
     c = P.get("c") if P.get("sig") == sig else None
     cards = MD.get("cards") or []
@@ -8408,6 +8876,141 @@ def small_area_card(MD: dict, k: str, sig: str):
     # the whole calculation (sa_card_html); a polygon line's, its sums
     with st.container(key=f"sa_card_{k}"):
         st.html(sa_card_html(card))
+        if tag and (card.get("edit") or {}).get("id"):
+            sa_edit_buttons(card["edit"], tag, k)
+
+
+def sa_edit_buttons(E_: dict, tag: str, k: str):
+    """The buttons of a reading's card on the small area's map (0.4.4; sa_edit_of): 'Remove from this plot' for a
+    reading counted in the plot clicked, 'Put back in this plot' for one the cleaning removed whose strip in the clean
+    file would count in the figure chosen (the cleaned map average under its edge rule, SMS's query with the whole
+    strip inside), 'Undo' for one edited here by hand; a short note when there is none (SA_BACK_GROUND for grain /
+    ground). Each one measures that plot again (sa_hand_edit); the cleaning and its files are not touched."""
+    name = E_["poly"]
+    only = (f"Only {name} is measured again: the cleaning, the clean map, its files and the other plots stay as they "
+            "are.")
+    if E_.get("hand") or E_.get("remove") or E_.get("back"):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            if E_.get("hand"):
+                st.button("Undo", key=f"sa_undo_{k}", icon=":material/undo:", on_click=sa_hand_edit,
+                          args=(tag, name, E_["id"], "undo"),
+                          help=("This reading was " + ("removed from" if E_["hand"] == "removed" else "put back in")
+                                + f" {name} by hand: Undo takes the edit away. " + only))
+            if E_.get("remove"):
+                st.button("Remove from this plot", key=f"sa_rmv_{k}", icon=":material/remove_circle:",
+                          on_click=sa_hand_edit, args=(tag, name, E_["id"], "remove"),
+                          help=f"The reading leaves every figure of {name}: grain / ground (its grain and the ground "
+                               "its strip alone covered), the cleaned map average and SMS's query. " + only)
+            if E_.get("back"):
+                st.button("Put back in this plot", key=f"sa_back_{k}", icon=":material/add_circle:",
+                          on_click=sa_hand_edit, args=(tag, name, E_["id"], "put_back"),
+                          help=f"A reading the cleaning removed counted again in {name}'s "
+                               + " and ".join(E_.get("back_in") or ["cleaned map average"])
+                               + ", with its strip as the clean file has it (where that strip counts under each "
+                               "figure's rule). " + SA_BACK_GROUND + " " + only)
+    if E_.get("note"):
+        st.caption(E_["note"])
+
+
+def sa_measure_edits(tag: str, E_new) -> bool:
+    """The hand edits of the plots of a harvest file set to E_new (small_area.plot_edits_of) and the plots measured
+    again on the cleaning shown (engine.run.small_area_after_clean with them: the small area's CSV, shapefiles,
+    figures, record and report section; the cleaning, its clean, flagged and DIFM files are not touched), the record's
+    keys of the measure kept (measured after, before the edits by hand); the work saved. A failure keeps the edits of
+    before and says why above the small area. True when measured."""
+    A = (ss.get("small_area") or {}).get(tag)
+    C = (ss.get("cleaned") or {}).get(tag)
+    TK = file_key(tag)
+    if not A or not C or not os.path.exists(str(A.get("path") or "")):
+        ss[f"sa_msg_{TK}"] = "The plots were not measured again: the small area or its polygon file is not there."
+        return False
+    old = A.get("plot_edits")
+    try:
+        E_new = sarea.plot_edits_of(E_new)
+    except ValueError as e:
+        ss[f"sa_msg_{TK}"] = f"The hand edit was not kept: {e}"
+        return False
+    if E_new:
+        A["plot_edits"] = E_new
+    else:
+        A.pop("plot_edits", None)
+    SA = C["R"].get("small_area") or {}
+    extra = {k_: SA[k_] for k_ in ("measured_after", "auto", "before", "edits") if k_ in SA}
+    try:
+        er.small_area_after_clean(C["R"], A["path"], A.get("rule") or sarea.DEFAULT_RULE, log=lambda m: None,
+                                  extra=extra, **small_area_opts(tag, A))
+    except Exception as e:                               # noqa: BLE001 - said above the small area, edits as before
+        if old:
+            A["plot_edits"] = old
+        else:
+            A.pop("plot_edits", None)
+        ss[f"sa_msg_{TK}"] = f"The plots were not measured again ({type(e).__name__}: {e}): the hand edit was not kept."
+        return False
+    save_current(quiet=True)
+    return True
+
+
+def sa_hand_edit(tag: str, poly: str, rid: str, action: str):
+    """A button of a reading's card (sa_edit_buttons): 'remove' (from the plot poly), 'put_back' (in it) or 'undo'
+    (its hand edit in that plot taken away); then that plot measured again (sa_measure_edits)."""
+    A = (ss.get("small_area") or {}).get(tag) or {}
+    E = {n: {"remove": list(e.get("remove") or []), "put_back": list(e.get("put_back") or [])}
+         for n, e in (A.get("plot_edits") or {}).items()}
+    e = E.setdefault(str(poly), {"remove": [], "put_back": []})
+    for k_ in ("remove", "put_back"):
+        if rid in e[k_]:
+            e[k_].remove(rid)
+    if action in ("remove", "put_back"):
+        e[action].append(rid)
+    sa_measure_edits(tag, E)
+
+
+def sa_hand_clear(tag: str, k: str):
+    """'Clear the hand edits of this plot' (sa_hand_panel): every hand edit of the plot chosen taken away, that plot
+    measured again."""
+    A = (ss.get("small_area") or {}).get(tag) or {}
+    poly = ss.get(f"sa_hand_pick_{k}")
+    E = {n: e for n, e in (A.get("plot_edits") or {}).items() if n != poly}
+    sa_measure_edits(tag, E)
+
+
+def sa_hand_panel(SA: dict, tag: str, k: str):
+    """Under the small area's table (0.4.4): the readings removed from each plot or put back in it by hand, per plot
+    (removed, put back, not applied, their ids: the record's 'hand' of each polygon) and 'Clear the hand edits of this
+    plot'. Nothing without hand edits."""
+    E = SA.get("plot_edits") or {}
+    if not E:
+        return
+    names = [str(p_["name"]) for p_ in SA.get("polygons") or []]
+    rows = []
+    for p_ in SA.get("polygons") or []:
+        H = p_.get("hand")
+        if H:
+            rows.append({"plot": str(p_["name"]), "removed by hand": len(H.get("removed") or []),
+                         "put back by hand": len(H.get("put_back") or []),
+                         "not applied": len(H.get("not_applied") or []),
+                         "readings": sarea.hand_ids_text(H) or "-"})
+    for n_, e_ in E.items():
+        if n_ not in names:
+            rows.append({"plot": n_, "removed by hand": 0, "put back by hand": 0,
+                         "not applied": len(e_.get("remove") or []) + len(e_.get("put_back") or []),
+                         "readings": sarea.HAND_WHY["no_plot"]})
+    st.markdown("**Readings removed or put back by hand in the plots**",
+                help=_sa_cap(sarea.HAND_RULE) + ". Each reading by its id: combine | dataset | record | time, as "
+                     "Edit points names it.")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, key=f"sa_hand_{k}",
+                 column_config=sa_column_config(list(SA_HAND_COLS), SA_HAND_COLS, {}))
+    st.caption("Only these plots were measured again with the readings above: the cleaning, the clean map, the clean "
+               "and flagged files, the DIFM files and the other plots are as the cleaning wrote them. Click a reading "
+               "on the map below for its card: Undo there takes one edit away.")
+    if ss.get(f"sa_hand_pick_{k}") not in E:             # a plot cleared since: the choice starts again
+        ss.pop(f"sa_hand_pick_{k}", None)
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        st.selectbox("Plot", list(E), key=f"sa_hand_pick_{k}")
+        st.button("Clear the hand edits of this plot", key=f"sa_hand_clear_{k}", icon=":material/restart_alt:",
+                  on_click=sa_hand_clear, args=(tag, k),
+                  help="Every reading removed from this plot or put back in it by hand counts again as the cleaning "
+                       "left it; the plot is measured again.")
 
 
 def sa_state_legend(MD: dict) -> str:
@@ -8433,6 +9036,12 @@ def sa_state_legend(MD: dict) -> str:
         items.append(chip(SA_FILL["hand"], SA_LINE["hand"], f"Removed by hand ({MD['n_hand']:,})"))
     if MD.get("n_left"):
         items.append(chip(SA_FILL["left_out"], SA_LINE["left_out"], f"Left out by the import ({MD['n_left']:,})"))
+    if MD.get("n_plot_removed"):                         # 0.4.4: the replay's colours of the edits by hand
+        items.append(chip(SA_FILL["plot_removed"], SA_LINE["plot_removed"],
+                          f"Removed from a plot by hand here ({MD['n_plot_removed']:,})"))
+    if MD.get("n_plot_back"):
+        items.append(chip(SA_FILL["plot_back"], SA_LINE["plot_back"],
+                          f"Put back in a plot by hand here ({MD['n_plot_back']:,})"))
     items.append(chip([255, 214, 0, 0], [255, 214, 0, 255], "Polygon line"))
     return '<div style="display:flex;flex-wrap:wrap">' + "".join(items) + "</div>"
 
@@ -8455,7 +9064,8 @@ def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None, maps=No
         dec = import_readings_of(tag) if tag else None
         args = (fz, mtime(fz), path, mtime(path), SA.get("rule") or sarea.DEFAULT_RULE,
                 sarea.method_key(SA.get("method") or sarea.DEFAULT_METHOD), dec, float(SA.get("interior_m") or 0.0))
-        MD = small_area_map_data(*args)
+        # 0.4.4: the hand edits of the plots as the record measured them (not in sig: a card stays open after an edit)
+        MD = small_area_map_data(*args, edits=sa_edits_json(SA))
     except Exception as e:                               # noqa: BLE001 - the table stands without the map
         st.caption(f"The map of the small area cannot be drawn: {type(e).__name__}: {e}")
         return
@@ -8480,8 +9090,15 @@ def small_area_map(C: dict, SA: dict, path: str, tag: str | None = None, maps=No
          on_select=functools.partial(_sa_pick, k, sig), key=f"sa_map_{k}")
     legend("num", cmap, MD["lo"], MD["hi"], unit, note="2nd to 98th percentile of the readings counted")
     st.html(sa_state_legend(MD))
-    small_area_card(MD, k, sig)
+    small_area_card(MD, k, sig, tag=tag if SA.get("method") else None)
     st.caption(small_area_map_caption(MD, legacy=not SA.get("method")))
+
+
+def sa_edits_json(SA: dict | None) -> str | None:
+    """The hand edits of the plots a small-area record was measured with, as one JSON text (the cached map's and the
+    replay's argument), or None without any."""
+    E = (SA or {}).get("plot_edits")
+    return json.dumps(E, sort_keys=True, ensure_ascii=False) if E else None
 
 
 def small_area_map_caption(MD: dict, legacy: bool = False) -> str:
@@ -8502,6 +9119,11 @@ def small_area_map_caption(MD: dict, legacy: bool = False) -> str:
                else "")
             + (f", a reading the import left out (from the decoded file) in blue ({MD['n_left']:,} here)"
                if MD.get("n_left") else "")
+            + (f", a reading removed from a plot by hand here in the replay's colour of a reading removed by hand "
+               f"({MD['n_plot_removed']:,} here; its part inside that plot is no longer drawn)"
+               if MD.get("n_plot_removed") else "")
+            + (f", a reading put back in a plot by hand here in the replay's colour of a reading kept by hand "
+               f"({MD['n_plot_back']:,} here)" if MD.get("n_plot_back") else "")
             + f", the polygons in yellow. {how} Point at a reading for its dry yield, what happened to it, the "
               "share of its strip inside and its bushels; click it (tap on a phone) for its card under the map: "
               "the card of Play the harvest (dry yield, moisture and speed with the 3-sigma limits, swath width and "
@@ -8572,6 +9194,22 @@ SA_PAIR_COLS = {
                  "± 1.96 x sqrt((CV x y1)² + (CV x y2)²), with the calibration CV given in step 1."),
     "beyond the range": ("Beyond the range", "Yes: the difference is larger than the combine's calibration scatter "
                                              "explains."),
+}
+# 0.4.4: the table of the readings removed from a plot or put back in it by hand (sa_hand_panel)
+SA_HAND_COLS = {
+    "plot": ("Plot", SA_POLYGON_HELP),
+    "removed by hand": ("Removed by hand (readings)", "The readings removed from this plot by hand: they leave its "
+                                                      "grain / ground, its cleaned map average and its SMS query."),
+    "put back by hand": ("Put back by hand (readings)", "The readings the cleaning removed that were put back in this "
+                                                        "plot by hand: each counts where its strip in the clean file "
+                                                        "counts under the figure's rule (its cleaned map average under "
+                                                        "the edge rule, its SMS query only with the whole strip "
+                                                        "inside; grain / ground already counted them)."),
+    "not applied": ("Not applied (readings)", "Hand edits of this plot that change nothing (the reading is no longer "
+                                              "in it, the cleaning keeps it, or its strip in the clean file would "
+                                              "count in no figure of the plot): the notes above say why."),
+    "readings": ("Readings (ids)", "Each reading by its id (combine | dataset | record | time, as Edit points names "
+                                   "it)."),
 }
 
 
@@ -8795,6 +9433,11 @@ def small_area_box(C: dict, tag: str | None = None, maps=None):
                         A_new["cv"] = float(cv_in)
                     if float(int_in or 0) > 0:
                         A_new["interior"] = float(int_in)
+                    if (A or {}).get("plot_edits") and not src:      # 0.4.4: the same file keeps its hand edits
+                        A_new["plot_edits"] = A["plot_edits"]
+                    elif (A or {}).get("plot_edits"):
+                        ss[f"sa_msg_{TK}"] = ("The hand edits of the plots were cleared: a new plot boundary was "
+                                              "measured.")
                     ss.setdefault("small_area", {})[tag] = A_new
                     er.small_area_after_clean(R, path, rule, log=lambda m: None,
                                               extra={"measured_after": None, "auto": False, "before": None,
@@ -8822,6 +9465,7 @@ def small_area_box(C: dict, tag: str | None = None, maps=None):
                     + (f" · measured again after the cleaning of {html.escape(str(SA['measured_after']))}"
                        if SA.get("auto") and SA.get("measured_after") else ""))
         small_area_figures(SA, k)
+        sa_hand_panel(SA, tag, k)                        # 0.4.4: the readings edited by hand in the plots
         rows = []
         for p_ in SA["polygons"]:
             for s_, lab in (("kept", "cleaned"), ("raw", "as imported")):
@@ -10058,8 +10702,9 @@ def native_block(t: str, C: dict):
 
 
 # ------------------------------------------------------------------------------------------------ steps 1 and 2: views
-# Step 2 shows a file's default import (default_view: what SMS's import gives it, its Processing Settings untouched)
-# and, once own values are applied in step 1's import settings, the import in use (active_view) beside it.
+# Step 2 shows every reading of a file (all_view, Map 1) and the import in use (Map 2): its default import
+# (default_view: what SMS's import gives it, its Processing Settings untouched) or, once own values are applied in step
+# 1's import settings, that import (active_view), with the settings changed from the default.
 _DEFAULTS_FAMILY = {"jd_gs3_rcd": "gs3", "jd_jdl": "jdl", "isoxml": "isoxml", "cnh_cn1": "cnh",
                     si.POINT_EXPORT: "point", si.OPS_CENTER: "point"}
 _DEFAULTS_TAIL = "no expand, manual swath or moisture, no delays."
@@ -10106,7 +10751,7 @@ def sms_defaults_text(family: str | None = None) -> str:
         "changes any of them per file and says where every value came from."])
 
 
-SWITCH_HELP = "On: as SMS imports it (the map of step 2). Off: your own values, then Apply. "
+SWITCH_HELP = "On: as SMS imports it (Map 2 of step 2). Off: your own values, then Apply. "
 # decoding options of step 1 (Extract) that are not SMS's ((decoder keyword, value, how the badge line names it))
 NON_SMS_DECODING = (("calibration", "latest", "crop's latest calibration"), ("time_basis", "period",
                                                                               "one logging period"),
@@ -10126,8 +10771,9 @@ def decoding_not_sms(source: dict | None, report: dict | None = None) -> list:
 
 
 def import_values_text(RS: dict) -> str:
-    """'wheat · 60.00 lb/bu · 13.50 % · 5.000-300.00 bu/ac': the product, weight to volume, dry moisture and yield
-    volume limits of a resolved import."""
+    """'wheat · 60.00 lb/bu · 13.50 % · 5.00-300.00 bu/ac': the product, weight to volume, dry moisture and yield
+    volume limits of a resolved import, two decimals (the min. yield volume with more when two would hide it,
+    _min_num; 0.4.4, as the settings in use under it)."""
     parts = [str(RS.get("product") or "product not known")]
     if RS.get("test_weight_lb_bu"):
         parts.append(f"{float(RS['test_weight_lb_bu']):,.2f} lb/bu")
@@ -10136,8 +10782,8 @@ def import_values_text(RS: dict) -> str:
     mn, mx = RS.get("min_yield"), RS.get("max_yield")
     mn = None if mn in (None, si.AUTO) else float(mn)
     mx = None if mx is None else float(mx)
-    parts.append(f"{mn:,.3f}-{mx:,.2f} bu/ac" if mn is not None and mx is not None else
-                 f"min {mn:,.3f} bu/ac, no maximum" if mn is not None else
+    parts.append(f"{_min_num(mn)}-{mx:,.2f} bu/ac" if mn is not None and mx is not None else
+                 f"min {_min_num(mn)} bu/ac, no maximum" if mn is not None else
                  f"no minimum, max {mx:,.2f} bu/ac" if mx is not None else "no minimum or maximum")
     return " · ".join(parts)
 
@@ -10286,11 +10932,13 @@ def readings_help(V: dict, n: int) -> str:
     return h + " The rest is under Import details."
 
 
-def data_strip(V: dict, key: str, compare: dict | None = None, map_key: str | None = None) -> dict:
+def data_strip(V: dict, key: str, compare: dict | None = None, map_key: str | None = None,
+               compare_word: str = "vs SMS default") -> dict:
     """The strip of cards of a view (SMS's default: every card; the import in use, compare = the default's view:
     readings, area, mean and average, each with its difference to the default; the total bushels of a harvest). map_key: the explorer of the map
     under the strip; with another attribute chosen there, the mean, average (and total, for a yield) of that
-    attribute instead of the yield's. Returns view_numbers(V)."""
+    attribute instead of the yield's. compare_word: the words of each difference (step 2's Map 2: 'vs Map 1').
+    Returns view_numbers(V)."""
     N = view_numbers(V)
     df, det, OPX = N["df"], N["det"], N["op"]
     pick = chosen_attr(map_key, df)
@@ -10305,6 +10953,7 @@ def data_strip(V: dict, key: str, compare: dict | None = None, map_key: str | No
                 if card_sum else "As the SMS summary: the area-weighted average, the total divided by the area.")
     if compare is not None:
         C = view_numbers(compare)
+        cw = compare_word
 
         def d(a, b, fmt, unit=""):
             if a is None or b is None:
@@ -10312,28 +10961,28 @@ def data_strip(V: dict, key: str, compare: dict | None = None, map_key: str | No
             x = a - b
             return ("0" if abs(x) < 0.005 else f"{x:+,{fmt}}") + (f" {unit}" if unit else "")
         cards = [{"label": "Readings", "value": f"{N['n']:,}", "delta": d(N["n"], C["n"], "d"),
-                  "delta_description": "vs SMS default", "help": readings_help(V, N["n"])},
+                  "delta_description": cw, "help": readings_help(V, N["n"])},
                  {"label": "Area harvested", "value": f"{N['area']:,.2f} ac", "delta": d(N["area"], C["area"], ".2f",
                                                                                          "ac"),
-                  "delta_description": "vs SMS default", "help": "The strips the readings swept (distance x width), "
+                  "delta_description": cw, "help": "The strips the readings swept (distance x width), "
                                                             "added up."} if N["area"] > 0 else None]
         if pick:
-            cards = [c for c in cards if c] + attr_cards(df, pick, base=C["df"], base_word="vs SMS default")
+            cards = [c for c in cards if c] + attr_cards(df, pick, base=C["df"], base_word=cw)
             card_row(cards, key)
             return N
         if N["mean"] is not None:
             cards.append({"label": "Mean dry yield", "value": f"{N['mean']:,.2f} bu/ac",
-                          "delta": d(N["mean"], C["mean"], ".2f", "bu/ac"), "delta_description": "vs SMS default",
+                          "delta": d(N["mean"], C["mean"], ".2f", "bu/ac"), "delta_description": cw,
                           "help": "The plain mean of the readings (as SMS Edit Legend)."})
         if N["avg"] is not None:
             cards.append({"label": avg_label, "value": f"{N['avg']:,.2f} bu/ac",
-                          "delta": d(N["avg"], C["avg"], ".2f", "bu/ac"), "delta_description": "vs SMS default",
+                          "delta": d(N["avg"], C["avg"], ".2f", "bu/ac"), "delta_description": cw,
                           "help": avg_help})
         if harvest and det.get("yield"):
             t, t1 = total_bu_of(df, det["yield"]), total_bu_of(C["df"], (C["det"] or {}).get("yield"))
             if t is not None:
                 cards.append({"label": total_label(df, det["yield"]), "value": f"{t:,.2f} bu",
-                              "delta": d(t, t1, ".2f", "bu"), "delta_description": "vs SMS default",
+                              "delta": d(t, t1, ".2f", "bu"), "delta_description": cw,
                               "help": f"The total of {det['yield']}"
                                       + (f" ({yield_sources(V, df.columns)[det['yield']]})"
                                          if det["yield"] in yield_sources(V, df.columns) else "")
@@ -10435,7 +11084,9 @@ def import_details_box(V: dict):
                 st.warning(str(w_), icon=":material/warning:")
             for n_ in IM.get("notes") or []:
                 st.caption(str(n_))
-            if V.get("kind") == "export":
+            if V.get("is_all"):
+                st.caption("Read for Map 1 only, to view every reading: the cleaning starts from the import of Map 2.")
+            elif V.get("kind") == "export":
                 st.caption(("Imported as SMS's generic import of a point file holds it: every reading kept, unless a "
                             "yield volume limit is set in step 1." if IM.get("family") == "point" else
                             "Imported as SMS imports it.") + " Its attributes are the vendor's columns.")
@@ -10596,13 +11247,13 @@ def _located_count(shp: str | None) -> int:
     return located_in(read_points(shp, mtime(shp)))
 
 
-def import_panel(tag: str, D: dict, V1: dict, outline=None, data: bool = True) -> bool:
+def import_panel(tag: str, D: dict, V1: dict) -> bool:
     """The import settings of a file (step 1, folded under 'Import settings'): the switch 'Use SMS's default
     settings' (on: the data is SMS's default import; off: the import settings, editable, with Apply; back on: back to
-    the default, asked first when the file has a cleaning) and the 'Your settings' line; with data, also the strip and
-    map of the changed data on the default's colour scale (import_data_view, drawn by step 2). Planter / sprayer files
-    and files with no record of their import get one line and no switch. Returns True when values are typed and not
-    applied (step 3 says so)."""
+    the default, asked first when the file has a cleaning) and the 'Your settings' line. No map: step 2 draws the maps
+    (Map 1 every reading, Map 2 the import in use, ready_map_view). V1: SMS's default import of the file (the width its
+    monitor logged, said beside Manual swath). Planter / sprayer files and files with no record of their import get one line and no
+    switch. Returns True when values are typed and not applied (step 3 says so)."""
     if not D.get("yield", True):
         st.caption("Nothing to import: a planter or sprayer file is used as it is.",
                    help="SMS imports harvest data with its Processing Settings; a planter or sprayer file is used as "
@@ -10692,7 +11343,7 @@ def import_panel(tag: str, D: dict, V1: dict, outline=None, data: bool = True) -
                             "readings that version decoded. Open the raw data again (step 1) for the current decode.")
     if on:
         if _located_count(D["shp"]):
-            st.caption("The data is SMS's default import (the map of step 2).")
+            st.caption("The data is SMS's default import (Map 2 of step 2, what the cleaning starts from).")
         else:                                            # the page stops here: the way on is to change the import
             st.caption(":orange[The data is SMS's default import, with no reading to clean: switch this off to change the "
                        "import (the min. yield volume or another value), then Apply.]")
@@ -10978,26 +11629,25 @@ def import_panel(tag: str, D: dict, V1: dict, outline=None, data: bool = True) -
                         st.exception(e)
                         return pending
                 st.rerun()
-    if mode == "default" or retry or not data:           # (a failed import: the default's readings, nothing changed)
-        return pending
-    import_data_view(tag, D, V1, outline=outline)
     return pending
 
 
-# the title of step 2's first map by the import it shows (step1_badge's kind)
+# the words after 'Raw data · ' of step 2's first map without every reading (0.4.3's first map, step1_badge's kind),
+# and after 'Ready for the cleaning · ' of its map of the import in use (0.4.4)
 RAW_MAP_WORDS = {"default": "SMS default import", "custom": "your import settings", "as_is": "the file as it is",
                  "as_logged": "as the monitor logged it", "older": "an earlier OCED import",
                  "failed": "the readings as the file gives them (import failed)"}
-# the title of step 2's second map by the import in use (import_kind)
-IMPORT_MAP_TITLES = {"custom": "With your import settings", "as_is": "The file as it is · not imported as SMS",
-                     "as_logged": "As the monitor logged it · not imported as SMS"}
+ALL_MAP_TITLE = "Raw data · all readings"
+READY_MAP_TITLE = "Ready for the cleaning"
+READY_CAPTION = "This is the data the cleaning starts from (step 3)."
 # the plain heading in place of that title when the import in use leaves no located reading (no map, so no number)
 IMPORT_NO_MAP_HEADINGS = {"custom": "Your import settings · no map"}
 
 
 def import_view_shown(D: dict) -> bool:
-    """Step 2 draws the data of the import in use under SMS's default (import_data_view): a harvest file whose import in
-    use is not the default (your settings, the file as it is or as logged) and did not fail."""
+    """Without step 2's map of every reading (all_view), its map of the import in use is drawn under SMS's default
+    import (0.4.3) for a harvest file whose import in use is not the default (your settings, the file as it is or as
+    logged) and did not fail."""
     if not D.get("yield", True):
         return False
     B = import_basis(D)
@@ -11005,9 +11655,9 @@ def import_view_shown(D: dict) -> bool:
 
 
 def import_map_changes(V1: dict, D: dict, kind: str):
-    """Right under the title of step 2's second map: the import settings that differ from SMS's default import
+    """Under the title of step 2's map of the import in use: the import settings that differ from SMS's default import
     (import_changes from the default's resolved settings to the import in use, before → after, with units). V1 not
-    SMS's default import (step 2 then shows the import in use as its first map): nothing to compare with."""
+    SMS's default import (not at hand): nothing to compare with."""
     if not V1.get("is_default"):
         st.caption("SMS's default import of this file is not at hand: nothing to compare with.")
         return
@@ -11027,55 +11677,102 @@ def import_map_changes(V1: dict, D: dict, kind: str):
                    "leaves them as they are).")
 
 
-def import_data_view(tag: str, D: dict, V1: dict, outline=None, plots: dict | None = None,
-                     maps=None):
-    """Step 2, under the map of SMS's default import: the data of the import in use when it is not the default
-    (your settings, the file as it is or as logged): four cards against the default and its map, on the default's
-    colour scale, and its import details. Nothing for a file in SMS's default import, a planter or sprayer file, a
-    file with no record of its import or a failed import in use."""
-    if not import_view_shown(D):
-        return
-    IM = D.get("sms_import") or {}
-    # ---- its title (Map 2, navy; only when its map follows: an import that leaves no located reading has no map)
-    # and the settings changed, then four cards against the default and its map, on the default's colour scale
-    kind2 = import_kind(tag, D)
-    if not V1.get("is_default"):
-        # SMS's default import of the file is not at hand: step 2's first map already shows the import in use, so it is
-        # not drawn a second time (no Map 2 title, no map), and there is nothing to compare it with
-        import_map_changes(V1, D, kind2)
-        return
-    V2 = active_view(D)
+def ready_settings(D: dict, V2: dict, V0: dict, kind2: str, in_use0: bool):
+    """Under the import line of step 2's map of the import in use: every import setting in use (settings_in_use_text);
+    'SMS's default' in one line, or the settings changed from it (before → after, import_map_changes), or why there is
+    nothing to compare; then that this is the data the cleaning starts from."""
+    RS2 = (V2.get("sms_import") or {}).get("resolved")
+    if isinstance(RS2, dict) and RS2 and kind2 in ("default", "custom", "older"):
+        st.caption(settings_in_use_text(RS2))
+    if kind2 == "default":
+        st.caption("These are SMS's default import settings for this file.")
+    elif not in_use0 or kind2 == "custom":
+        import_map_changes(V0, D, kind2)
+    elif kind2 == "older":
+        st.caption("These are the settings of an earlier OCED import of this file (Older rule), not SMS's default "
+                   "import of today.")
+    else:
+        st.caption("Not imported as SMS: the readings as the file gives them, so no import setting applies.")
+    st.caption(READY_CAPTION)
+
+
+def no_map_warning(V: dict, kind: str):
+    """The warning of a map of step 2 that cannot be drawn: no reading with a position."""
+    if kind == "custom":
+        st.warning("Your settings leave no reading with a position: change them and Apply again, or switch back to "
+                   "SMS's default (step 1, Import settings).", icon=":material/warning:")
+    elif V.get("is_all"):
+        st.warning("No reading of this file has both a yield and a position: nothing to map.",
+                   icon=":material/warning:")
+    else:
+        st.warning(("The import left no reading with a position" if (V.get("sms_import") or {}).get("n_all") else
+                    "This file holds no reading with a position") + ": nothing to map. Change the min. yield volume "
+                   "(or another value) in step 1 (Files, Import settings), or open another file.",
+                   icon=":material/warning:")
+
+
+def ready_map_view(tag: str, D: dict, V0: dict, VA: dict | None = None, outline=None, plots: dict | None = None,
+                   maps=None, default_attr: str | None = None, notes=None, height: int = 440,
+                   after_map: str = "", key_prefix: str = "imp"):
+    """Step 2's map of the import in use, what the cleaning starts from (0.4.4): 'Ready for the cleaning · SMS default
+    import' (your import settings, the file as it is ...) as a numbered map title (a plain heading when no reading has a
+    position), the import line, every import setting in use and SMS's default or the settings changed from it
+    (ready_settings), notes (a callable: the notes of the file, when this is the tab's only map), the strip against
+    Map 1 (VA, every reading) or SMS's default (V0, when it is not the data in use), the map (on SMS's default's colour
+    scale only when compared with it; its widgets keyed <key_prefix>_<file>: 'raw' when it is the tab's only map, as
+    0.4.3's first map), after_map (a caption under it), its import details. V0: step 2's view of SMS's
+    default import (default_view, or the import in use when the default is not at hand). The import line (its badge)
+    is drawn when the data in use is V0 (SMS's default import, or an older rule, a failed import, a file of no
+    record: step1_badge, the line of 0.4.3's first map); the import beside SMS's default (your settings, the file as
+    it is or as logged) is named by the title and its settings, its badge is step 1's line (as in 0.4.3)."""
+    in_use0 = _norm_p(V0.get("shp")) == _norm_p(D.get("shp"))
+    V2 = V0 if in_use0 else active_view(D)
+    kind2, txt2, help2 = step1_badge(V2, D, tag)
+    if not in_use0:
+        kind2 = import_kind(tag, D)
     N2 = view_numbers(V2)
-    name2 = IMPORT_MAP_TITLES.get(kind2) or f"The import in use · {kind_word(kind2)}"
+    name2 = f"{READY_MAP_TITLE} · " + RAW_MAP_WORDS.get(kind2, kind_word(kind2))
     if N2["located"]:
         (maps or MapTitles()).title(name2)
     else:
-        # no map follows, so no (numbered) map title: a plain heading keeps the list of the settings changed from
-        # hanging under the first map's details
+        # no map follows, so no (numbered) map title: a plain heading keeps its lines from hanging under Map 1's details
         st.markdown(f"**{_md_text(IMPORT_NO_MAP_HEADINGS.get(kind2) or name2 + ' · no map')}**")
-    import_map_changes(V1, D, kind2)
+    if in_use0:
+        badge_line(kind2, txt2, help2)
+    ready_settings(D, V2, V0, kind2, in_use0)
+    if notes is not None:
+        notes()
+    base = VA if VA else (None if in_use0 else V0)
+    cw = "vs Map 1" if VA else "vs SMS default"
     slot2 = st.container()                   # the strip, drawn once it is known whether the map under it is open
-    RS_a, RS_1 = IM.get("resolved") or {}, ((V1.get("sms_import") or {}).get("resolved") or {})
-    if (V2.get("report") or {}).get("sms_summary") and any(
-            not _same_value(RS_a.get(k), RS_1.get(k)) for k in ("test_weight_lb_bu", "dry_moisture_pct",
-                                                                 "expand_dry_moisture")):
-        sms_summary_line(V2.get("report"), D.get("sms_import"))
+    RS_a = (V2.get("sms_import") or {}).get("resolved") or {}
+    RS_b = ((base or {}).get("sms_import") or {}).get("resolved") or {}
+    if (V2.get("report") or {}).get("sms_summary") and (base is None or any(
+            not _same_value(RS_a.get(k), RS_b.get(k)) for k in ("test_weight_lb_bu", "dry_moisture_pct",
+                                                                 "expand_dry_moisture"))):
+        sms_summary_line(V2.get("report"), V2.get("sms_import"))
+    key2 = f"{key_prefix}_{key_of(V2['shp'] if key_prefix == 'raw' else D['shp'])}"   # (0.4.3's keys)
     if not N2["located"]:
         with slot2:
-            data_strip(V2, "strip_2", compare=V1)
-        st.warning("Your settings leave no reading with a position: change them and Apply again, or switch back to "
-                   "SMS's default (step 1, Import settings).", icon=":material/warning:")
+            data_strip(V2, "strip_2", compare=base, compare_word=cw)
+        no_map_warning(V2, kind2)
+        import_details_box(V2)
         return
-    mb2 = map_box(f"imp_{key_of(D['shp'])}", map_folded(tag))
+    if default_attr is None:
+        default_attr = (("Yld_Vol_Dr" if "Yld_Vol_Dr" in N2["df"] else N2["det"].get("yield"))
+                        if V2.get("yield", True) else (N2["op"]["rates"][0] if N2["op"]["rates"] else None))
+    mb2 = map_box(key2, map_folded(tag))
     with mb2:
         if mb2.open:
-            explorer(D["shp"], key=f"imp_{key_of(D['shp'])}", default=ss.get(f"attr_raw_{key_of(V1['shp'])}"),
-                     scale_of=V1["shp"], outline=outline, plots=plots, height=440, extras=False,
-                     data=data_word(import_kind(tag, D)), col_from=yield_sources(V2, N2["df"].columns))
+            explorer(V2["shp"], key=key2, default=default_attr, scale_of=V0["shp"] if base is V0 else None,
+                     outline=outline, plots=plots, height=height, extras=False, data=data_word(kind2),
+                     col_from=yield_sources(V2, N2["df"].columns))
+    if after_map:
+        st.caption(after_map)
     with slot2:                                 # the boxes follow the attribute of the map while it is drawn
-        data_strip(V2, "strip_2", compare=V1, map_key=f"imp_{key_of(D['shp'])}" if mb2.open else None)
+        data_strip(V2, "strip_2", compare=base, compare_word=cw, map_key=key2 if mb2.open else None)
     import_details_box(V2)
-    explorer_extras(D["shp"])
+    explorer_extras(V2["shp"])
 
 
 # ------------------------------------------------------------------------------------------------ header
@@ -11099,7 +11796,9 @@ with st.sidebar:
     with st.expander("What OCED reads", icon=":material/info:"):
         st.caption("The data of combines, planters and sprayers in six steps, the tabs at the top: 1 the files (the "
                    "yield data, the field boundary, the zone map, the plot boundary and, folded, the import settings), "
-                   "2 the raw map with SMS's default import, its statistics and the harvest replay, 3 the 3-sigma "
+                   "2 the raw map: every reading of the file (Map 1) and the data the cleaning starts from, SMS's "
+                   "default import or your import settings (Map 2), with their statistics and the harvest replay, "
+                   "3 the 3-sigma "
                    "cleaning with the clip to the field boundary and the grower's data to validate or adjust the "
                    "yields, 4 the clean map with the harvest replay and the edits by hand, 5 the plots: the plot "
                    "boundary measured after the cleaning (the small area), with its map, files and replay, 6 the "
@@ -11476,7 +12175,7 @@ def import_settings_box(tag: str, D: dict):
     open_ = import_mode(D) != "default" or any(ss.get(f"fi_{x}_{TKm}") for x in ("msg", "err", "warn", "ask"))
     with st.expander("Import settings · advanced" + (f" · {tag}" if len(ss.datasets) > 1 else ""),
                      expanded=open_, icon=":material/tune:"):
-        pend = import_panel(tag, D, V1, data=False)
+        pend = import_panel(tag, D, V1)
     D = ss.datasets.get(tag) or D
     ss.setdefault("imp_pending", {})[tag] = {"sig": pend_sig(D), "pending": bool(pend)}
 
@@ -12177,7 +12876,7 @@ def step1_files():
                     n0 = int(cand.get("n") or 0)
                     err_i = None
                     if cand.get("yield", True):
-                        # SMS's default import, the file's default (step 2's map); a failure opens the file as it is
+                        # SMS's default import, the file's default (step 2's Map 2); a failure opens the file as it is
                         try:
                             shp_i, n_i, rec = import_as_sms(cand["path"], tag, os.path.join(ss.workdir, "imported"),
                                                             crop=cand.get("crop"), monitor=cand.get("monitor_product"),
@@ -12254,9 +12953,39 @@ def step1_files():
 
 
 # ------------------------------------------------------------------------------------------------ 2 raw map
-# Step 2: the map of the imported readings (SMS's default import) with the field boundary, the boxes that follow the
-# attribute chosen and the import details; then, when the import in use is not the default, its data on the default's
-# scale; then the harvest replay of the readings in use (Play, zones, Edit points) and the data used as it is.
+# Step 2 (0.4.4): Map 1, every reading of the file for viewing (all_view: SMS's default import with the yield volume
+# limits at 0 and 10,000 bu/ac), the readings the import settings of Map 2 leave out in their own colour; Map 2, the
+# import in use, what the cleaning starts from (SMS's default import, or your import settings with what changed);
+# each with the boxes that follow the attribute chosen and its import details; then the harvest replay of the readings
+# in use (Play, zones, Edit points) and the data used as it is. Without every reading (no record of the import, the
+# readings gone, a failed import) the first map is 0.4.3's (SMS's default import), or the one map of the data in use.
+def step2_notes(D: dict, V0: dict, default_note):
+    """The notes of a file under step 2's first map: the default's note, a point export of no known product, an
+    Operations Center section export, the crops of the data (SMS's default import's record)."""
+    if default_note:
+        st.caption(f":orange[{default_note[0].upper() + default_note[1:]}.]")
+    IM0 = V0.get("sms_import") or {}
+    if IM0 and V0.get("yield", True) and unknown_point_product(IM0):
+        st.warning(UNKNOWN_POINT_PRODUCT, icon=":material/warning:")
+    if V0.get("yield", True) and from_section_export(D):
+        st.info(OPS_SECTIONS_NOTICE, icon=":material/info:")
+    if IM0.get("crops_note"):
+        st.warning(IM0["crops_note"][0].upper() + IM0["crops_note"][1:] + ".", icon=":material/warning:")
+
+
+def step2_details(V: dict, V0: dict, D: dict, df):
+    """The details under step 2's first map, one compact line each: the header width as logged, the import record, the
+    decoder's report, the attributes, the first records, the extracted points."""
+    if V.get("yield", True):
+        width_audit_box(df)
+    import_details_box(V)
+    decoder_report_box(V0, D)
+    explorer_extras(V["shp"])
+    if V0.get("zip"):
+        download("Extracted points (.zip)", V0["zip"], "application/zip", key=f"dl_ext_{ss.active}",
+                 help="Every decoded reading, before the import as SMS.")
+
+
 def step2_raw():
     with st.container(border=True, key="oced_step_2"):
         msg = not_ready(2)
@@ -12267,65 +12996,85 @@ def step2_raw():
         D = ss.datasets[ss.active]
         B_ = boundary_of(ss.active)
         default_note = DEFAULT_NOTE
-        V1 = default_view(D)                                 # SMS's default import of the file
-        if not V1.get("shp") or not os.path.exists(V1["shp"]):
-            V1 = active_view(D)
-        kind1, text1, help1 = step1_badge(V1, D, ss.active)
-        N1 = view_numbers(V1)
-        # the maps of this tab, each with its navy title right before it (0.4.3): the raw data, your import settings
-        # (when the import in use is not the default), the harvest replay and the map of your edits by hand; numbered
-        # Map 1, Map 2 ... once more than one is drawn, no title where no map follows (MapTitles)
-        MT = MapTitles()
-        if N1["located"]:
-            MT.title("Raw data · " + RAW_MAP_WORDS.get(kind1, kind_word(kind1)))
-        badge_line(kind1, text1, help1)
-        if default_note:
-            st.caption(f":orange[{default_note[0].upper() + default_note[1:]}.]")
-        IM1 = V1.get("sms_import") or {}
-        if IM1 and V1.get("yield", True) and unknown_point_product(IM1):
-            st.warning(UNKNOWN_POINT_PRODUCT, icon=":material/warning:")
-        if V1.get("yield", True) and from_section_export(D):
-            st.info(OPS_SECTIONS_NOTICE, icon=":material/info:")
-        slot1 = st.container()                   # the strip, drawn once it is known whether the map under it is open
-        if IM1.get("crops_note"):
-            st.warning(IM1["crops_note"][0].upper() + IM1["crops_note"][1:] + ".", icon=":material/warning:")
-        sms_summary_line(V1.get("report"), V1.get("sms_import"))
-        B_ = boundary_of(ss.active)
+        V0 = default_view(D)                                 # SMS's default import of the file
+        if not V0.get("shp") or not os.path.exists(V0["shp"]):
+            V0 = active_view(D)
+        in_use0 = _norm_p(V0.get("shp")) == _norm_p(D.get("shp"))
+        VA = all_view(ss.active, D)                          # every reading (None: a planter or sprayer file)
+        has_all = bool(VA and VA.get("shp") and os.path.exists(VA["shp"]))
+        why_all = (VA or {}).get("why") if not has_all else None
         # the lines over the maps of the imports: the field boundary and step 1's plot boundary (seen before cleaning)
-        rings2, rings2_from, n_plots2, marks2 = plot_shown(ss.active) if V1.get("yield", True) else ([], None, 0, None)
+        rings2, rings2_from, n_plots2, marks2 = plot_shown(ss.active) if V0.get("yield", True) else ([], None, 0, None)
         out2 = (list(B_["outline"]) if B_ else []) + ([] if marks2 else list(rings2))     # the plots: marks2
-        OPX1 = N1["op"]
-        if not N1["located"]:
-            # an import that left no reading (every yield below the min. yield volume, an export without points): no map;
-            # step 1's import settings can change the import
-            st.warning(("The import left no reading with a position" if IM1.get("n_all") else
-                        "This file holds no reading with a position") + ": nothing to map. Change the min. yield volume "
-                       "(or another value) in step 1 (Files, Import settings), or open another file.", icon=":material/warning:")
+        rings_txt = (("The lines: the field boundary and" if B_ else "The lines:")
+                     + f" the {n_plots2:,} polygon(s) of the plot boundary ({rings2_from}, step 1).") if rings2 else ""
+        why_txt = (f"The map of every reading ({ALL_LIMITS_TEXT}) cannot be made: {why_all}." if why_all else "")
+        # the maps of this tab, each with its navy title right before it (0.4.3): every reading, the data the cleaning
+        # starts from, the harvest replay and the map of your edits by hand; numbered Map 1, Map 2 ... once more than
+        # one is drawn, no title where no map follows (MapTitles)
+        MT = MapTitles()
+        if has_all or not (in_use0 and V0.get("yield", True)):
+            V1 = VA if has_all else V0
+            kind1, text1, help1 = all_badge(VA, D) if has_all else step1_badge(V0, D, ss.active)
+            N1 = view_numbers(V1)
+            if N1["located"]:
+                MT.title(ALL_MAP_TITLE if has_all else "Raw data · " + RAW_MAP_WORDS.get(kind1, kind_word(kind1)))
+            badge_line(kind1, text1, help1)
+            if has_all:
+                st.caption("Every reading of the file, for viewing only: SMS's default import with the min. yield "
+                           f"volume at {ALL_MIN_YIELD:,.2f} bu/ac and the max. yield volume at {ALL_MAX_YIELD:,.2f} "
+                           "bu/ac. The cleaning starts from Map 2.", help=ALL_HELP)
+            elif why_txt:
+                st.caption(why_txt)
+            step2_notes(D, V0, default_note)
+            slot1 = st.container()               # the strip, drawn once it is known whether the map under it is open
+            sms_summary_line(V1.get("report"), V1.get("sms_import"))
+            L = all_left(VA, D) if has_all else None
+            mark = ({"rows": L["mask"], "fill": ALL_LEFT_FILL, "line": ALL_LEFT_LINE, "label": ALL_LEFT_LABEL,
+                     "hover": "left out by the import settings of Map 2", "name": f"{ALL_LEFT_NAME} ({ALL_LEFT_HEX})"}
+                    if (L and L["known"] and L["mask"] is not None and L["n"]) else None)
+            key1 = f"raw_{key_of(V1['shp'])}"
+            mb1 = None
+            if not N1["located"]:
+                # no reading to map (every yield below the min. yield volume, an export without points): step 1's import
+                # settings can change the import
+                no_map_warning(V1, kind1)
+            else:
+                dflt_attr = (("Yld_Vol_Dr" if "Yld_Vol_Dr" in N1["df"] else N1["det"].get("yield"))
+                             if V1.get("yield", True) else (N1["op"]["rates"][0] if N1["op"]["rates"] else None))
+                mb1 = map_box(key1, map_folded(ss.active))
+                with mb1:
+                    if mb1.open:
+                        explorer(V1["shp"], key=key1, default=dflt_attr, outline=out2 or None, plots=marks2,
+                                 height=520, extras=False, mark=mark,
+                                 data="all readings (step 2)" if has_all else data_word(kind1),
+                                 col_from=yield_sources(V1, N1["df"].columns))
+            if L is not None:
+                st.caption(all_left_caption(L, (D.get("sms_import") or {}).get("resolved") or {}))
+            if rings_txt and N1["located"]:
+                st.caption(rings_txt)
+            with slot1:                                 # the boxes follow the attribute of the map while it is drawn
+                data_strip(V1, "strip_1", map_key=key1 if (mb1 is not None and mb1.open) else None)
+            step2_details(V1, V0, D, N1["df"])
+            if V0.get("yield", True) and (has_all or import_view_shown(D)):
+                ready_map_view(ss.active, D, V0, VA if has_all else None, outline=out2 or None, plots=marks2, maps=MT,
+                               default_attr=ss.get(f"attr_{key1}"))
         else:
-            dflt_attr = (("Yld_Vol_Dr" if "Yld_Vol_Dr" in N1["df"] else N1["det"].get("yield")) if V1.get("yield", True)
-                         else (OPX1["rates"][0] if OPX1["rates"] else None))
-            mb1 = map_box(f"raw_{key_of(V1['shp'])}", map_folded(ss.active))
-            with mb1:
-                if mb1.open:
-                    explorer(V1["shp"], key=f"raw_{key_of(V1['shp'])}", default=dflt_attr,
-                             outline=out2 or None, plots=marks2, height=520, extras=False,
-                             data=data_word(kind1), col_from=yield_sources(V1, N1["df"].columns))
-            if rings2:
-                st.caption(("The lines: the field boundary and" if B_ else "The lines:")
-                           + f" the {n_plots2:,} polygon(s) of the plot boundary ({rings2_from}, step 1).")
-        with slot1:                                 # the boxes follow the attribute of the map while it is drawn
-            data_strip(V1, "strip_1", map_key=(f"raw_{key_of(V1['shp'])}" if N1["located"] and mb1.open else None))
-        # the details, one compact line each: the header width as logged, the import record, the decoder's report, the
-        # attributes, the first records, the extracted points
-        if V1.get("yield", True):
-            width_audit_box(N1["df"])
-        import_details_box(V1)
-        decoder_report_box(V1, D)
-        explorer_extras(V1["shp"])
-        if V1.get("zip"):
-            download("Extracted points (.zip)", V1["zip"], "application/zip", key=f"dl_ext_{ss.active}",
-                     help="Every decoded reading, before the import as SMS.")
-        import_data_view(ss.active, D, V1, outline=out2 or None, plots=marks2, maps=MT)
+            # one map: the data in use (SMS's default import, or the import in use when the default is not at hand),
+            # every reading not at hand (why_txt says why)
+            def notes():
+                if why_txt:
+                    st.caption(why_txt)
+                step2_notes(D, V0, default_note)
+            ready_map_view(ss.active, D, V0, None, outline=out2 or None, plots=marks2, maps=MT, notes=notes, height=520,
+                           after_map=rings_txt, key_prefix="raw")
+            N0 = view_numbers(V0)
+            if V0.get("yield", True):
+                width_audit_box(N0["df"])
+            decoder_report_box(V0, D)
+            if V0.get("zip"):
+                download("Extracted points (.zip)", V0["zip"], "application/zip", key=f"dl_ext_{ss.active}",
+                         help="Every decoded reading, before the import as SMS.")
         D = ss.datasets[ss.active]
         df0 = read_points(D["shp"], mtime(D["shp"]))            # the import in use: what step 3 cleans
         n_located = located_in(df0)
@@ -12341,7 +13090,7 @@ def step2_raw():
                                 label="Play the harvest · zone map · edit points", edits=IE,
                                 on_edits=(lambda K, _t=ss.active: _on_import_edits(K, _t)) if IE is not None else None,
                                 field_zone=field_zone_map(), on_field_column=set_field_zone_column)
-            without_cleaning_block(ss.active, D, V1, outline=B_["outline"] if B_ else None, maps=MT)
+            without_cleaning_block(ss.active, D, V0, outline=B_["outline"] if B_ else None, maps=MT)
         step_nav(2)
 
 
@@ -13076,7 +13825,8 @@ def step3_cleaning():
                         ol = outline_layer(C["boundary"]["outline"] if C.get("boundary") else None)
                         if ol is not None:
                             lay.append(ol)
-                        deck(lay, pts["lon"].to_numpy(), pts["lat"].to_numpy(), 460, tooltip={"text": "{v}"})
+                        deck(lay, pts["lon"].to_numpy(), pts["lat"].to_numpy(), 460,
+                             tooltip={"text": "{v}", "style": dict(MAP_TIP_STYLE)})   # 0.4.4: the maps' one hover
                     vc = pd.Series(grp).value_counts()
                     # the record's own row names (a cleaning made speed first keeps its names)
                     names = {str(r["filter"])[:2]: str(r.get("name") or "").split(", pass")[0] for r in R["cascade"]}
@@ -13377,17 +14127,19 @@ def factors_word(C: dict, col: str, cols) -> str:
 
 def replay_small_area(C: dict, tag: str):
     """The small area of the cleaning shown, as the replay draws it (replay_view.section's small_area): (flagged zip,
-    polygon file, its time, rule, method, decoded file, interior m), or None before it is measured. 0.3.8: the
+    polygon file, its time, rule, method, decoded file, interior m[, the hand edits of the plots as JSON, 0.4.4]), or
+    None before it is measured. 0.3.8: the
     replay's polygons and shares as the table that leads (grain / ground, with the work's decoded file and the
     interior cut); a small area of 0.3.6 (no method): its cleaned map average."""
     R = C["R"]
     A_ = (ss.get("small_area") or {}).get(tag)
     fz_ = (R.get("files") or {}).get("flagged_zip")
     SR_ = R.get("small_area") or {}
+    ej = sa_edits_json(SR_) if SR_.get("method") else None    # 0.4.4: its hand edits, only when it has some
     return ((fz_, A_["path"], mtime(A_["path"]), A_.get("rule") or sarea.DEFAULT_RULE,
              sarea.method_key(SR_["method"]) if SR_.get("method") else None,
              import_readings_of(tag) if SR_.get("method") else None,
-             float(SR_.get("interior_m") or 0.0))
+             float(SR_.get("interior_m") or 0.0)) + ((ej,) if ej else ())
             if (A_ and SR_ and fz_ and os.path.exists(fz_) and os.path.exists(str(A_.get("path")))) else None)
 
 
@@ -13443,7 +14195,9 @@ def step5_plots():
                                 field_zone=field_zone_map(), on_field_column=set_field_zone_column, small_area=sa)
             st.caption("The replay of the cleaning with the plots in yellow: each reading's share inside a plot and the "
                        "plot's grain / ground. To remove or keep readings by hand, use Edit points in step 4's replay: "
-                       "its Reprocess cleans the file again and measures the plots again.")
+                       "its Reprocess cleans the file again and measures the plots again. For one plot alone, without "
+                       "cleaning again, use the card of a reading on the small area's map above (Remove from this "
+                       "plot, Put back in this plot, Undo): only that plot is measured again.")
         else:
             st.caption("Measure first: the replay of the cleaning with the plots follows here.")
         step_nav(PLOTS_STEP)

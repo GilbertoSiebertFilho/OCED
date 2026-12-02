@@ -153,24 +153,26 @@ def test_an_untouched_flow_gives_the_numbers_of_before(kind, tmp_path, monkeypat
 
 # ------------------------------------------------------------------------------------------------ R1 / R2
 def test_own_settings_leave_step_1_as_it_was(field, tmp_path, monkeypatch):
-    """R1: after Apply (max 150) step 1's strip and its file (path, time) are the default import's; step 2 draws its
-    own strip against step 1, the 'Your settings' line naming the change, its own map; its settings fold; the switch
-    stays off; step 3 starts from step 2; the report names the import as your settings."""
+    """R1: after Apply (max 150) the first strip (every reading) and the default import's file (path, time) are as
+    they were; step 2's Map 2 draws its strip against Map 1 (0.4.4), the 'Your settings' line naming the change, its
+    own map; its settings fold; the switch stays off; step 3 starts from step 2; the report names the import as your
+    settings."""
     at = _app(tmp_path / "ws", monkeypatch)
     _open(at, field["shp"])
     t = at.session_state["active"]
     DF = dict(_D(at)["import_default"])
     shp1, mt1, n1 = DF["shp"], os.path.getmtime(DF["shp"]), _first_metric(at, "Readings").value
-    assert not [m for m in at.metric if m.proto.delta_description == "vs SMS default"]   # nothing applied: one strip
-    assert [c.value for c in at.caption if c.value == "The data is SMS's default import (the map of step 2)."]
+    assert not [m for m in at.metric if m.proto.delta_description == "vs SMS default"]   # Map 2 is SMS's default
+    assert [c.value for c in at.caption
+            if c.value == "The data is SMS's default import (Map 2 of step 2, what the cleaning starts from)."]
     _apply_import(at, max=150.0)
     D = _D(at)
     assert D["import_mode"] == "custom" and D["shp"].endswith("_imported_custom.shp")
     assert D["import_default"]["shp"] == shp1 and os.path.getmtime(shp1) == mt1
     assert _first_metric(at, "Readings").value == n1
     r2 = _last_metric(at, "Readings")
-    assert r2.proto.delta_description == "vs SMS default" and r2.value == f"{D['n']:,}" and D["n"] < int(n1.replace(",", ""))
-    assert {m.label for m in at.metric if m.proto.delta_description == "vs SMS default"} == {
+    assert r2.proto.delta_description == "vs Map 1" and r2.value == f"{D['n']:,}" and D["n"] < int(n1.replace(",", ""))
+    assert {m.label for m in at.metric if m.proto.delta_description == "vs Map 1"} == {
         "Readings", "Area harvested", "Mean dry yield", "Average dry yield (SMS)", "Total dry bu"}   # 0.3.6: the total
     assert any(b.startswith("Your settings") and "Max. yield volume" in b for b in _badge_lines(at))
     assert by_key(at.button_group, "attr_imp_") is not None and by_key(at.button_group, "attr_raw_") is not None
@@ -600,8 +602,10 @@ def _fields(at):
 
 
 def _vs(at, step):
-    # 0.4.0: the strip of the import in use is compared with SMS's default (0.3.x: 'vs step 1'), both in step 2
-    return [m for m in at.metric if m.proto.delta_description == ("vs SMS default" if step == 1 else f"vs step {step}")]
+    # 0.4.4: the strip of the import in use (step 2's Map 2) is compared with Map 1 (every reading), or with SMS's
+    # default when every reading is not at hand (0.4.0: with SMS's default; 0.3.x: 'vs step 1')
+    want = ("vs Map 1", "vs SMS default") if step == 1 else (f"vs step {step}",)
+    return [m for m in at.metric if m.proto.delta_description in want]
 
 
 def test_an_emptied_field_of_step_2_stays_empty(field, tmp_path, monkeypatch):
@@ -1034,7 +1038,8 @@ def test_a_default_that_cannot_be_made_keeps_its_reason_without_a_path(field, tm
     assert ":\\" not in note[0] and ":/" not in note[0], note
     at.run()
     assert not any("could not be made" in c.value for c in at.caption)
-    helps = [m.help or "" for m in step_order(at) if "oced-badge" in m.value]
+    # the import line of the data in use (step 2's Map 2; Map 1, every reading, is read from the readings, still there)
+    helps = [m.help or "" for m in step_order(at) if "oced-badge-custom" in m.value]
     assert "could not be made (RuntimeError: Failed to create file" in helps[0], helps
     assert "no longer on disk" not in helps[0] and ":\\" not in helps[0], helps
 
@@ -2045,17 +2050,17 @@ def test_an_older_decodes_line_and_help_name_what_its_yields_carry():
     ns = _app_defs({"si": si, "older_decode_way": lambda D: way, "default_view": lambda D: D,
                     "decoding_not_sms": lambda s_, r: list((r or {}).get("not_sms") or [])},
                    "older_decode_text", "older_decode_help", "yields_converted", "_tw_dm_text", "older_decode_values",
-                   "import_values_text")
+                   "import_values_text", "_min_num")
     RS = {"product": None, "test_weight_lb_bu": 50.0, "dry_moisture_pct": 13.0, "min_yield": 0.0, "max_yield": None}
     conv = {"older_decode": "product barley", "older": ["its raw data is not at hand"], "report": {},
             "sms_import": {"applied": {"weight_and_moisture": True}, "resolved": RS}}
     kept = {**conv, "report": {"options": {"test_weight_lb_bu": 48.0, "std_moisture_pct": 14.5}},
             "sms_import": {"applied": {"weight_and_moisture": False}, "resolved": RS}}
     assert ns["older_decode_text"](conv, RS) == ("decoded by an older OCED with product barley, the yields converted "
-                                                 "with the product not known (50.00 lb/bu, 13.00 %) · min 0.000 "
+                                                 "with the product not known (50.00 lb/bu, 13.00 %) · min 0.00 "
                                                  "bu/ac, no maximum")
     assert ns["older_decode_text"](kept, RS) == ("decoded by an older OCED with product barley (48.00 lb/bu, 14.50 %) "
-                                                 "· min 0.000 bu/ac, no maximum")
+                                                 "· min 0.00 bu/ac, no maximum")
     assert ns["older_decode_help"](conv) == ("Decoded by an older OCED with product barley (its raw data is not at "
                                              "hand); the import converts its yields with its weight to volume and dry "
                                              "moisture as SMS's default does.")
@@ -2345,7 +2350,7 @@ def test_steps_1_and_2_when_nothing_is_left_and_values_typed_through_none(field,
         # the heading may carry the yield's source after the column name ("computed from ..."): keep the step part
         return [" · " + m.value.split("`Yld_Vol_Dr`")[1].split(" · ", 1)[1] for m in at.markdown
                 if "`Yld_Vol_Dr`" in m.value]
-    assert heads() == [" · SMS default (step 2)"], heads()
+    assert heads() == [" · all readings (step 2)", " · SMS default (step 2)"], heads()     # 0.4.4: Map 1, Map 2
     _set_import(at, min=7.0, max=150.0, sd=2.0)
     by_key(at.button_group, "fi_how_").set_value("none").run()
     assert not at.exception, at.exception
@@ -2357,7 +2362,7 @@ def test_steps_1_and_2_when_nothing_is_left_and_values_typed_through_none(field,
     by_key(at.button, "fi_go_").click().run()
     assert not at.exception, at.exception
     assert _D(at)["sms_import"]["resolved"]["start_delay_s"] == 2.0
-    assert heads() == [" · SMS default (step 2)", " · your settings"], heads()
+    assert heads() == [" · all readings (step 2)", " · your settings"], heads()
     _clean(at)
     assert " · clean (step 3)" in heads(), heads()
 
