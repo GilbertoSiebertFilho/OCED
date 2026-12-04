@@ -58,7 +58,11 @@ detect(roots)
     root (a zip of zipped sets included) is one candidate. Task data without one (a planter, a sprayer, a setup, a
     damaged set) is named in the message (or in a note beside other candidates) with the reason
     (isoxml.explain), instead of being passed over as unknown content; what the ISOXML probe could not read of a
-    readable input is a note too.
+    readable input is a note too. ADAPT exports (adm/Catalog.adm with adm/documents/OperationData-*.adm, as a cloud
+    data manager hands out a converted card) are read by engine/formats/adapt_adm.py: every export under a root (a
+    zip of zipped exports included) is in one candidate, a session held by two exports read once. An export without
+    a harvest session (a planter or sprayer operation, empty operation files, a catalog that cannot be read) is
+    named in the message or a note with the reason (adapt_adm.explain), as ISOXML task data is.
 
 The decoders' contract is engine/formats/common.py. The decoder modules are imported lazily so that a broken
 decoder only disables its own format (recorded in the notes).
@@ -75,9 +79,11 @@ import zlib
 
 from engine.formats import common
 
-DECODERS = ["cnh_cn1", "jd_jdl", "jd_gs3_rcd", "isoxml"]    # module names in engine/formats (FORMAT_ID == module name)
+DECODERS = ["cnh_cn1", "jd_jdl", "jd_gs3_rcd", "isoxml", "adapt_adm"]   # module names in engine/formats (FORMAT_ID ==
+                                                                        # module name)
 # the vendor software's dry-yield convention, the default of each decoder (docs/formats/*.md)
-VENDOR_SHRINK = {"cnh_cn1": "one_sided", "jd_jdl": "one_sided", "jd_gs3_rcd": "one_sided", "isoxml": "one_sided"}
+VENDOR_SHRINK = {"cnh_cn1": "one_sided", "jd_jdl": "one_sided", "jd_gs3_rcd": "one_sided", "isoxml": "one_sided",
+                 "adapt_adm": "one_sided"}
 
 MAX_MEMBERS = 200_000
 MAX_TOTAL_BYTES = 40 * 1024 ** 3          # 40 GB unpacked in one call
@@ -100,7 +106,9 @@ SUPPORTED_TEXT = (
     "- John Deere Gen4 / G5 / X9 display logs: the JD-Data folder with log/*.jdl (one zip per combine is fine);\n"
     "- John Deere GreenStar 3 (2630) card: the RCD/EIC/Documentation folder with the .fdd + .fdl pairs;\n"
     "- ISOXML harvest task data (ISO 11783, e.g. from a Case IH / New Holland display or its telematics portal): the "
-    "TASKDATA folder(s) with TASKDATA.XML and the TLG*.XML / TLG*.BIN time logs (a zip of zipped sets is fine)."
+    "TASKDATA folder(s) with TASKDATA.XML and the TLG*.XML / TLG*.BIN time logs (a zip of zipped sets is fine);\n"
+    "- ADAPT harvest exports (e.g. from John Deere Data Manager): the export folder with adm/Catalog.adm and "
+    "adm/documents/OperationData-*.adm (zipped, or a zip of zipped exports, is fine)."
 )
 
 
@@ -135,7 +143,8 @@ def default_options(format_id: str) -> common.DecodeOptions:
 # ================================================================================================ unpack
 _WIN_BAD = re.compile(r'[<>:"|?*\x00-\x1f]')
 _WIN_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$", re.I)
-RAW_EXTS = (".jdl", ".fdl", ".fdd", ".tso", ".tlo", ".tlh", ".vy1")    # files of a raw monitor dataset (any decoder)
+RAW_EXTS = (".jdl", ".fdl", ".fdd", ".tso", ".tlo", ".tlh", ".vy1", ".adm")   # files of a raw monitor dataset (any
+                                                                               # decoder)
 
 
 def legal_part(part: str) -> str:
@@ -631,25 +640,32 @@ def _exports(root, notes):
     return out
 
 
-def _isoxml(roots) -> tuple[int, int]:
-    """(task data sets, log files) of ISOXML under the roots: every TASKDATA.XML and every TLG*.BIN (ISO 11783-10,
-    the task data of ISOBUS terminals)."""
+def _raw_marks(roots) -> dict:
+    """The files that mark raw task data under the roots, counted in ONE walk for both notes below: "iso" every
+    TASKDATA.XML and "tlg" every TLG*.BIN (ISOXML, ISO 11783-10: the task data of ISOBUS terminals), "adm_roots" the
+    roots holding a Catalog.adm (an ADAPT export; the ADAPT reader is asked again only for those)."""
     sets = logs = 0
+    adm_roots = []
     for r in roots:
         if not os.path.isdir(r):
             continue
+        cat = False
         for _, fn in _walk(r):
             for f in fn:
                 u = f.upper()
                 sets += u == "TASKDATA.XML"
                 logs += u.startswith("TLG") and u.endswith(".BIN")
-    return int(sets), int(logs)
+                cat = cat or u == "CATALOG.ADM"
+        if cat:
+            adm_roots.append(r)
+    return {"iso": int(sets), "tlg": int(logs), "adm_roots": adm_roots}
 
 
-def _isoxml_note(roots) -> str:
+def _isoxml_note(roots, marks: dict | None = None) -> str:
     """What to say about ISOXML task data under the roots that gave no harvest candidate ('' without any): that it
     was found and why no harvest data is read from it (engine/formats/isoxml.explain)."""
-    n_iso, n_tlg = _isoxml(roots)
+    m = marks if marks is not None else _raw_marks(roots)
+    n_iso, n_tlg = m["iso"], m["tlg"]
     if not n_iso:
         return ""
     why = ""
@@ -663,9 +679,29 @@ def _isoxml_note(roots) -> str:
             + (why or "it holds no harvest time log") + ".")
 
 
+def _adapt_note(roots, marks: dict | None = None) -> str:
+    """What to say about ADAPT exports under the roots that gave no harvest candidate ('' without any): that they
+    were found and why no harvest data is read from them (engine/formats/adapt_adm.explain). Only the roots where
+    the walk of _raw_marks saw a Catalog.adm are looked at again (a root without one costs no second walk), and
+    explain() reuses the scan the probe already made of that root (adapt_adm keeps it until a file changes)."""
+    m = marks if marks is not None else _raw_marks(roots)
+    if not m["adm_roots"]:
+        return ""
+    try:
+        mod = decoder("adapt_adm")
+        found = [r for r in m["adm_roots"] if mod.find_exports(r)]
+        if not found:
+            return ""
+        why = next((w for w in (mod.explain(r) for r in found) if w), "")
+    except Exception as e:                  # the reader itself failing is the reason given, never raised
+        why = f"the ADAPT reader failed ({type(e).__name__}: {e})"
+    return ("An ADAPT export was found (adm/Catalog.adm with its documents), but no harvest data is read from it: "
+            + (why or "it holds no harvest session") + ".")
+
+
 # data files that identify a raw dataset (a copy of the same dataset has the same names and sizes)
 _RAW_DATA_EXT = {"jd_jdl": (".jdl",), "jd_gs3_rcd": (".fdl", ".fdd"), "cnh_cn1": None,    # None = every file
-                 "isoxml": (".bin",)}
+                 "isoxml": (".bin",), "adapt_adm": (".adm",)}
 
 
 def _raw_signature(fid, root):
@@ -786,9 +822,14 @@ def detect(roots) -> Candidates:
                              "listed once")
     cands = [c for c in cands if id(c) not in drop]
     msg = ""
-    iso = "" if any(c.get("decoder") == "isoxml" for c in cands) else _isoxml_note(roots)
+    need_iso = not any(c.get("decoder") == "isoxml" for c in cands)
+    need_adm = not any(c.get("decoder") == "adapt_adm" for c in cands)
+    marks = _raw_marks(roots) if (need_iso or need_adm) else None     # one walk for both notes
+    iso = _isoxml_note(roots, marks) if need_iso else ""
+    adm = _adapt_note(roots, marks) if need_adm else ""
+    why = "\n".join(x for x in (iso, adm) if x)
     if not cands:
-        msg = (iso + "\n" if iso else "Nothing usable was recognised in the input.\n") + SUPPORTED_TEXT
-    elif iso:
-        notes.append(iso)
+        msg = (why + "\n" if why else "Nothing usable was recognised in the input.\n") + SUPPORTED_TEXT
+    else:
+        notes.extend(x for x in (iso, adm) if x)
     return Candidates(cands, notes, msg)

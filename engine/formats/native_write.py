@@ -22,7 +22,7 @@ What is offered:
     isoxml_fallback=True and the source's own writer cannot write.
   * a clean file decoded from ISOXML task data (source["format"] "isoxml"): ISOXML is the monitor's own format, so
     the one entry is the ISOXML writer, as the native format. It writes a NEW task data set from the clean readings
-    (one task and one time log per combine, more where needed), not a copy of the display's own set: the reason of
+    (one task and one time log per combine), not a copy of the display's own set: the reason of
     the entry says what is not carried over (ISOXML_NATIVE_NOTE).
 Every writer follows one interface: FORMAT_ID, LABEL, can_write(source) -> (bool, reason), write_clean(source,
 clean_shp, out_dir, *, widths=True, factors=None, new_ids=True, log=print, ...) returning at least {"path", "zip",
@@ -44,7 +44,8 @@ import os
 import re
 
 ISOXML = "isoxml"
-RAW_FORMATS = ("cnh_cn1", "jd_jdl", "jd_gs3_rcd", "isoxml")   # the raw decoders (engine/formats/detect.py DECODERS)
+RAW_FORMATS = ("cnh_cn1", "jd_jdl", "jd_gs3_rcd", "isoxml", "adapt_adm")   # the raw decoders (engine/formats/
+                                                                             # detect.py DECODERS)
 REQUIRED_KEYS = ("path", "zip", "n_kept", "n_removed", "files_changed", "notes", "warnings")
 SMS_CAVEAT = ("not yet tested in SMS: read the written file into a scratch SMS project, with the Processing Settings "
               "of the raw read, and compare its Summary and points with the clean file before using it")
@@ -54,9 +55,10 @@ SMS_CAVEAT = ("not yet tested in SMS: read the written file into a scratch SMS p
 # did not: a decode without it followed an older model of how SMS reads that format
 DECODE_MARKERS = {"cnh_cn1": "sms_summary", "jd_gs3_rcd": "alignment", "jd_jdl": "points", "isoxml": "time_logs"}
 ISOXML_NATIVE_LABEL = "ISOXML TASKDATA (a new task data set of the clean readings)"
-ISOXML_NATIVE_NOTE = ("a new TASKDATA set is written from the clean readings (one task and one time log per combine, "
-                      "more where its readings cannot follow each other in one log; every reading where and when "
-                      "the clean file has it): the display's own set is not copied, so its "
+ISOXML_NATIVE_NOTE = ("a new TASKDATA set is written from the clean readings (one task per combine, its readings in "
+                      "one time log, each one's width carrying its clean area, or in several time logs with the "
+                      "writer's option 'several per combine'; every reading where and when the clean file has it): "
+                      "the display's own set is not copied, so its "
                       "maker's attributes and extra files, its guidance lines, its other devices and its task totals "
                       "are not in it, and the removed readings are left out, not kept as records with the header up")
 OLD_DECODE = ("extracted by an older version of OCED, whose decode of these files is not the current model of how SMS "
@@ -217,12 +219,13 @@ def options(source, isoxml_fallback: bool = False) -> list:
 def write(fmt_id: str, source, clean_shp: str, out_dir: str, *, widths: bool = True, factors: dict | None = None,
           new_ids: bool = True, log=print, isoxml_fallback: bool = False, **advanced) -> dict:
     """Write the clean file in the format fmt_id (an "id" of options(source)) into out_dir. advanced = the writer's
-    own options (cnh_cn1: mode, totals, verify, card_names, registry; isoxml: lead_in, max_sections; ...): those the
-    writer does not take are left out and named in a warning. advanced manual_moisture_pct: the moisture of an import
-    made with Use Manual Moisture: a monitor-format writer keeps the moisture the monitor logged (the Case IH writer
-    matches the clean rows with it on the card's) and its notes say so (manual_moisture_note); the ISOXML writer
-    writes the clean file's moisture. Returns the writer's result plus "format_id", "label",
-    "native" and "sms_tested". Raises ValueError (NativeWriteError or the writer's own) with a plain message."""
+    own options (cnh_cn1: mode, totals, verify, card_names, registry; isoxml: time_logs, lead_in, max_sections;
+    ...): those the writer does not take are left out and named in a warning. advanced manual_moisture_pct: the
+    moisture of an import made with Use Manual Moisture: a monitor-format writer keeps the moisture the monitor
+    logged (the Case IH writer matches the clean rows with it on the card's) and its notes say so
+    (manual_moisture_note); the ISOXML writer writes the clean file's moisture. Returns the writer's result plus
+    "format_id", "label", "native" and "sms_tested". Raises ValueError (NativeWriteError or the writer's own) with a
+    plain message."""
     opts = {o["id"]: o for o in options(source, isoxml_fallback=isoxml_fallback)}
     if fmt_id not in opts:
         raise NativeWriteError(f"{fmt_id!r} is not offered for this clean file (offered: {', '.join(opts)})")

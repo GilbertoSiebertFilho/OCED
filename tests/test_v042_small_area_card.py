@@ -508,6 +508,7 @@ def test_without_the_replays_card_the_map_says_so(adjacent, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("no file")
     monkeypatch.setattr(rpm, "_read", boom)
+    ns["sarea"].read_clear()                        # 0.4.6: the file is not taken from an earlier read
     fn = ns["small_area_map_data"]
     MD = getattr(fn, "__wrapped__", fn)(adjacent["fs"], 0.0, adjacent["poly"], 0.0, "clip", "ground")
     assert MD["card_note"] == "RuntimeError: no file"

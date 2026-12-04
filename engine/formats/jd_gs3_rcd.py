@@ -92,6 +92,11 @@ later and the moisture logged MOISTURE_DELAY_S later (within 0.6 s), and is left
 combine moves slower than MIN_SPEED_MS; the grain of the records no reading takes is lost and the duration is the
 logged interval.
 The .fdl states a vrLatency for each meter; it is reported, not used.
+The harvest replay (0.4.6): motion_records() reads every record of the chosen units, those with the header up
+included, for the animation of the machines only; nothing of the decode reads it. What marks the header up / the
+recording off in these logs: dtHeaderStatus (Off) and the sections' dtRecordingStatus (all Off). The display logs
+about 10 to 12 s more with the header up, then pauses its log until the header goes down: a turn at a headland is
+mostly a pause of the log (only time and distance say where the machine went; the replay draws an estimated path).
 Time basis: UTC (LogTaskRegion timeStamp + ElapsedTime ms); DecodeOptions.tz_offset_h gives local time.
 """
 from __future__ import annotations
@@ -706,6 +711,53 @@ def read_records(root: str, unit_ids=None, log=print) -> tuple[pd.DataFrame, lis
     if len(recs):
         recs = recs.sort_values(["machine_serial", "t_utc"], kind="stable").reset_index(drop=True)
     return recs, blocks, infos
+
+
+def motion_records(root: str, unit_ids=None, log=print) -> dict:
+    """Every record of the chosen units for the harvest replay's machines' motion (engine/replay_motion.py), the
+    records with the header up or every section off included: {machine serial (the readings' Machine): DataFrame},
+    columns t_ms (UTC, ms), lat, lon (the dtiComputedImplement point, the readings' position, without decode's
+    sideways move to the recording sections), heading (deg), header_on (dtHeaderStatus On), sections_on (sections
+    whose dtRecordingStatus is On), recording (header_on and some section on: decode's 'kept' state); and the frame's
+    attrs carry 'axle_to_connection_m' (median of the .fdl's vrNonSteeringAxleToConnectionOffset of its blocks, 0
+    when not given) and 'model' (the .fdl's MachineModel). Records without a position (signal type Unknown, 0 / 0)
+    are left out; a time logged twice keeps its first record.
+
+    It reads only (read_records): decode() never calls it and no reading changes; the records with the header up are
+    kept aside for the animation alone.
+
+    What a GreenStar 3 log holds there (measured on the cards of several combines of one harvest): a record every
+    second while the header is down; when the header goes up (dtHeaderStatus Off, every section Off) the display
+    goes on logging for about 10 to 12 s and then pauses its log until the header goes down again, so most of a
+    turn at a headland has no record: the motion draws that stretch as an estimated path (engine/replay_motion),
+    never as logged."""
+    try:
+        R, blocks, _ = read_records(root, unit_ids, log=lambda s: None)
+    except (OSError, KeyError, FormatError, ET.ParseError, ValueError) as e:
+        log(f"motion: GreenStar 3 records not read ({e})")
+        return {}
+    if not len(R):
+        return {}
+    off = {}
+    for m in blocks:
+        off.setdefault(m["machine_serial"], []).append(m.get("axle_to_connection_m"))
+    out = {}
+    for mach, g in R.groupby("machine_serial", sort=True):
+        lat, lon = g["lat_imp"].to_numpy(float), g["lon_imp"].to_numpy(float)
+        ok = (np.isfinite(lat) & np.isfinite(lon) & ~((np.abs(lat) < 1e-6) & (np.abs(lon) < 1e-6))
+              & (np.abs(lat) <= 90) & (np.abs(lon) <= 180) & (g["signal"].to_numpy() != "dtiSignalTypeUnknown"))
+        hon = g["header_on"].to_numpy(bool)
+        son = g["sections_on"].to_numpy(int)
+        f = pd.DataFrame({"t_ms": g["t_ms"].to_numpy(np.int64)[ok], "lat": lat[ok], "lon": lon[ok],
+                          "heading": g["head_imp"].to_numpy(float)[ok], "header_on": hon[ok], "sections_on": son[ok],
+                          "recording": (hon & (son > 0))[ok]})
+        f = f.sort_values("t_ms", kind="stable").drop_duplicates("t_ms", keep="first").reset_index(drop=True)
+        a = [v for v in off.get(mach, []) if v is not None and np.isfinite(v)]
+        f.attrs["axle_to_connection_m"] = float(np.median(a)) if a else 0.0
+        mods = [m.get("machine_model") for m in blocks if m["machine_serial"] == mach and m.get("machine_model")]
+        f.attrs["model"] = mods[0] if mods else ""
+        out[str(mach)] = f
+    return out
 
 
 # ------------------------------------------------------------------------------------------------- decode

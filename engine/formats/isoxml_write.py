@@ -3,22 +3,28 @@
 
     from engine.formats import isoxml_write
     W = isoxml_write.write_clean(source, "out/T_sms3s_clean.shp", "out/isoxml")   # source may be None
-    W["zip"]        # TASKDATA/TASKDATA.XML, TASKDATA/LINKLIST.XML, TASKDATA/TLGnnnnn.XML + .BIN (one per combine,
-                    # more where its readings cannot follow each other in one log, see below)
-    W["verify"]     # the set read back with read_points(): count and the largest difference of every attribute
+    W["zip"]        # TASKDATA/TASKDATA.XML, TASKDATA/LINKLIST.XML, TASKDATA/TLGnnnnn.XML + .BIN (one per combine)
+    W["verify"]     # the set read back with read_points(): time logs per combine, readings late, per-reading area
+                    # (p99, max), the totals, and the largest difference of every attribute
 
-EXPERIMENTAL, NOT YET TESTED IN SMS: the SMS rules below were measured on an ISOXML set that SMS read (one Case IH
-display, one SMS version); whether SMS reads a set written here as it reads a machine's own is not established until a
-written set has been read into a scratch SMS project and its Summary and points compared with the clean file.
+EXPERIMENTAL, NOT YET TESTED IN SMS AS WRITTEN NOW: the SMS rules below were measured on an ISOXML set that SMS read
+(one Case IH display, one SMS version). The first set this writer wrote (0.4.5, time_logs="several" now) was read into
+a scratch SMS project on 2026-12-02 (SMS's ISO reader; one Case IH 1-Hz file and one GreenStar 3 strip): SMS read
+every point as read_points() reads it back (distance, width, duration, moisture and wet mass the same on every
+point), but it put the time logs of a combine together in one dataset, and its map statistics showed far more area
+and grain than the clean file: within each time log consecutive points were two readings apart, and SMS's map links
+every point to the previous point of its dataset, so the strips were drawn twice. Hence one time log per combine
+(below, the default since 0.4.6); whether SMS's map statistics then equal the clean file is what the next set read
+into SMS must show.
 
 Works for ANY clean point file of OCED (a decoded card, a .jdl, a GreenStar 3 card, an SMS or Operations Center export,
 a KML conversion): it needs only the clean file's own columns (the standard schema of common.py; Time, Duration_s,
 Distance_f, Swth_Wdth_, Moisture__, Yld_Mass_W, Machine), never the raw files. It is not the source's own format: for
 a raw card OCED offers the card's own writer (engine/formats/native_write.py). One device (DVC) per combine and one
-task (TSK) with one binary time log (TLG) per combine, more tasks where needed (below); the device description, the
-data dictionary entities (DDIs) and their units follow an ISOXML set
-that SMS read (a Case IH harvest TASKDATA, ISO 11783-10 version 4: device 'Harvest Data' with a 'Yield Monitor
-Header' and its sections, logged once per second):
+task (TSK) with one binary time log (TLG) per combine (time_logs="several": more where needed); the device
+description, the data dictionary entities (DDIs) and their units follow an ISOXML set that SMS read (a Case IH
+harvest TASKDATA, ISO 11783-10 version 4: device 'Harvest Data' with a 'Yield Monitor Header' and its sections,
+logged once per second):
 
     DDI 0x008D (141) Actual Work State, device element (1 = harvesting, 0 = not)
     DDI 0x00A1.. (161..) Actual Condensed Work State, 2 bits per section (01 on, 00 off, 11 not installed)
@@ -44,41 +50,66 @@ latency (DDI 143) and the device offsets move the point (written 0 here); and a 
 less than 0.9 s is put together with that next one (which keeps its own position and sections), so a reading with
 another record closer than that behind it is lost.
 
-So the writer writes the clean readings as a monitor log, one record per reading at its own time, wherever a reading
-follows the previous one of its combine directly (lead_in="gaps", the default): its time step is its Duration and its
-position step, in SMS's metric, gives its area (step x width in whole sections) within AREA_TOL of the clean area. Only
-where that does not hold - the first reading, a reading after a gap (removed readings, a pass end), a reading whose
-position step is not its distance (Optimize Swath Widths moved it, a narrowed width that whole sections cannot carry) -
-a lead-in record (work state 0, sections off, flow 0) is written before the reading, Distance' behind it along Track,
-so that the step from it is the reading's distance; it sits the reading's Duration before it. No record is written
-closer than MIN_GAP_MS (0.9 s) to a reading, before or after it (SMS would put the two together), so a lead-in needs
-1.8 s or more between two readings of a log. A reading that needs one and follows the previous reading sooner (every
-reading of a run on a 1-s log) is therefore NOT delayed: it is written, at its own Time, in a further time log of
-the same combine (a second task of the same device, named '<field> <combine> (2)', and so on up to TIME_LOGS_MAX),
-where the record before it is far enough; SMS reads every time log on its own, so it shows one dataset per time log
-and the points of a combine lie in turn in as many of them as are needed (two or more) where its position steps are
-not its distances. Every reading then keeps its Time, its Duration, its Distance and its width.
-Only where even that leaves no room (readings closer
-than 0.9 s to each other in more logs than TIME_LOGS_MAX hold apart) a reading is written with a shorter duration
-behind its lead-in (flow raised by the same ratio: the wet mass is kept) or, last, after its Time: both are counted
-(verify "n_late", "max_late_s"; a late reading is a warning of the result, never silent). A reading shorter than
-0.9 s is written with a duration of 0.9 s and its flow lowered by the same ratio. Before every gap of 0.9 s or more
-to the next lead-in and after the last reading of a log a trail-out record (work state 0) closes the reading's own
-interval; no two records of a log are closer than 0.9 s. The result reports the lead-ins (verify:
-"readings_without_lead_in", "lead_ins_in_runs", "time_logs") and the wet mass and area the set would give if a
-reader timed a point to the next record or measured from the previous point. lead_in="always" writes a lead-in
-before every reading (every Distance exact; the readings of a run then lie in turn in two or more logs). Two tasks
-of one device whose times interleave are not something the set SMS read held: how SMS takes them is part of what the
-first written set read into SMS must show (CAVEAT).
+One time log per combine (time_logs="one", the default). Every reading is written at its own Time, as a monitor
+writes it. A reading that follows the previous one of its combine (its Time one Duration, at least MIN_GAP_MS, after
+the previous reading's, within CHAIN_TOL_MS) is a plain monitor record with no lead-in: SMS takes its Duration from
+the previous reading (exact) and its Distance from SMS's step between the two positions, which on real 1-Hz data
+differs from the monitor's distance almost everywhere (by several % on most readings, by half where a 2-s reading
+carries a 1-s distance, by far more where the position jumps). So the reading's WIDTH carries its clean area: width
+= clean area / SMS step (_sms_step_m), in whole sections of a header that is widened for it (the HEADROOM_Q
+quantile of distance / step of the combine's monitor records, 1.00 - HEADROOM_MAX times the clean width, logged as
+the header's Maximum Working Width) and split in the fewest of SECTION_COUNTS sections (up to max_sections) whose
+sections are AREA_P99_GOAL of the width or less for 99 % of those records. Each width is the whole section count
+nearest to the exact one; once the combine's running area error (written - clean) passes RUN_MAX_M2, the next
+readings take the whole section count on the other side of their exact width (where one section is 2 % of their
+area or less; a narrower reading only within AREA_TOL), so the total area and the dry yield of the set are the clean
+file's while every reading's area stays within one section of its own. Positions are the clean file's (the 1e-7
+deg grid); the points sit there because every section's Y offset is measured from the centre of the widest state of
+the log (_section_y_mm). The width SMS shows is then not the clean file's (it is the area's: wider where SMS's step
+is shorter than the distance), the area and the yield are.
+A width outside the header (SMS step 0, a step so much shorter than the distance that the widened header cannot
+carry the area, or so much longer that one section carries more: a jump of the position) is written with the
+nearest width and counted in a warning (verify "widths_out_of_range"); the readings after it bring the area back.
+A lead-in record (work state 0, sections off, flow 0), Distance' behind the reading along Track, is written only
+where a time gap leaves room for one (1.8 s or more: the first reading of the combine, a reading after removed
+readings, a stop, a pass end): the reading then keeps its clean width (whole sections) and the lead-in's position
+gives its area (below); it sits the reading's Duration before it, or closer where the gap is shorter. A reading
+that follows the previous one later than its Duration with no room for a lead-in is a monitor record at its own
+Time (its duration from the previous reading, its flow changed by the same ratio: the wet mass is kept). Only a
+reading closer than 0.9 s to the previous one (sub-second logging) cannot be at its own Time in one log: it is
+written 0.9 s after the previous one, counted (verify "n_late", "max_late_s") and warned, with its grain, area and
+position. A lone one costs a few tenths of a second that the next readings take back; on sub-second logging every
+reading pushes the next ones later, so a combine whose readings would be more than ONE_LOG_LATE_MAX_MS late in one
+log is written as time_logs="several" (below: its readings at their own Time in further time logs) where that is
+less late, and a warning says so (SMS's map statistics then draw its strips twice, as in the test above). Before
+every gap of 0.9 s or more to the next lead-in and after the last reading a trail-out record (work state 0) closes
+the reading's own interval; no two records of the log are closer than 0.9 s.
+A header of more than SMS_READ_SECTIONS sections (the most of the sets SMS has read: condensed work states
+0x00A1-0x00A4) logs condensed work states up to 0x00AE and, above 115 sections, only the sections' Y offsets (a time
+log holds 255 logged values: _logs_x_offsets). A note says so and gives, for that combine, what fewer sections
+(FEWER_SECTIONS: 112, the most whose X and Y offsets are both logged, and 64, within what SMS has read) would cost:
+one section is then a larger part of every reading's area, so the per-reading area is carried less closely (p99,
+readings more than 1 % off) and the running correction, which moves a width by one section only where that is a
+small part of the reading's area, brings the combine's area back on fewer readings (the area left at the end).
+On 1-Hz data the cost is real: on the files checked, the p99 per-reading area about doubled from 224 to 112 sections
+and more than tripled at 64, with several times more readings more than 1 % off, while the totals stayed the clean
+file's within 0.01 %.
 
-Widths are whole sections (N <= 64 equal sections, N chosen so that the full width is whole sections to the mm);
-Distance' = clean area / width in sections, so that the AREA is the clean one and Width and Distance differ by at most
-half a section in opposite directions. The lead-in's position is a 1e-7 deg grid point near Distance', chosen so that
-the combine's running area error (no-lead readings included) returns to 0. Resolutions: position 1e-7 deg (1.1 cm),
-time 1 ms, width the section (<= W / 2N), flow 1 mg/s, moisture 1e-4 %, elevation 1 mm. The per-reading area is then
-within a fraction of a percent of the clean one; on passes running exactly north-south or east-west the grid gives few
-positions near Distance', and a reading shorter than about a centimetre cannot be written: verify reports the
-per-reading area error (p99, max) and a warning counts the readings more than 1 % off.
+time_logs="several" (0.4.5, kept as the writer's option): the readings of a combine are written at their own Time,
+each one as a monitor record where its position step gives its area within AREA_TOL (lead_in="gaps") and behind a
+lead-in record otherwise; a reading that needs a lead-in and follows the previous reading sooner than 1.8 s (every
+reading of a run on a 1-s log) is written in a further time log of the same combine (a second task of the same
+device, named '<field> <combine> (2)', and so on up to TIME_LOGS_MAX) where the record before it is far enough; only
+where even that leaves no room a reading is written with a shorter duration behind its lead-in or, last, after its
+Time (counted). lead_in="always" writes a lead-in before every reading. Every reading then keeps its Time, Duration,
+Distance and width, but SMS's map links the points of each log two readings apart (above).
+
+Widths behind a lead-in are whole sections (time_logs="several": N <= 64 equal sections, N chosen so that the full
+width is whole sections to the mm); Distance' = clean area / width in sections, so that the AREA is the clean one and
+Width and Distance differ by at most half a section in opposite directions. The lead-in's position is a 1e-7 deg grid
+point near Distance', chosen so that the combine's running area error (monitor records included) returns to 0.
+Resolutions: position 1e-7 deg (1.1 cm), time 1 ms, width the section, flow 1 mg/s, moisture 1e-4 %, elevation 1
+mm. verify reports the per-reading area error (p99, max) and a warning counts the readings more than 1 % off.
 
 The key from a clean row to the written record: the row number of the clean file (src_row) with its (Dataset,
 Obj__Id) and Machine, written to <name>_index.csv next to the set with the TLG and the record index of the reading.
@@ -111,24 +142,50 @@ LB_PER_KG = common.LB_PER_KG
 M_PER_FT = 0.3048
 SQFT_PER_AC = common.SQFT_PER_AC
 ML_PER_BU = 35_239.07040               # US bushel
-MAX_SECTIONS = 64                      # condensed work state DDIs 0x00A1-0x00A4, the ones SMS read on the set
+MAX_SECTIONS = 224                     # time_logs="one": the most sections of a header (condensed work state DDIs
+                                       # 0x00A1-0x00AE, 16 sections each; with only their Y offsets logged, 224 is
+                                       # the most a time log's 255 logged values hold)
+SEVERAL_MAX_SECTIONS = 64              # time_logs="several" (0.4.5): DDIs 0x00A1-0x00A4, the ones SMS read on the set
+SMS_READ_SECTIONS = 64                 # the most sections of the sets SMS has read (above: a note says so)
+SECTION_COUNTS = (64, 112, 160, 224)   # time_logs="one": the section counts tried, the fewest that is precise enough
 MIN_SECTIONS = 16
 CHAIN_TOL_MS = 150                     # a reading continues the previous one's clock when within this of its Time
 MIN_GAP_MS = 900                       # SMS puts a record together with the next one when that follows in less than
                                        # 0.9 s (engine/formats/isoxml.py MERGE_S): no record is written closer than
                                        # this to a reading, before or after it
-TIME_LOGS_MAX = 4                      # the most time logs (tasks) the readings of one combine are written in
-AREA_TOL = 0.01                        # lead_in="gaps": a reading is written without a lead-in when the area SMS
-                                       # measures from the previous reading is within this of the clean area (the
-                                       # per-reading precision the 1e-7 deg grid gives a lead-in reading)
+ONE_LOG_LATE_MAX_MS = 2 * MIN_GAP_MS   # time_logs="one": a combine whose readings would be written more than this
+                                       # after their Time in one log (sub-second logging: the 0.9 s spacing makes
+                                       # the lateness grow along the run) is written as time_logs="several" instead,
+                                       # where that is less late
+FEWER_SECTIONS = (112, 64)             # time_logs="one", a header of more than SMS_READ_SECTIONS sections: the notes
+                                       # give the per-reading area these smaller section counts would give (112: the
+                                       # most of SECTION_COUNTS whose X and Y offsets are both logged; 64: the most
+                                       # of the sets SMS has read)
+TIME_LOGS = ("one", "several")         # write_clean(time_logs=...): one time log per combine (default) | 0.4.5's
+TIME_LOGS_MAX = 4                      # time_logs="several": the most time logs (tasks) of one combine
+AREA_TOL = 0.01                        # time_logs="several", lead_in="gaps": a reading is written without a lead-in
+                                       # when the area SMS measures from the previous reading is within this of the
+                                       # clean area (the per-reading precision the 1e-7 deg grid gives a lead-in
+                                       # reading); time_logs="one": the most a reading's area is moved off its clean
+                                       # area to bring the combine's running area error back
+HEADROOM_Q = 0.999                     # time_logs="one": the header is widened to this quantile of (clean distance /
+HEADROOM_MAX = 1.5                     # SMS's step) of the monitor records, at most this many times the clean width
+AREA_P99_GOAL = 0.015                  # time_logs="one": the fewest sections in which one section is this much or
+                                       # less of the width 99 % of the monitor records need
 DATASET_GAP_MS = 60_000                # date-only times: the next dataset of a combine starts this long after the last
 DESIGNATOR_MAX = 32                    # ISO 11783-10 string(32) designators
 NULL_I32 = 0x7FFFFFFF
 SEARCH_UNITS = 2                       # lead-in position search: +-2 units of 1e-7 deg around the ideal point
 RUN_MAX_M2 = 0.5                       # running area error of a combine (m2) above which a farther grid point may help
+                                       # (time_logs="one": a monitor record's width may move within AREA_TOL)
 LEAD_INS = ("gaps", "always")
-CAVEAT = ("experimental, not yet tested in SMS: the set follows the rules measured on an ISOXML set SMS read; read "
-          "it into a scratch SMS project and compare its Summary and points with the clean file before using it")
+CAVEAT = ("experimental, not yet tested in SMS: the set follows the rules measured on ISOXML sets SMS read, but one "
+          "time log per combine, as written now, has not been read into SMS yet, and by default it goes beyond those "
+          "sets (up to 224 sections where SMS has read 64, condensed work states up to 0x00AE where SMS has read "
+          "0x00A1-0x00A4, above 115 sections only the sections' Y offsets logged, a header widened past the clean "
+          "file's so that a reading's width can carry its area); read it into a scratch SMS project and compare its "
+          "Summary, its map statistics (area and yield), the widths it shows and its points with the clean file "
+          "before using it")
 
 DDI = {"work_state": 0x008D, "setpoint_width": 0x0042, "max_width": 0x0046, "mass_flow": 0x0057,
        "moisture": 0x0063, "dry_mass_area": 0x00B5, "vol_area": 0x0053, "dry_mass_time": 0x00B6, "vol_time": 0x0056,
@@ -420,6 +477,39 @@ def _sections(width_mm_full: float, max_sections: int) -> tuple[int, int]:
     return best[1], best[2]
 
 
+LOGGED_BEFORE_SECTIONS = 17            # _tlg_header: the logged values before the sections' offsets, besides the
+                                       # condensed work states (11 per record, COG, SOG, the header's maximum width
+                                       # and the navigation element's X, Y and Z offsets)
+
+
+def _logs_x_offsets(N: int) -> bool:
+    """Whether the time log of a header of N sections logs every section's X offset (0) besides its Y offset, as
+    the sets SMS read do: only when all of them fit in the 255 logged values of a time log (LOGGED_BEFORE_SECTIONS,
+    ceil(N / 16) condensed work states, 2 N offsets), up to 115 sections; above that only the Y offsets (X 0 is the
+    default). _tlg_header and the notes use this one test."""
+    return LOGGED_BEFORE_SECTIONS + (int(N) + 15) // 16 + 2 * int(N) <= 255
+
+
+def _sections_logged(N: int) -> str:
+    """What a header of N sections logs, in words (the notes): its condensed work states and its sections' offsets."""
+    last = DDI["condensed"] + (int(N) + 15) // 16 - 1
+    return (f"condensed work states 0x{DDI['condensed']:04X}-0x{last:04X}, "
+            + ("every section's X and Y offset logged, as in the sets SMS read" if _logs_x_offsets(N) else
+               "only the sections' Y offsets logged, a time log's 255 logged values leaving no room for their X "
+               "offsets"))
+
+
+def _area_cost(P: dict) -> dict:
+    """The per-reading area of a one-log plan P (_plan_one) against the clean one, as verify() reads it back (the
+    readings with grain, the points of the set; the same figures to the last reading on the sets checked): p99 and
+    the readings more than 1 % off; and the combine's running area error left at its end (m2)."""
+    ok = ~_no_grain(P["R"])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rel = np.abs(P["dist_written"] * P["w_sms_m"] / P["area_m2"] - 1.0)[ok]
+    return {"sections": int(P["N"]), "p99_area_rel": float(np.quantile(rel, 0.99)) if len(rel) else 0.0,
+            "n_area_off_1pct": int((rel > 0.01).sum()), "running_area_m2": float(P.get("run_m2", 0.0))}
+
+
 def _sms_step_m(lat1, lon1, lat2, lon2):
     """SMS's distance between two positions (deg): flat earth, 111,120 m per degree, cos of the mean latitude."""
     x = (lon2 - lon1) * SMS_M_PER_DEG * np.cos(np.radians((lat1 + lat2) / 2.0))
@@ -571,6 +661,21 @@ def _plan(R: pd.DataFrame, max_sections: int, notes: list, tw: float, lead_in: s
     blat, blon = base_lat + oa, base_lon + ob
     dl = _sms_step_m(blat / 1e7, blon / 1e7, lat_r, lon_r)
     dist_written = np.where(has_lead, dl, dist_written)
+    return _finish(R, tw, tau=tau, lead_t=lead_t, has_lead=has_lead, trail=trail, in_run=in_run, d_ms=d_ms,
+                   gap_ms=gap_ms, n_late=int(moved), max_late_ms=int(max_move), N=N, ws=ws, k=k, area_m2=area_m2,
+                   dist_m=dist_m, dist_written=dist_written, lat_u=lat_u, lon_u=lon_u, blat=blat, blon=blon, hr=hr)
+
+
+def _finish(R: pd.DataFrame, tw: float, *, tau, lead_t, has_lead, trail, in_run, d_ms, gap_ms, n_late, max_late_ms,
+            N, ws, k, area_m2, dist_m, dist_written, lat_u, lon_u, blat, blon, hr) -> dict:
+    """The record list and the logged values of one time log from its plan (_plan, _plan_one): per reading its
+    lead-in (work state 0) where it has one, the reading (work state 1) and its trail-out (work state 0) where it
+    has one, in time order; the flow of a reading = its wet mass over the time since the record before it."""
+    n = len(R)
+    lat_r, lon_r = lat_u / 1e7, lon_u / 1e7
+    coslat = np.cos(np.radians(lat_r))
+    w_sms_m = k * ws / 1000.0
+    wmm = R.width_ft.to_numpy() * 304.8
     prev_t = np.r_[0, tau[:-1]] if n else np.zeros(0, np.int64)
     d_eff = np.where(has_lead, tau - lead_t, tau - prev_t)
     short = d_eff != d_ms
@@ -614,7 +719,7 @@ def _plan(R: pd.DataFrame, max_sections: int, notes: list, tw: float, lead_in: s
         elev = elev.ffill().bfill()                      # the nearest earlier (else later) elevation of the combine
     elev_mm = np.where(np.isfinite(elev.to_numpy()), np.rint(elev.to_numpy() * 304.8), 0).astype(np.int64)
     return {"R": R, "n": n, "tau": tau, "lead": lead_t, "has_lead": has_lead, "trail": trail, "in_run": in_run,
-            "d_ms": d_ms, "d_eff": d_eff, "short": short, "n_late": int(moved), "max_late_ms": int(max_move),
+            "d_ms": d_ms, "d_eff": d_eff, "short": short, "n_late": int(n_late), "max_late_ms": int(max_late_ms),
             "N": N, "ws": ws, "k": k, "w_sms_m": w_sms_m, "area_m2": area_m2, "dist_m": dist_m,
             "dist_written": dist_written, "lat_u": lat_u, "lon_u": lon_u, "lead_lat_u": blat, "lead_lon_u": blon,
             "rec_kind": kind, "rec_reading": rd, "rec_t": rt, "rec_lat": rlat, "rec_lon": rlon,
@@ -624,6 +729,162 @@ def _plan(R: pd.DataFrame, max_sections: int, notes: list, tw: float, lead_in: s
             "dvola": np.nan_to_num(dvola).astype(np.int64), "moist": np.rint(R.moist.to_numpy() * 1e4).astype(np.int64),
             "width_mm": np.rint(np.nan_to_num(wmm, nan=0.0)).astype(np.int64), "sog": sog, "cog": cog,
             "elev_mm": elev_mm, "no_elev": no_el, "no_elev_filled": no_el if elev.notna().any() else 0}
+
+
+def _one_log_header(full_mm: float, need: np.ndarray, x_m2: np.ndarray, max_sections: int) -> tuple:
+    """time_logs="one": (N sections, section mm, widening) of a combine's header. need = clean distance / SMS step of
+    its monitor records (the width they need over the clean width), x_m2 = their clean area / SMS step (m, the width
+    they need). The header is widened to the HEADROOM_Q quantile of need (1.00 - HEADROOM_MAX), and split in the
+    fewest SECTION_COUNTS (up to max_sections) in which one section is AREA_P99_GOAL of those widths or less for
+    99 % of them (a width is the whole section below or above it), else in max_sections."""
+    ok = np.isfinite(need) & (need > 0)
+    H = float(np.clip(np.quantile(need[ok], HEADROOM_Q), 1.0, HEADROOM_MAX)) if ok.any() else 1.0
+    H = math.ceil(H * 100.0 - 1e-9) / 100.0
+    W = max(float(full_mm), 1.0) * H
+    cands = sorted({c for c in SECTION_COUNTS if MIN_SECTIONS <= c <= max_sections} | {int(max_sections)})
+    best = None
+    for N in cands:
+        ws = max(1, int(math.ceil(W / N)))
+        x = x_m2[np.isfinite(x_m2) & (x_m2 > 0)] * 1000.0 / ws
+        p99 = float(np.quantile(1.0 / np.clip(x, 1.0, None), 0.99)) if len(x) else 0.0     # one section of the area
+        if best is None or p99 < best[0]:
+            best = (p99, N, ws)
+        if p99 <= AREA_P99_GOAL:
+            return N, ws, H
+    return best[1], best[2], H
+
+
+def _plan_one(R: pd.DataFrame, max_sections: int, tw: float) -> dict:
+    """time_logs="one": the record list of the ONE time log of one combine (module docstring). Every reading at its
+    own Time; a reading that follows the previous one (its Time one Duration after the previous reading's) is a
+    monitor record with no lead-in, its width (whole sections of the widened header) carrying the clean area over
+    SMS's step from the previous reading; a lead-in only where a time gap leaves room for one."""
+    R = R.sort_values(["t_ms", "src_row"], kind="stable").reset_index(drop=True)
+    n = len(R)
+    d_ms = np.maximum(1, np.rint(R.dur_s.to_numpy() * 1000.0)).astype(np.int64)
+    clock = R.t_ms.to_numpy(np.int64)
+    gap_ms = np.maximum(d_ms, MIN_GAP_MS)
+    wmm = R.width_ft.to_numpy() * 304.8
+    full = float(np.nanmax(wmm)) if np.isfinite(wmm).any() else 9144.0
+    area_m2 = np.maximum(np.nan_to_num(R.area_ac.to_numpy() * SQFT_PER_AC * M_PER_FT ** 2, nan=0.0), 1e-4)
+    lat_u = np.rint(R.lat.to_numpy() * 1e7).astype(np.int64)
+    lon_u = np.rint(R.lon.to_numpy() * 1e7).astype(np.int64)
+    lat_r, lon_r = lat_u / 1e7, lon_u / 1e7
+    h = R.heading.to_numpy(float)
+    if not np.isfinite(h).all():
+        hh = common.heading_deg(R.lon.to_numpy(), R.lat.to_numpy())
+        h = np.where(np.isfinite(h), h, hh)
+        h = np.where(np.isfinite(h), h, 0.0)
+    hr = np.radians(h)
+    coslat = np.cos(np.radians(lat_r))
+    step_prev = np.r_[np.nan, _sms_step_m(lat_r[:-1], lon_r[:-1], lat_r[1:], lon_r[1:])] if n else np.zeros(0)
+    # ---- 1 times: a monitor record where the reading follows the previous one, a lead-in where a gap has room
+    tau = np.zeros(n, np.int64)
+    lead_t = np.zeros(n, np.int64)
+    has_lead = np.zeros(n, bool)
+    trail = np.zeros(n, bool)
+    in_run = np.zeros(n, bool)
+    late = 0
+    max_late = 0
+    for i in range(n):
+        c = int(clock[i])
+        if i == 0:
+            has_lead[i], lead_t[i], tau[i] = True, c - int(gap_ms[i]), c
+            continue
+        tp = int(tau[i - 1])
+        if abs(tp + int(gap_ms[i]) - c) <= CHAIN_TOL_MS:          # follows the previous reading: a monitor record
+            tau[i] = tp + int(gap_ms[i])
+        elif c - int(gap_ms[i]) >= tp + MIN_GAP_MS:               # a gap with room for a lead-in at its Duration
+            has_lead[i], lead_t[i], tau[i] = True, c - int(gap_ms[i]), c
+        elif c - MIN_GAP_MS >= tp + MIN_GAP_MS:                   # room for a lead-in, closer than its Duration
+            has_lead[i], lead_t[i], tau[i] = True, tp + MIN_GAP_MS, c
+        elif c - tp >= MIN_GAP_MS:                                # no room for a lead-in: a monitor record at its Time
+            tau[i] = c
+        else:                                                     # closer than SMS keeps apart: after its Time
+            tau[i] = tp + MIN_GAP_MS
+        if tau[i] - c > CHAIN_TOL_MS:
+            late += 1
+            max_late = max(max_late, int(tau[i] - c))
+        if has_lead[i]:
+            in_run[i] = abs((c - int(clock[i - 1])) - int(d_ms[i])) <= CHAIN_TOL_MS
+            if tp + int(gap_ms[i - 1]) + MIN_GAP_MS <= lead_t[i]:
+                trail[i - 1] = True                               # the previous reading's own interval is closed
+    if n:
+        trail[n - 1] = True
+    mon = ~has_lead
+    # ---- 2 the header: widened so that the monitor records can carry their clean area, in fine enough sections
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x_m = area_m2 / step_prev                                 # the width (m) a monitor record needs
+        need = x_m / (np.nan_to_num(wmm, nan=0.0) / 1000.0)
+    N, ws, H = _one_log_header(full, need[mon], x_m[mon], int(max_sections))
+    ws_m = ws / 1000.0
+    k_clean = np.clip(np.rint(np.nan_to_num(wmm, nan=0.0) / ws), 1, N).astype(int)
+    dist_m = area_m2 / (k_clean * ws_m)                          # a lead-in reading: the distance its area needs
+    # the lead-in grid point candidates (as _plan): within 2 mm of the best distance, or within AREA_TOL of the
+    # reading's area once the combine's running area error is above RUN_MAX_M2
+    lat_i = lat_r - dist_m * np.cos(hr) / SMS_M_PER_DEG
+    lon_i = lon_r - dist_m * np.sin(hr) / (SMS_M_PER_DEG * coslat)
+    base_lat = np.rint(lat_i * 1e7).astype(np.int64)
+    base_lon = np.rint(lon_i * 1e7).astype(np.int64)
+    offs = [(a, b) for a in range(-SEARCH_UNITS, SEARCH_UNITS + 1) for b in range(-SEARCH_UNITS, SEARCH_UNITS + 1)]
+    li = np.flatnonzero(has_lead)
+    E = np.full((n, len(offs)), np.inf)
+    for j, (a, b) in enumerate(offs):
+        st = _sms_step_m((base_lat[li] + a) / 1e7, (base_lon[li] + b) / 1e7, lat_r[li], lon_r[li])
+        E[li, j] = np.where(st > 0, st - dist_m[li], np.inf)
+    best = np.min(np.abs(E), axis=1)
+    wl = (k_clean * ws_m)[:, None]
+    EA_near = np.where(np.abs(E) <= (best + 0.002)[:, None], E * wl, np.nan)
+    EA_far = np.where(np.abs(E) <= np.maximum(best + 0.002, AREA_TOL * dist_m)[:, None], E * wl, np.nan)
+    # ---- 3 widths and lead-in positions, the combine's running area error (written - clean, m2) brought back
+    # (the lead-ins by their grid point within AREA_TOL, the monitor records by the whole section on the other side
+    # of their exact width)
+    k = k_clean.copy()
+    pick = np.zeros(n, int)
+    capped = np.zeros(n, bool)
+    run = 0.0
+    for i in range(n):
+        if has_lead[i]:
+            row = EA_far[i] if abs(run) > RUN_MAX_M2 else EA_near[i]
+            if np.isfinite(row).any():
+                j = int(np.nanargmin(np.abs(run + row)))
+                pick[i] = j
+                run += row[j]
+            continue
+        s = float(step_prev[i])
+        a = float(area_m2[i])
+        if not s > 0:                                             # no step from the previous reading: no area
+            capped[i] = True
+            run -= a
+            continue
+        x = a / (s * ws_m)
+        kr = int(min(max(round(x), 1), N))
+        e = run + kr * s * ws_m - a
+        if abs(e) > RUN_MAX_M2:                                   # bring the running error back: the other
+            if x >= 1.0 / (2 * AREA_TOL):                         # whole section next to x where one section is
+                lo, hi = max(1, math.floor(x)), min(N, math.ceil(x))     # within twice AREA_TOL, else within AREA_TOL
+            else:
+                lo, hi = max(1, math.ceil(x * (1 - AREA_TOL))), min(N, math.floor(x * (1 + AREA_TOL)))
+            if lo <= hi:
+                kt = int(min(max(round((a - run) / (s * ws_m)), lo), hi))
+                et = run + kt * s * ws_m - a
+                if abs(et) < abs(e):
+                    kr, e = kt, et
+        capped[i] = x > N + 0.5 or x < 0.5
+        k[i] = kr
+        run = e
+    oa = np.array([o[0] for o in offs])[pick]
+    ob = np.array([o[1] for o in offs])[pick]
+    blat, blon = base_lat + oa, base_lon + ob
+    dl = _sms_step_m(blat / 1e7, blon / 1e7, lat_r, lon_r)
+    dist_written = np.where(has_lead, dl, np.nan_to_num(step_prev, nan=0.0))
+    P = _finish(R, tw, tau=tau, lead_t=lead_t, has_lead=has_lead, trail=trail, in_run=in_run, d_ms=d_ms,
+                gap_ms=gap_ms, n_late=late, max_late_ms=max_late, N=N, ws=ws, k=k, area_m2=area_m2, dist_m=dist_m,
+                dist_written=dist_written, lat_u=lat_u, lon_u=lon_u, blat=blat, blon=blon, hr=hr)
+    P.update(widened=H, full_mm=int(round(full)), capped=capped, n_capped=int(capped.sum()),
+             capped_area_m2=float(np.abs(k * ws_m * np.nan_to_num(step_prev, nan=0.0) - area_m2)[capped].sum()),
+             run_m2=float(run), monitor=mon)
+    return P
 
 
 def _condensed(k_on: np.ndarray, N: int) -> np.ndarray:
@@ -685,8 +946,13 @@ def _tlg_header(dets: dict, N: int) -> tuple[str, list]:
     order += [("max_width", DDI["max_width"], hd),
               ("nav_x", DDI["offset_x"], dets["nav"]), ("nav_y", DDI["offset_y"], dets["nav"]),
               ("nav_z", DDI["offset_z"], dets["nav"])]
+    # every section's X (0) and Y offset, as the set SMS read; a header of more sections than that leaves room for
+    # logs only its Y offsets (the reader and SMS place the sections by their Y offsets; X 0 is the default)
+    if len(order) != LOGGED_BEFORE_SECTIONS + (N + 15) // 16:
+        raise IsoxmlWriteError(f"internal: {len(order)} logged values before the sections' offsets")
+    with_x = _logs_x_offsets(len(dets["sections"]))
     for j, sd in enumerate(dets["sections"]):
-        order += [(f"sec{j}_x", DDI["offset_x"], sd), (f"sec{j}_y", DDI["offset_y"], sd)]
+        order += ([(f"sec{j}_x", DDI["offset_x"], sd)] if with_x else []) + [(f"sec{j}_y", DDI["offset_y"], sd)]
     if len(order) > 255:
         raise IsoxmlWriteError(f"{len(order)} logged values: a time log holds at most 255")
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<TIM A="" D="4">', '    <PTN A="" B="" C="" D="1"/>']
@@ -726,7 +992,7 @@ def _tlg_binary(P: dict, order: list, static: dict) -> bytes:
     keys = [k for (k, _, _) in order if k not in FIRST_ONLY and not k.startswith("sec")]
     first_vals = [("max_width", static["max_width"]), ("nav_x", 0), ("nav_y", 0), ("nav_z", 0)]
     for j, y in enumerate(_section_y_mm(N, P["ws"], int(P["k"].max()) if P["n"] else None)):
-        first_vals += [(f"sec{j}_x", 0), (f"sec{j}_y", y)]
+        first_vals += ([(f"sec{j}_x", 0)] if f"sec{j}_x" in idx else []) + [(f"sec{j}_y", y)]
     V = {"work_state": np.where(off, 0, 1),
          "setpoint_width": P["width_mm"][rd],
          "mass_flow": np.where(off, 0, P["flow"][rd]),
@@ -848,18 +1114,36 @@ def _input_root(source) -> str | None:
 
 def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bool = True,
                 factors: dict | None = None, new_ids: bool = True, log=print,
-                max_sections: int = MAX_SECTIONS, lead_in: str = "gaps", out_name: str | None = None) -> dict:
+                max_sections: int = MAX_SECTIONS, lead_in: str = "gaps", time_logs: str | None = None,
+                out_name: str | None = None) -> dict:
     """Write the clean harvest of `clean_shp` as a TASKDATA set in out_dir. Returns {path, zip, n_kept, n_removed,
-    files_changed, notes, warnings, verify, totals, index_csv, machines, sms_tested}. Advanced options: max_sections
-    (the most sections a header is split in, 16-64), lead_in "gaps" (default: a lead-in record only where a reading
-    does not follow the previous one directly) or "always" (before every reading); out_name: the name the set's
-    folder starts with (default <clean file name>_isoxml; _<time stamp> follows with new_ids). See the module
-    docstring. Raises IsoxmlWriteError (a ValueError) with a plain message when it cannot write."""
+    files_changed, notes, warnings, verify, totals, index_csv, machines, sms_tested, time_logs}. Advanced options:
+    time_logs "one" (one time log per combine, every reading at its own Time, a monitor record's width carrying its
+    clean area; the default; a reading closer than 0.9 s to the previous one is written 0.9 s after it, and a combine
+    whose readings one log would put more than ONE_LOG_LATE_MAX_MS late is written as "several" where that is less
+    late, machines[i]["layout"] says so) or "several" (0.4.5: a
+    reading whose position step is not its distance behind a lead-in record, in further time logs of the combine
+    where one log has no room for it; the default when lead_in="always"); max_sections (the most sections a header
+    is split in: 16-224 with "one", which takes the fewest of SECTION_COUNTS that is precise enough, 112 the most
+    whose X and Y offsets are both logged, 64 the most of the sets SMS has read, fewer at a cost in per-reading area
+    that the notes give as machines[i]["fewer_sections"]; at most 64 with "several"); lead_in, with "several" only:
+    "gaps" (default: a lead-in record only where a reading does not follow the previous one directly) or "always"
+    (before every reading); out_name: the name the set's folder starts with (default <clean file name>_isoxml;
+    _<time stamp> follows with new_ids). See the module docstring. Raises IsoxmlWriteError (a ValueError) with a
+    plain message when it cannot write."""
     from engine import run as _run                          # the version only; engine.run imports no writer
+    if time_logs is None:
+        time_logs = "several" if lead_in == "always" else "one"
+    if time_logs not in TIME_LOGS:
+        raise IsoxmlWriteError(f"time_logs must be one of {TIME_LOGS}")
     if lead_in not in LEAD_INS:
         raise IsoxmlWriteError(f"lead_in must be one of {LEAD_INS}")
+    if time_logs == "one" and lead_in != "gaps":
+        raise IsoxmlWriteError("lead_in='always' needs time_logs='several': one time log has no room for a lead-in "
+                               "record between readings that follow each other within 1.8 s")
     if not (MIN_SECTIONS <= int(max_sections) <= MAX_SECTIONS):
-        raise IsoxmlWriteError(f"max_sections must be {MIN_SECTIONS}-{MAX_SECTIONS} (the condensed work states SMS read)")
+        raise IsoxmlWriteError(f"max_sections must be {MIN_SECTIONS}-{MAX_SECTIONS} (the condensed work states a time "
+                               "log can hold)")
     if not clean_shp or not os.path.isfile(clean_shp):
         raise IsoxmlWriteError(f"the clean file {clean_shp!r} is not there")
     out_dir = os.path.abspath(out_dir)
@@ -900,11 +1184,27 @@ def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bo
     n_log = 0
     for m, mach in enumerate(machines):
         Rm = R[R.machine == mach].sort_values(["t_ms", "src_row"], kind="stable").reset_index(drop=True)
-        wmm = Rm.width_ft.to_numpy() * 304.8
-        sec = _sections(float(np.nanmax(wmm)) if np.isfinite(wmm).any() else 9144.0, int(max_sections))
-        lane = _lanes(Rm, sec, lead_in)                  # the time log of every reading (0 for all where one will do)
-        plans = [_plan(Rm[lane == j], int(max_sections), notes, tw, lead_in, sections=sec)
-                 for j in range(int(lane.max()) + 1 if len(lane) else 1)]
+        layout, one_late_ms, fewer = time_logs, 0, []
+
+        def several():
+            wmm = Rm.width_ft.to_numpy() * 304.8
+            s = _sections(float(np.nanmax(wmm)) if np.isfinite(wmm).any() else 9144.0,
+                          min(int(max_sections), SEVERAL_MAX_SECTIONS))
+            lane = _lanes(Rm, s, lead_in)                # the time log of every reading (0 for all where one will do)
+            return [_plan(Rm[lane == j], int(max_sections), notes, tw, lead_in, sections=s)
+                    for j in range(int(lane.max()) + 1 if len(lane) else 1)], s
+        if time_logs == "one":
+            plans = [_plan_one(Rm, int(max_sections), tw)]
+            sec = (plans[0]["N"], plans[0]["ws"])
+            if plans[0]["max_late_ms"] > ONE_LOG_LATE_MAX_MS:  # sub-second logging: one log would be later and later
+                alt, alt_sec = several()
+                if max(p["max_late_ms"] for p in alt) < plans[0]["max_late_ms"]:
+                    layout, one_late_ms, plans, sec = "several", plans[0]["max_late_ms"], alt, alt_sec
+            if layout == "one" and plans[0]["N"] > SMS_READ_SECTIONS:   # what fewer sections would cost
+                fewer = [_area_cost(plans[0])] + [_area_cost(_plan_one(Rm, c, tw)) for c in FEWER_SECTIONS
+                                                  if c < plans[0]["N"]]
+        else:
+            plans, sec = several()
         dxml, dets = _dvc_xml(m, str(mach), plans[0], version)
         dvc_xml.append(dxml)
         hdr, order = _tlg_header(dets, sec[0])
@@ -914,7 +1214,11 @@ def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bo
                  "n_records": 0, "lead_ins": 0, "lead_ins_in_runs": 0, "trail_outs": 0, "sections": int(sec[0]),
                  "section_mm": int(sec[1]), "header_mm": int(sec[0] * sec[1]), "durations_shortened": 0,
                  "max_duration_short_ms": 0, "n_late": 0, "max_late_ms": 0, "readings_in_further_logs": 0,
-                 "no_elevation": 0, "no_elevation_filled": 0, "wet_lb": 0.0, "area_ac": 0.0, "bytes_bin": 0}
+                 "no_elevation": 0, "no_elevation_filled": 0, "wet_lb": 0.0, "area_ac": 0.0, "bytes_bin": 0,
+                 "monitor_records": 0, "header_widened": plans[0].get("widened", 1.0),
+                 "clean_header_mm": plans[0].get("full_mm"), "widths_out_of_range": 0, "width_out_of_range_m2": 0.0,
+                 "running_area_m2": plans[0].get("run_m2"), "layout": layout, "one_log_late_ms": int(one_late_ms),
+                 "fewer_sections": fewer}
         for j, P in enumerate(plans):
             static_m = dict(static, max_width=int(P["N"] * P["ws"]))
             tlg = f"TLG{tlg0 + n_log:05d}"
@@ -968,7 +1272,10 @@ def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bo
                            ("n_late", P["n_late"]), ("readings_in_further_logs", int(P["n"]) if j else 0),
                            ("no_elevation", P["no_elev"]), ("no_elevation_filled", P["no_elev_filled"]),
                            ("wet_lb", tot["wet_kg"] * LB_PER_KG),
-                           ("area_ac", tot["area_m2"] / (SQFT_PER_AC * M_PER_FT ** 2)), ("bytes_bin", len(binb))):
+                           ("area_ac", tot["area_m2"] / (SQFT_PER_AC * M_PER_FT ** 2)), ("bytes_bin", len(binb)),
+                           ("monitor_records", int(P["n"] - P["has_lead"].sum())),
+                           ("widths_out_of_range", int(P.get("n_capped", 0))),
+                           ("width_out_of_range_m2", float(P.get("capped_area_m2", 0.0)))):
                 rep_m[key] += v
             rep_m["max_duration_short_ms"] = max(rep_m["max_duration_short_ms"],
                                                  int(np.abs(P["d_ms"] - P["d_eff"]).max()) if P["n"] else 0)
@@ -1022,10 +1329,8 @@ def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bo
     V["readings_without_lead_in"] = int(sum(r["n_readings"] - r["lead_ins"] for r in mrep))
     V["lead_ins_in_runs"] = int(sum(r["lead_ins_in_runs"] for r in mrep))
     V["time_logs"] = int(sum(r["time_logs"] for r in mrep))
-    # how far after its Time a reading is written (0 unless no time log had room for it at its Time)
-    late = (I.t_written_ms - I.t_clean_ms).to_numpy(np.int64)
-    V["n_late"] = int((late > CHAIN_TOL_MS).sum())
-    V["max_late_s"] = float(max(int(late.max()), 0)) / 1000.0 if len(late) else 0.0
+    V["monitor_records"] = int(sum(r["monitor_records"] for r in mrep))
+    V["widths_out_of_range"] = int(sum(r["widths_out_of_range"] for r in mrep))
     # the readings with no grain are written but are not points when the set is read: the totals of the points read
     # back are compared with those of the readings with grain
     nog = _no_grain(R)
@@ -1039,23 +1344,84 @@ def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bo
     n_src = (source or {}).get("n_readings")
     short = sum(r["durations_shortened"] for r in mrep)
     lead_n = sum(r["lead_ins"] for r in mrep)
-    notes.append(f"lead_in={lead_in!r}: {V['readings_without_lead_in']:,} of {len(R):,} readings written as monitor "
-                 f"records (the step from the previous reading), {lead_n:,} after a lead-in record, "
-                 f"{sum(r['trail_outs'] for r in mrep):,} trail-out records; every reading at its own Time"
-                 + ("" if not V["n_late"] else f" but {V['n_late']:,} (below)"))
-    for r in mrep:
-        if r["time_logs"] > 1:
-            notes.append(f"{r['machine']}: written in {r['time_logs']} time logs ({', '.join(r['tlgs'])}; tasks "
-                         f"'... (2)' and so on), {r['readings_in_further_logs']:,} of its {r['n_readings']:,} readings "
-                         "in the further ones: a reading whose position step from the previous one is not its "
-                         f"distance needs a lead-in record, SMS puts records closer than {MIN_GAP_MS / 1000:g} s "
-                         "together, so it is written at its own Time in another time log of the same combine "
-                         "instead of later in the same one. SMS shows one dataset per time log")
-        if r["n_late"]:
-            warns.append(f"{r['n_late']:,} readings of {r['machine']} are written up to {r['max_late_ms'] / 1000:.1f} "
-                         f"s after their Time: they follow each other closer than {MIN_GAP_MS / 1000:g} s, the least "
-                         f"SMS keeps apart, in more places than {TIME_LOGS_MAX} time logs can take (their grain, "
-                         "area and position are kept)")
+    if time_logs == "one":
+        apart = [r["machine"] for r in mrep if r["layout"] != "one"]
+        notes.append(f"one time log per combine: {V['monitor_records']:,} of {len(R):,} readings written as monitor "
+                     "records, one after the other at their own Time, each one's width (whole sections) carrying its "
+                     "clean area over SMS's step from the previous reading; "
+                     f"{lead_n:,} after a lead-in record where a time gap leaves room for one (the first reading, "
+                     f"after removed readings, a stop or a pass end), {sum(r['trail_outs'] for r in mrep):,} "
+                     "trail-out records; every reading at its own Time"
+                     + ("" if not V["n_late"] else f" but {V['n_late']:,} (below)")
+                     + ("" if not apart else f"; {', '.join(apart)} in several time logs (below)"))
+        for r in mrep:
+            if r["layout"] != "one":
+                warns.append(f"{r['machine']} logs its readings closer than {MIN_GAP_MS / 1000:g} s apart "
+                             f"(sub-second logging): one time log would write them up to "
+                             f"{r['one_log_late_ms'] / 1000:,.1f} s after their Time (SMS puts records closer than "
+                             f"{MIN_GAP_MS / 1000:g} s together, so every such reading pushes the next ones later), so "
+                             f"it is written in {r['time_logs']} time logs as with the writer's option "
+                             "time_logs='several' (each reading at its own Time"
+                             + ("" if not r["n_late"] else f" but {r['n_late']:,}, up to "
+                                f"{r['max_late_ms'] / 1000:,.1f} s late")
+                             + "). SMS reads every point of it as the clean file has it, but it puts the logs of a "
+                             "combine in one dataset, and in the test of 2026-12-02 its map statistics then drew "
+                             "the strips twice: check this combine's area there against the clean file")
+                continue
+            notes.append(f"{r['machine']}: header written {r['header_widened']:.2f} times its clean width "
+                         f"({r['clean_header_mm'] / 304.8:,.2f} ft -> {r['header_mm'] / 304.8:,.2f} ft) in "
+                         f"{r['sections']} sections of {r['section_mm']} mm, so that a monitor record whose SMS step "
+                         "is shorter than its distance can carry its area; its widths read back are not the clean "
+                         "file's, its areas are")
+            if r["sections"] > SMS_READ_SECTIONS:
+                cost = r["fewer_sections"]
+                alt = "; ".join(f"{c['sections']} sections ({_sections_logged(c['sections'])}): p99 "
+                                f"{100 * c['p99_area_rel']:.2f} %, {c['n_area_off_1pct']:,} readings more than 1 % "
+                                f"off, {abs(c['running_area_m2']):,.2f} m2 of area not brought back"
+                                for c in cost[1:])
+                notes.append(f"{r['machine']}: {r['sections']} sections, more than the {SMS_READ_SECTIONS} of the "
+                             f"sets SMS has read ({_sections_logged(r['sections'])}; as written, per-reading area "
+                             f"p99 {100 * cost[0]['p99_area_rel']:.2f} %, {cost[0]['n_area_off_1pct']:,} readings "
+                             "more than 1 % off). If SMS reads the widths of this set wrong, write it with fewer "
+                             "sections (the writer's 'sections per header'), at a cost in per-reading area: one "
+                             "section is then a larger part of every reading's area, so a width carries it less "
+                             "closely, and the running correction, which moves a reading's width by one section only "
+                             "where that is a small part of its area (2 %, 1 % below 50 sections), brings the "
+                             "combine's area back on fewer readings" + (f". This combine with {alt}" if alt else ""))
+            if r["widths_out_of_range"]:
+                warns.append(f"{r['widths_out_of_range']:,} readings of {r['machine']} need a width outside its "
+                             "header: their SMS step from the previous reading is 0, or so much shorter than their "
+                             "distance that the widened header cannot carry their area, or so much longer that one "
+                             "section carries more (a jump of the position). Written with the nearest width, "
+                             f"{r['width_out_of_range_m2'] / 4046.8564224:,.4f} ac off in all, which the readings "
+                             "after them bring back, each by one section at most")
+            if r["n_late"]:
+                warns.append(f"{r['n_late']:,} readings of {r['machine']} are written up to "
+                             f"{r['max_late_ms'] / 1000:.1f} s after their Time: they follow each other closer than "
+                             f"{MIN_GAP_MS / 1000:g} s, the least SMS keeps apart, which one time log cannot hold "
+                             "(their grain, area and position are kept; a combine whose readings would be more than "
+                             f"{ONE_LOG_LATE_MAX_MS / 1000:g} s late is written in several time logs instead, and the "
+                             "writer's option time_logs='several' writes every combine so)")
+    else:
+        notes.append(f"time_logs='several', lead_in={lead_in!r}: {V['readings_without_lead_in']:,} of {len(R):,} "
+                     "readings written as monitor records (the step from the previous reading), "
+                     f"{lead_n:,} after a lead-in record, {sum(r['trail_outs'] for r in mrep):,} trail-out records; "
+                     "every reading at its own Time" + ("" if not V["n_late"] else f" but {V['n_late']:,} (below)"))
+        for r in mrep:
+            if r["time_logs"] > 1:
+                notes.append(f"{r['machine']}: written in {r['time_logs']} time logs ({', '.join(r['tlgs'])}; tasks "
+                             f"'... (2)' and so on), {r['readings_in_further_logs']:,} of its {r['n_readings']:,} "
+                             "readings in the further ones: a reading whose position step from the previous one is not "
+                             f"its distance needs a lead-in record, SMS puts records closer than {MIN_GAP_MS / 1000:g} "
+                             "s together, so it is written at its own Time in another time log of the same combine "
+                             "instead of later in the same one. SMS reads every time log, and in the test of "
+                             "2026-12-02 put the logs of a combine in one dataset whose map statistics doubled the "
+                             "strips (consecutive points of a log two readings apart)")
+            if r["n_late"]:
+                warns.append(f"{r['n_late']:,} readings of {r['machine']} are written up to "
+                             f"{r['max_late_ms'] / 1000:.1f} s after their Time: they follow each other closer than "
+                             f"{MIN_GAP_MS / 1000:g} s, the least SMS keeps apart, in more places than {TIME_LOGS_MAX} "
+                             "time logs can take (their grain, area and position are kept)")
     if short:
         notes.append(f"{short:,} readings are written with another duration than the clean file's (largest "
                      f"difference {max(r['max_duration_short_ms'] for r in mrep)} ms; their flow is changed by the "
@@ -1066,16 +1432,30 @@ def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bo
                  f"{100 * V['max_area_rel']:.2f} %; total {100 * V['total_area_rel']:+.5f} %")
     rel = V["total_area_rel_points"]
     grain = " of its readings with grain" if V["n_no_grain"] else ""
-    if np.isfinite(rel) and abs(rel) > 0.001 and lead_in != "always":
+    if np.isfinite(rel) and abs(rel) > 0.001 and time_logs == "one":
+        warns.append(f"the total area of the points read back differs from the clean file's{grain} by {100 * rel:+.2f} "
+                     "%: readings whose width could not carry their area (above) left more than the readings after "
+                     "them could bring back"
+                     + ("" if not any(r["layout"] != "one" for r in mrep) else
+                        ", or, in a combine written in several time logs (above), readings written as monitor "
+                        "records took SMS's step between positions as their distance"))
+    elif np.isfinite(rel) and abs(rel) > 0.001 and lead_in != "always":
         warns.append(f"the total area of the points read back differs from the clean file's{grain} by {100 * rel:+.2f} "
                      "%: the readings written as monitor records take SMS's step between positions as their distance "
                      "(lead-in records before every reading keep the total exact, but every Duration then rests on "
-                     "the previous-record rule: the writer's option lead_in='always', in the app 'ISOXML: lead-in "
-                     "records' of the writers' advanced options)")
+                     "the previous-record rule: the writer's option lead_in='always', in the app the choice 'several "
+                     "per combine, a lead-in record before every reading' of 'ISOXML: time logs' in the writers' "
+                     "advanced options)")
     elif np.isfinite(rel) and abs(rel) > 0.001:
         warns.append(f"the total area of the points read back differs from the clean file's{grain} by {100 * rel:+.2f} "
                      "%, with a lead-in record before every reading")
-    if V.get("n_area_off_1pct"):
+    if V.get("n_area_off_1pct") and time_logs == "one":
+        warns.append(f"{V['n_area_off_1pct']:,} of {len(R):,} readings have a written area more than 1 % off the "
+                     f"clean one (p99 {100 * V['p99_area_rel']:.2f} %, largest {100 * V['max_area_rel']:.1f} %): a "
+                     "monitor record's width is whole sections, so a narrow reading (few sections) or one whose SMS "
+                     "step is much longer than its distance cannot carry its area more closely, and a reading with "
+                     "no step from the previous one has none (above)")
+    elif V.get("n_area_off_1pct"):
         warns.append(f"{V['n_area_off_1pct']:,} of {len(R):,} readings have a written area more than 1 % off the "
                      f"clean one (p99 {100 * V['p99_area_rel']:.2f} %, largest {100 * V['max_area_rel']:.1f} %): the "
                      "1e-7 deg position grid (about 1.1 cm) leaves few lead-in positions near the wanted distance on "
@@ -1092,6 +1472,7 @@ def write_clean(source: dict | None, clean_shp: str, out_dir: str, *, widths: bo
             "n_removed": (int(n_src) - int(len(R))) if n_src else None,
             "files_changed": files, "notes": notes, "warnings": warns, "verify": V, "machines": mrep,
             "index_csv": index_csv, "test_weight_lb_bu": tw, "std_moisture_pct": ms, "lead_in": lead_in,
+            "time_logs": time_logs,
             "sms_tested": False,
             "totals": {"n": int(len(R)), "wet_lb": float(R.wet_lb.sum()), "area_ac": float(R.area_ac.sum()),
                        "dry_bu": float(R.dry_lb.sum() / tw)}}
@@ -1142,13 +1523,21 @@ def read_points(taskdata_dir: str) -> pd.DataFrame:
 
 
 def verify(taskdata_dir: str, R: pd.DataFrame, index: pd.DataFrame) -> dict:
-    """Read the written set back (read_points) and compare every point with the reading it was written from; also
-    the totals the set would give under the conventions not established (Duration to the next record, Distance from
-    the previous point)."""
+    """Read the written set back (read_points) and compare every point with the reading it was written from: the
+    time logs of every combine (time_logs_per_combine), the readings written after their Time (n_late, more than
+    CHAIN_TOL_MS; max_late_s), the largest difference of position, duration, width, moisture and wet mass, the
+    per-reading area (p99_area_rel, max_area_rel, n_area_off_1pct) and the totals (totals_read, totals_meant,
+    total_area_rel, total_wet_rel); also the totals the set would give under the conventions not established
+    (Duration to the next record, Distance from the previous point: the link SMS's map draws from point to point)."""
     P = read_points(taskdata_dir)
     J = index.merge(P, on=["TLG", "record"], how="left", suffixes=("", "_r"))
     Rr = R.set_index("src_row").loc[J.src_row.to_numpy()]
     out = {"n_points": int(len(P)), "n_matched": int(J.flow_lbs.notna().sum())}
+    out["time_logs_per_combine"] = {str(k): int(v)
+                                    for k, v in index.groupby("Machine", sort=False).TLG.nunique().items()}
+    late = (index.t_written_ms - index.t_clean_ms).to_numpy(np.int64)
+    out["n_late"] = int((late > CHAIN_TOL_MS).sum())
+    out["max_late_s"] = float(max(int(late.max()), 0)) / 1000.0 if len(late) else 0.0
 
     def mx(a, b):
         d = np.abs(np.asarray(a, float) - np.asarray(b, float))

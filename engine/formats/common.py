@@ -57,9 +57,10 @@ STANDARD_NAMES = [c[0] for c in STANDARD_COLUMNS]
 OPTIONAL_COLUMNS = [
     ("Y_Offset_f", "float", "ft", "lateral offset of the centre of the active sections from the point, + = right of "
      "travel (John Deere Gen4 SMS points: SMS's Optimize Swath Widths moves every reading by it)"),
+    ("Operator", "str", "", "the operator the monitor names for the reading's session (ADAPT exports)"),
 ]
 OPTIONAL_NAMES = [c[0] for c in OPTIONAL_COLUMNS]
-STR_WIDTH = {"Field": 64, "Dataset": 64, "Product": 40, "Time": 24, "Machine": 40, "Src_Fmt": 16}
+STR_WIDTH = {"Field": 64, "Dataset": 64, "Product": 40, "Time": 24, "Machine": 40, "Src_Fmt": 16, "Operator": 40}
 DECODE_REPORT_KEYS = [
     "format", "label", "units", "n_records_read", "n_readings", "pre_step",  # pre_step: {reason: n dropped} before output
     "machines",        # [{machine, n_readings, wet_lb, area_ac, bu_wet, mean_bu_ac_dry, moisture_mean}]

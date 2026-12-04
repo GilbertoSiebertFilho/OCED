@@ -15,12 +15,19 @@ percentile, centred on the mean of the clean map), the plots' outlines and the b
 bars its light blue. A name that would overlap another one already drawn, or not fit its plot at the map's scale, is
 left out of a map (with many plots the table and the bars name every plot). Nothing here changes what the small area
 measures: the figures are drawn from measure_all's result after the CSV and the zips are written.
+
+0.4.6: a figure whose inputs are the ones it was drawn from by this process, and whose file is still the one written
+then (its SHA-256), is kept as it is instead of being drawn again (a hand edit in one plot changes neither the clean
+map, nor the parts inside the plots, nor the bars of the other plots' figures). Drawing is deterministic, so the file
+is the one a new drawing would write, byte for byte (a test compares them).
 """
 from __future__ import annotations
 
 import glob
+import hashlib
 import math
 import os
+import threading
 
 import numpy as np
 
@@ -33,6 +40,80 @@ NAME_FIT = 1.15                      # a name's box at most this many times its 
 NAME_MAX_CHARS = 28                  # a longer name is cut with an ellipsis under its bar (the table has it whole)
 CHAR_IN = 0.06                       # in, the width of one character of the 7 pt names under the bars (an estimate)
 REMOVED_EDGE = {"removed": "#F5A623", "hand": "#AB47BC", "left_out": "#009CDE"}   # as the app's map
+
+
+# 0.4.6: the figures drawn by this process: {file: (the signature of its inputs, the SHA-256 of the file written, what
+# write_figures' info took from the drawing)}, the latest DRAWN_MAX
+DRAWN_MAX = 64
+_DRAWN: dict = {}
+_DRAWN_LOCK = threading.Lock()
+
+
+def _upd(h, x):
+    """Feeds x (arrays, numbers, text, bytes, lists and tuples of them) into the hash h, with its type and shape."""
+    if isinstance(x, np.ndarray):
+        if x.dtype == object:
+            _upd(h, [str(v) for v in x.tolist()])
+        else:
+            h.update(f"a{x.dtype.str}{x.shape}".encode())
+            h.update(np.ascontiguousarray(x).tobytes())
+    elif isinstance(x, (list, tuple)):
+        h.update(f"l{len(x)}[".encode())
+        for v in x:
+            _upd(h, v)
+        h.update(b"]")
+    elif isinstance(x, bytes):
+        h.update(b"b%d:" % len(x) + x)
+    else:
+        h.update(f"{type(x).__name__}:{x!r};".encode())
+
+
+def _sig(*parts) -> str:
+    """The signature of a figure's inputs (_upd)."""
+    h = hashlib.sha256()
+    _upd(h, list(parts))
+    return h.hexdigest()
+
+
+def _file_sha(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _key(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _kept(path: str, sig: str):
+    """What the drawing of the figure at path gave (a value, or True) when this process drew it from inputs of the
+    same signature and the file is still the one it wrote; else None (it is drawn)."""
+    with _DRAWN_LOCK:
+        E = _DRAWN.get(_key(path))
+    if not E or E[0] != sig or not os.path.isfile(path):
+        return None
+    try:
+        return E[2] if _file_sha(path) == E[1] else None
+    except OSError:
+        return None
+
+
+def _drawn(path: str, sig: str, got=True):
+    """The figure at path was just drawn from inputs of signature sig (and gave `got`)."""
+    try:
+        sha = _file_sha(path)
+    except OSError:
+        return
+    with _DRAWN_LOCK:
+        _DRAWN.pop(_key(path), None)
+        _DRAWN[_key(path)] = (sig, sha, got)
+        while len(_DRAWN) > DRAWN_MAX:
+            _DRAWN.pop(next(iter(_DRAWN)))
+
+
+def drawn_clear():
+    """Forgets the figures drawn (every figure is drawn again)."""
+    with _DRAWN_LOCK:
+        _DRAWN.clear()
 
 
 def figure_paths(out_dir: str, tag: str) -> list:
@@ -186,7 +267,7 @@ def write_figures(fl, M: dict, out_dir: str, tag: str, cols: dict | None = None)
     from engine.clean import small_area as sa
     from engine.clean import yield_clean as yc
 
-    remove_figures(out_dir, tag)
+    old = set(figure_paths(out_dir, tag))               # 0.4.6: those not written (or kept) now are removed at the end
     yc._style(plt)
     cmap = matplotlib.colormaps[yc.YIELD_CMAP]
     crs = M["crs"]
@@ -203,6 +284,7 @@ def write_figures(fl, M: dict, out_dir: str, tag: str, cols: dict | None = None)
     geoms = list(M["geoms"])
     gb = [g.bounds for g in geoms if g is not None and not g.is_empty]
     if not len(kx) and not gb:
+        remove_figures(out_dir, tag)
         return {}, {}
     x0 = float(np.nanmin(np.r_[kx, [b[0] for b in gb]]))
     y0 = float(np.nanmin(np.r_[ky, [b[1] for b in gb]]))
@@ -211,19 +293,26 @@ def write_figures(fl, M: dict, out_dir: str, tag: str, cols: dict | None = None)
                        "lo": float(norm.vmin), "hi": float(norm.vmax)}
     base = os.path.join(out_dir, tag + FIG_PREFIX)
 
+    gw = [shapely.to_wkb(g) if g is not None else b"" for g in geoms]
     # ---- 1. the clean map with the plots
-    ex = np.r_[kx - x0, [b[0] - x0 for b in gb], [b[2] - x0 for b in gb]]
-    ey = np.r_[ky - y0, [b[1] - y0 for b in gb], [b[3] - y0 for b in gb]]
-    fig, ax, cax = _map_fig(ex, ey)
-    mp = yc._strips(ax, q - np.array([x0, y0]), kx - x0, ky - y0, kv, cmap, norm=norm)
-    if mp is None:
-        mp = matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap)
-    _finish_map(ax, cax, mp, ex, ey, pad=12.0)
-    ax.set_title(f"The clean map ({len(kv):,} readings) and the {len(names):,} plots", loc="left")
-    info["names_map"] = _draw_plots(ax, fig, names, geoms, x0, y0)
     files["map"] = base + "map.png"
-    fig.savefig(files["map"], dpi=150, bbox_inches="tight")
-    plt.close(fig)
+    sg = _sig("map", kx, ky, kv, np.asarray(q, float), names, gw, x0, y0)
+    got = _kept(files["map"], sg)
+    if got is not None:
+        info["names_map"] = got
+    else:
+        ex = np.r_[kx - x0, [b[0] - x0 for b in gb], [b[2] - x0 for b in gb]]
+        ey = np.r_[ky - y0, [b[1] - y0 for b in gb], [b[3] - y0 for b in gb]]
+        fig, ax, cax = _map_fig(ex, ey)
+        mp = yc._strips(ax, q - np.array([x0, y0]), kx - x0, ky - y0, kv, cmap, norm=norm)
+        if mp is None:
+            mp = matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap)
+        _finish_map(ax, cax, mp, ex, ey, pad=12.0)
+        ax.set_title(f"The clean map ({len(kv):,} readings) and the {len(names):,} plots", loc="left")
+        info["names_map"] = _draw_plots(ax, fig, names, geoms, x0, y0)
+        fig.savefig(files["map"], dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        _drawn(files["map"], sg, info["names_map"])
 
     # ---- 2. the readings inside the plots (grain / ground's parts)
     polys, vals, edges = [], [], []
@@ -247,7 +336,13 @@ def write_figures(fl, M: dict, out_dir: str, tag: str, cols: dict | None = None)
     info.update(n_parts=len(polys), n_removed=cnt["removed"], n_hand=cnt["hand"], n_left_out=cnt["left_out"])
     gx = np.r_[[b[0] - x0 for b in gb], [b[2] - x0 for b in gb]]
     gy = np.r_[[b[1] - y0 for b in gb], [b[3] - y0 for b in gb]]
-    if len(gx):
+    sg = _sig("inside", polys, np.asarray(vals, float), edges, names, gw, x0, y0, float(norm.vmin),
+              float(norm.vcenter), float(norm.vmax))
+    got = _kept(base + "inside.png", sg) if len(gx) else None
+    if got is not None:
+        files["inside"] = base + "inside.png"
+        info["names_inside"] = got
+    elif len(gx):
         fig, ax, cax = _map_fig(gx, gy)
         mp = matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap)
         if polys:
@@ -270,6 +365,7 @@ def write_figures(fl, M: dict, out_dir: str, tag: str, cols: dict | None = None)
         files["inside"] = base + "inside.png"
         fig.savefig(files["inside"], dpi=150, bbox_inches="tight")
         plt.close(fig)
+        _drawn(files["inside"], sg, info["names_inside"])
 
     # ---- 3. the yield of every plot with the spread inside it
     Y, LO, HI = [], [], []
@@ -289,6 +385,12 @@ def write_figures(fl, M: dict, out_dir: str, tag: str, cols: dict | None = None)
     ticks = [n if len(n) <= NAME_MAX_CHARS else n[:NAME_MAX_CHARS - 1] + "…" for n in names]
     long_names = max((len(n) for n in ticks), default=1)
     for k, frows in enumerate(figs, start=1):
+        flat = [i for r in frows for i in r]
+        sg = _sig("bars", k, frows, Y[flat], LO[flat], HI[flat], [ticks[i] for i in flat], top, long_names,
+                  len(rows), len(figs), len(names))
+        if _kept(base + f"bars_{k}.png", sg) is not None:
+            files[f"bars_{k}"] = base + f"bars_{k}.png"
+            continue
         # the names under the bars: across when the longest fits its slot, else at 45 degrees, else upright
         slot = 6.4 / (BARS_PER_ROW if len(rows) > 1 else max(len(frows[0]), 1))
         need = long_names * CHAR_IN
@@ -335,6 +437,12 @@ def write_figures(fl, M: dict, out_dir: str, tag: str, cols: dict | None = None)
         files[f"bars_{k}"] = base + f"bars_{k}.png"
         fig.savefig(files[f"bars_{k}"], dpi=150, bbox_inches="tight")
         plt.close(fig)
+        _drawn(files[f"bars_{k}"], sg)
+    for p in old - set(files.values()):                 # 0.4.6: a figure of before that is not one of these
+        try:
+            os.remove(p)
+        except OSError:
+            pass
     info["bars"] = len(figs)
     info["per_row"] = BARS_PER_ROW
     return files, info

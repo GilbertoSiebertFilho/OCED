@@ -335,6 +335,8 @@ canvas.zchart { width: 100%; height: 92px; display: block; margin: 2px 0 6px; }
 .mk { display: inline-block; width: 9px; height: 9px; vertical-align: -1px; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
 .mk.go { border-radius: 50%; background: var(--blue); }
 .mk.st { border-radius: 1px; background: var(--navy); }
+.eleg { margin-top: 6px; }
+.estl { display: inline-block; width: 22px; height: 0; vertical-align: 3px; border-top: 2px dashed var(--navy); opacity: .75; }
 #rp-help { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(15,23,42,.38); }
 #rp-help[hidden] { display: none; }
 #rp-help .zcard h3 { margin-top: 14px; }
@@ -562,7 +564,21 @@ const C = P.combines.map((c) => {
   // are off at a reading
   const ws = Array.from(w).filter((v) => v > 0).sort((p, q) => p - q);
   const hdrW = ws.length ? ws[Math.min(ws.length - 1, Math.floor(ws.length * 0.95))] : 9.1;
-  return Object.assign({}, c, { n, t, X, Y, Q, hdrW, dir, w, dist, off, y, m, s, f, zb, A, bb, CH, nch, cumA, cumB,
+  // the paths estimated where the file has no position (engine/replay.estimated_turns, coded as the readings'
+  // columns: engine/replay._est_part). Each path: its time from ET[k] to EB[k] (s), its points EX / EY (mercator)
+  // from EO[k] to EO[k + 1], U[k] 1 for a turn (the travel direction changes at least P.est_turns.turn_deg), 0 for a
+  // path with no position only (a gap inside a pass, two passes driven the same way); never logged
+  let EST = null;
+  if (c.est && c.est.n) {
+    const e = c.est, nt = e.n, ET = new Float64Array(nt), EB = new Float64Array(nt), EO = new Int32Array(nt + 1);
+    const tt = decode(e.t, 2 * nt), kk = decode(e.k, nt), U = decode(e.u, nt);
+    for (let k = 0; k < nt; k++) { ET[k] = tt[2 * k] * 0.1; EB[k] = tt[2 * k + 1] * 0.1; EO[k + 1] = EO[k] + kk[k]; }
+    const elo = decode(e.lon, EO[nt]), ela = decode(e.lat, EO[nt]);
+    const EX = new Float64Array(EO[nt]), EY = new Float64Array(EO[nt]);
+    for (let q = 0; q < EO[nt]; q++) { EX[q] = mx(LON0 + elo[q] * 1e-7); EY[q] = my(LAT0 + ela[q] * 1e-7); }
+    EST = { n: nt, ET, EB, EO, EX, EY, U };
+  }
+  return Object.assign({}, c, { n, t, X, Y, Q, hdrW, dir, w, dist, off, y, m, s, f, zb, A, bb, CH, nch, cumA, cumB, EST,
     painted: -1, idx: -1, ang: null, px: NaN, py: NaN, reel: Math.random() * 6, steer: 0, lastWork: false });
 });
 const MAKES = P.makes;
@@ -581,6 +597,8 @@ const FORCE_RASTER = /raster=1/.test(location.hash);
    its two frames, the heading of each frame and of the grain cart it pulls (each part trails the one ahead of it).
    Between two samples the position is interpolated and the heading follows the shorter arc. */
 const MO = P.motion || null;
+// what the motion is read from (engine/replay_motion.SOURCES): null for John Deere .jdl logs (the words below are theirs)
+const SRC = MO && MO.source && MO.source.format && MO.source.format !== "jd_jdl" ? MO.source : null;
 const F_REC = 1, F_AUG = 2, F_STOP = 4, F_REV = 8, F_EST = 16, F_HIDE = 32, F_NOLOG = 64;
 const DEG = Math.PI / 180;
 /* ---- the tyres: how far each wheel has rolled on the ground (m, backwards negative), from the logged motion, so the
@@ -1815,6 +1833,17 @@ function drawTractorPath(u, s) {
   }
 }
 
+/* an estimated turn or path (engine/replay.estimated_turns): its whole path dashed and faint, in the combine's colour;
+   it is never painted as harvested */
+function drawEstTurn(c, k, s) {
+  const E = c.EST, a = E.EO[k], b = E.EO[k + 1];
+  const ox = S.W / 2 - S.cx * s, oy = S.H / 2 + S.cy * s;
+  ctx.beginPath();
+  for (let q = a; q < b; q++) { const x = E.EX[q] * s + ox, y = oy - E.EY[q] * s; if (q > a) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+  ctx.setLineDash([7, 6]); ctx.lineWidth = 3.4; ctx.strokeStyle = "rgba(20,30,20,0.35)"; ctx.stroke();
+  ctx.lineWidth = 1.8; ctx.globalAlpha = 0.75; ctx.strokeStyle = c.color; ctx.stroke(); ctx.globalAlpha = 1; ctx.setLineDash([]);
+}
+
 /* ---- the badges and the name tags, drawn after every machine: a badge stays on its machine; a tag starts at the upper
    right of it and moves (up, then to the left side, then down) until it covers no badge and no other tag. A pool of
    label records, reused from frame to frame. */
@@ -1932,8 +1961,30 @@ const LEN_M = 12.2;            // cutter bar to the spreader
 const MIN_PX = 40;
 let lastFrame = 0, raf = 0, frames = 0;
 const stats = { frames: 0, drawMs: 0, maxDraw: 0, fps: 0, groundRepaints: 0, lastRepaintMs: 0, n: C.reduce((a, c) => a + c.n, 0) };
+/* the estimated turn or path of a combine at t (its index), or -1: only a combine without logged motion has them drawn */
+function estTurnAt(c, t) {
+  const E = c.EST; if (!E || c.mo) return -1;
+  let lo = 0, hi = E.n - 1;
+  if (hi < 0 || t <= E.ET[0]) return -1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (E.ET[m] < t) lo = m; else hi = m - 1; }
+  return t > E.ET[lo] && t < E.EB[lo] ? lo : -1;
+}
+/* the pose on estimated path k at t: the points spread evenly along the path between the two readings' times */
+function estPose(c, k, t) {
+  const E = c.EST, a = E.EO[k], m = E.EO[k + 1] - a;
+  const r = Math.max(0, Math.min(m - 1, (t - E.ET[k]) / (E.EB[k] - E.ET[k]) * (m - 1)));
+  const i = Math.min(m - 2, Math.floor(r)), f = r - i, p = a + i, q = p + 1;
+  const X = E.EX[p] + (E.EX[q] - E.EX[p]) * f, Y = E.EY[p] + (E.EY[q] - E.EY[p]) * f;
+  return { X, Y, a: (Math.atan2(E.EX[q] - E.EX[p], E.EY[q] - E.EY[p]) / DEG + 360) % 360 };
+}
 function machineState(c, t) {
   const i = c.idx;
+  const et = c.EST && !c.mo ? estTurnAt(c, t) : -1;
+  if (et >= 0) {                // no position in the file: on the estimated path, faint; etu: a turn (else a path only)
+    const e = estPose(c, et, t), w = c.w.find((v) => v > 0) || 9;
+    return { show: true, X: e.X, Y: e.Y, a: e.a, w, working: false, frac: 0, done: false, i, est: true, turn: et + 1,
+      etu: !!c.EST.U[et] };
+  }
   let base = null;
   if (i >= 0) {
     const last = i >= c.n - 1;
@@ -2027,9 +2078,10 @@ function frame(now) {
   const s = scaleAt(S.z), pxPerM = s * K_GROUND;
   drawSmallArea(s);
   drawMarks(s);
-  // the strip each combine is cutting now, up to its header
+  // the strip each combine is cutting now, up to its header; on an estimated turn or path, its path dashed
   for (const c of C) {
     const m = machineState(c, S.t); c.ms = m;
+    if (m.turn) drawEstTurn(c, m.turn - 1, s);
     if (!m.show || !m.working || m.i + 1 >= c.n) continue;
     const i = m.i + 1, Q = c.Q, j = i * 8;
     if (Q[j] !== Q[j]) continue;
@@ -2093,7 +2145,7 @@ function frame(now) {
       // the name tag outside the machine (top right of the circle around it), joined to the badge by a line
       const cxm = sx - Math.sin(a) * 4.4 * pxPerM * k, cym = sy + Math.cos(a) * 4.4 * pxPerM * k;
       const Rm = Math.max(Math.min(c.hdrW, 14) / 2 + 0.6, 6.4) * pxPerM * k * 0.92;
-      const extra = !m.mo ? "" : m.left ? "left the field" : m.nolog ? "no log" : m.est ? "no log, estimated path" : m.auger ? (m.grain ? "unloading" : "auger on, no grain") : m.rev ? "reversing" : !m.rec ? (m.still ? "stopped" : "header up") : "";
+      const extra = !m.mo ? (m.turn ? estLabel(m) : "") : m.left ? "left the field" : m.nolog ? "no log" : m.est ? "no log, estimated path" : m.auger ? (m.grain ? "unloading" : "auger on, no grain") : m.rev ? "reversing" : !m.rec ? (m.still ? "stopped" : "header up") : "";
       addLabel(bx, by, br, c, alpha, extra, true, cxm + Rm * 0.72 - bx, cym - Rm * 0.72 - 6 - by);
     } else addLabel(bx, by, br, c, alpha, "", false);
   }
@@ -2349,8 +2401,22 @@ function tractorUi(u) {
   el.className = "state " + s_[0]; el.textContent = s_[1];
 }
 function motionLegend() {
-  if (!MO) return "";
-  return `<div class="small mleg">Header up = <b>area counting off</b> (the monitor's sections), not a height sensor · <span class="mk go"></span> unloading on the go · <span class="mk st"></span> stopped · <b>?</b> help</div>`;
+  if (!MO) return estLegend();
+  const hdr = SRC ? esc(SRC.legend) : "<b>area counting off</b> (the monitor's sections), not a height sensor";
+  return `<div class="small mleg">Header up = ${hdr} · <span class="mk go"></span> unloading on the go · <span class="mk st"></span> stopped · <b>?</b> help</div>`;
+}
+/* a file with no position between its passes: its estimated turns and paths, said in the legend */
+const N_EST = C.reduce((a, c) => a + (c.EST && !c.mo ? c.EST.n : 0), 0);
+const N_EST_TURN = C.reduce((a, c) => { if (!c.EST || c.mo) return a; let k = 0; for (let q = 0; q < c.EST.n; q++) k += c.EST.U[q] ? 1 : 0; return a + k; }, 0);
+/* the tag of a combine on an estimated path (machineState: m.etu a turn, else a path with no position only) */
+function estLabel(m) { return m.etu ? "estimated turn" : "estimated path (no position)"; }
+function estLegend() {
+  const E = P.est_turns || {}, note = E.note;
+  if (!N_EST) return note ? `<div class="small eleg">${esc(note)}.</div>` : "";
+  const nP = N_EST - N_EST_TURN, deg = fmt(E.turn_deg || 120, 2);
+  const turns = N_EST_TURN ? `<b>Estimated turn</b> (${fmt(N_EST_TURN, 0)}): this file has no position between two passes, so the path from the end of one pass to the start of the next is estimated (a smooth curve; the direction changes ${deg}° or more). ` : "";
+  const paths = nP ? `<b>Estimated path, no position</b> (${fmt(nP, 0)}): a gap with no position inside a pass or between two passes driven the same way (the direction changes less than ${deg}°), drawn as an estimated curve; it is not called a turn. ` : "";
+  return `<div class="small eleg"><span class="estl"></span> ${turns}${paths}Dashed, the combine faint: never logged, never painted as harvested and never used by the cleaning. The header up or down is not known.</div>`;
 }
 function openHelp() { $("helpcard").innerHTML = helpHtml(); $("rp-help").hidden = false; $("help-x").addEventListener("click", closeHelp); }
 function closeHelp() { $("rp-help").hidden = true; }
@@ -2376,6 +2442,9 @@ function positionCheckText() {
     " (the counts are the channel's; an extra one is a cart beside the combine with no unloading then).";
 }
 function helpHtml() {
+  // what the motion is read from (as the global SRC; here again, so that Help stands on its own)
+  const SRC = MO.source && MO.source.format && MO.source.format !== "jd_jdl" ? MO.source : null;
+  const posLi = SRC ? `<li><b>Every logged position</b>, ${esc(SRC.rate)} (read from the ${esc(SRC.label)})${MO.draw_step > 1 ? `, drawn here every ${fmt(MO.draw_step * MO.dt, 2)} s to keep the file light (the numbers use every position)` : ""}, the turns at the headlands and the times with the header up included where the display logged them (measured). ${esc(SRC.position || "")} A combine steers with its rear wheels, so it is drawn turning about its front axle: the header follows the path and the tail swings out.</li>` : `<li><b>Every logged position</b>, five times a second${MO.draw_step > 1 ? ` (drawn here every ${fmt(MO.draw_step * MO.dt, 2)} s to keep the file light: the numbers use every position)` : ""}, the turns at the headlands and the times with the header up included (measured). The heading is the combine's own, as its display logged it: the cutter bar it places on the map is square to it. A combine steers with its rear wheels, so it is drawn turning about its front axle: the header follows the path and the tail swings out (the drawing's rule, found on John Deere X9 logs when the replay was built: of all the points on the machine's centre line, the front axle moved with the least side slip; it is not measured again on this file).</li>`;
   const G = MO.geometry || {}, sp = G.spout || {}, tv = TRK.length ? (TRK[0].cart_vs_display || null) : null;
   const est = MU.some((u) => Array.prototype.some.call(u.F, (v) => v & F_EST));
   const Bs = (MO.budgets || []).slice().sort((a, b) => a.combine - b.combine);
@@ -2436,15 +2505,15 @@ function helpHtml() {
     <h2 id="help-t">What the drawings mean</h2>
     <div class="zsub">Measured: read from the machines' own logs. Inferred: worked out from them, with the rule said.</div>
     <h3>The combines</h3><ul>
-      <li><b>Every logged position</b>, five times a second${MO.draw_step > 1 ? ` (drawn here every ${fmt(MO.draw_step * MO.dt, 2)} s to keep the file light: the numbers use every position)` : ""}, the turns at the headlands and the times with the header up included (measured). The heading is the combine's own, as its display logged it: the cutter bar it places on the map is square to it. A combine steers with its rear wheels, so it is drawn turning about its front axle: the header follows the path and the tail swings out (the drawing's rule, found on John Deere X9 logs when the replay was built: of all the points on the machine's centre line, the front axle moved with the least side slip; it is not measured again on this file).</li>
-      <li><b>Header down</b>: drawn solid, the reel turning; the swath is painted. <b>Header up</b>: drawn faded with a dashed outline and its shadow off the ground; nothing is painted. This is <b>area counting off</b> from the monitor (every section off), not a header-height sensor: the header may be up or the operator may have stopped the recording.</li>
+      ${posLi}
+      <li><b>Header down</b>: drawn solid, the reel turning; the swath is painted. <b>Header up</b>: drawn faded with a dashed outline and its shadow off the ground; nothing is painted. ${SRC ? "This is " + esc(SRC.header) + "." : "This is <b>area counting off</b> from the monitor (every section off), not a header-height sensor: the header may be up or the operator may have stopped the recording."}</li>
       <li><b>Reversing</b>: the machine backs up still facing the way it faced (from its display's heading against its movement).</li>
       <li><b>Stopped</b>: held still (no GPS jitter is drawn).</li>
       <li><b>No log</b>: the display logged no position for more than ${fmt(MO.constants.gap_s, 2)} s and the machine was within ${fmt(MO.constants.hold_m, 2)} m of the same place at both ends: it is drawn faint where it was last logged, labelled 'no log', and its lane on the timeline is a dotted line. It is no record: it is not counted as stopped, moving, harvesting or unloading.</li>
       <li>${est ? `A <b>dashed</b> path: a stretch of up to ${fmt(MO.constants.est_max_s, 2)} s the log has no positions for while the machine moved more than ${fmt(MO.constants.hold_m, 2)} m, drawn as an estimated smooth curve. The machine is drawn faint and labelled 'no log, estimated path': its header state, speed and tank are not known, and the time is counted as no log, as above.` : "No stretch of this field lacks positions: no path here is estimated."}</li>
       ${C.some((c) => c.mo && c.mo.TT) ? "<li>The grain in the tank: the tank's fill as the display logged it (its own estimate).</li>" : ""}
       <li><b>The tyres</b>: the tread on top of each tyre moves with the distance that wheel rolled, forwards when the machine moves forwards, backwards when it backs up, still when it stands (computed from the logged positions and headings: in a turn the outer wheels roll farther than the inner ones; the combine's rear wheels are steered by the turn and roll their own arcs${TRK.length ? "; the tractor's eight wheels and the cart's two follow their own frames" : ""}). At fast playback the tread is drawn smeared, as a camera would see it, so it does not flicker.</li>
-      <li><b>The panel with the header up</b>: no reading is logged while the area counting is off, so the yield and the moisture show a dash; the speed is the ground speed from the 5 Hz positions (negative when backing up).</li>
+      <li><b>The panel with the header up</b>: no reading is logged while the area counting is off, so the yield and the moisture show a dash; the speed is the ground speed from the ${SRC ? "logged positions (" + esc(SRC.rate) + ")" : "5 Hz positions"} (negative when backing up).</li>
       <li>A combine with a reading at a time its logs give no position for is drawn from its readings, as without the logs.</li></ul>
     ${tractorPart}
     ${unl}
@@ -2495,7 +2564,7 @@ function uiTick(now) {
     const m = c.ms || machineState(c, S.t), i = c.idx;
     A += c.cumA[i + 1]; B += c.cumB[i + 1]; ATOT += c.cumA[c.n];
     const st = $("st" + c.num);
-    const state = !m.show ? ["wait", "Waiting"] : m.done ? ["done", "Done"] : m.working ? ["work", "Working"] : ["idle", "Idle"];
+    const state = !m.show ? ["wait", "Waiting"] : m.turn ? ["wait", m.etu ? "Turning (estimated)" : "No position (estimated path)"] : m.done ? ["done", "Done"] : m.working ? ["work", "Working"] : ["idle", "Idle"];
     st.className = "state " + state[0]; st.textContent = state[1];
     const j = Math.max(0, i), ok = i >= 0;
     // a combine with its motion, not recording (area counting off): no reading now, so no yield or moisture; the
@@ -2503,6 +2572,7 @@ function uiTick(now) {
     const mo = !!c.mo && !m.fb;                     // fb: drawn from its readings now (machineState)
     const V = panelVals(mo, m, ok ? c.y[j] : NaN, ok ? c.m[j] : NaN, ok ? c.s[j] : NaN,
       mo && m.show && !m.left && !m.nolog && !m.est ? groundSpeed(c.mo, S.t) * MS_MPH : NaN);
+    if (m.turn) { V.y = "—"; V.m = "—"; V.s = "—"; }     // an estimated turn or path: no reading, no speed known
     $("y" + c.num).textContent = V.y; $("m" + c.num).textContent = V.m; $("s" + c.num).textContent = V.s;
     if (V.tag) {
       const vt = $("vt" + c.num);

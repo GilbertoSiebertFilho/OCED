@@ -1304,13 +1304,13 @@ def test_the_small_area_tables_say_what_each_column_is_and_its_unit(field, tmp_p
         assert cfg[c]["label"] == lab and len(cfg[c].get("help") or "") > 20, (c, cfg[c])
     fmts = {c: (cfg[c].get("type_config") or {}).get("format") for c in cfg}
     assert fmts["grain / ground"] == fmts["cleaned map"] == fmts["SMS query"] == fmts["grain (bu)"] == "%.2f"
-    assert fmts["ground (ac)"] == "%.3f" and fmts["ground %"] == "%.2f" and fmts["spread ± %"] == "%.2f"
+    assert fmts["ground (ac)"] == "%.2f" and fmts["ground %"] == "%.2f" and fmts["spread ± %"] == "%.2f"   # 0.4.6
     e2, cfg2 = _df_config(d, "total dry bu")
     assert all(cfg2[c].get("label") and cfg2[c].get("help") for c in e2.value.columns), cfg2
     assert cfg2["dry yield (bu/ac)"]["label"] == "Yield, dry, area-weighted (bu/ac)"
     assert all((cfg2[c].get("type_config") or {}).get("format") == "%.2f"
                for c in ("dry yield (bu/ac)", "mean (bu/ac)", "min", "max", "SD", "total dry bu", "moisture (%)"))
-    assert cfg2["area (ac)"]["type_config"]["format"] == "%.3f"
+    assert cfg2["area (ac)"]["type_config"]["format"] == "%.2f"                  # 0.4.6: two decimals
     e3, cfg3 = _df_config(d, "difference (bu/ac)")
     assert all(cfg3[c].get("label") and cfg3[c].get("help") for c in e3.value.columns), cfg3
     # the CSV is the engine's (its bytes against the engine called directly: test_cleaning_and_small_area_bytes_...)

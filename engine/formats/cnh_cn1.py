@@ -130,6 +130,10 @@ Kept readings (pre-step, counted by reason): logging bit on, valid GNSS fix, val
 interval byte > 0, cut width > 0. Nothing is dropped by yield value here; with SMS's minimum and maximum yield the
 import step then leaves the same points as SMS (inside the field boundary when SMS clipped the dataset to one).
 Position = midpoint of the two header ends (the point SMS uses).
+The harvest replay (0.4.6): motion_records() reads every record of the chosen tasks, those with the logging bit off
+(header up, recording stopped) included, for the animation of the machines only; nothing of the decode reads it.
+On the cards checked the display logs a record every second also with the bit off, with a position and its heading:
+the turns at the headlands are logged.
 Dry yield: one-sided shrink at the standard moisture - SMS's rule - is this format's default
 (DEFAULT_OPTIONS / DEFAULT_SHRINK).
 """
@@ -697,6 +701,60 @@ def select_readings(df):
             counts[reason] = int(hit.sum())
         keep &= ~bad
     return keep, counts
+
+
+def motion_records(root, unit_ids, log=print):
+    """Every logged record of the chosen tasks for the harvest replay's machines' motion (engine/replay_motion.py),
+    the records with the logging bit OFF included: {vehicle: DataFrame}, columns t_ms (the display clock, ms since
+    1970 as if it were UTC: the clock of the readings' Time), lat, lon (the logged point, which is the middle of the
+    two header ends: the reading's position), heading (deg, the display's own), logging (bit 0 of .tlo[0]: area
+    counting on) and task. Records without a GNSS fix are left out; a time logged twice keeps its first record.
+
+    It reads only: decode() never calls it, and the readings do not change (decode's pre-step still drops the records
+    with the logging bit off). Those records are kept aside here for the animation alone (the header up or the
+    recording stopped: the turns at the headlands), as the .jdl logs of a John Deere Gen4 display are.
+
+    Time: the GNSS time of day of every record (.tlo[19:23], ms, UTC) moved onto the display clock by the task's
+    offset (_utc_offset_h) and the median of what is left (the display clock steps in whole seconds), so the motion
+    keeps the receiver's own spacing and lines up with the readings' display-clock times; a record without a GNSS
+    time takes its display-clock second."""
+    rows, _ = catalogue(root)
+    by_id = {r["id"]: r for r in rows}
+    out = {}
+    for uid in unit_ids or []:
+        r = by_id.get(uid)
+        if r is None or not r["has_log"]:
+            continue
+        try:
+            df, _notes = read_task(r["base"])
+        except (OSError, ValueError, struct.error) as e:          # a task that cannot be read: no motion for it
+            log(f"motion: {r['task']}: not read ({e})")
+            continue
+        if not len(df):
+            continue
+        disp = df["disp_time"]
+        ok_t = disp.notna().to_numpy()
+        disp_s = np.zeros(len(df))
+        disp_s[ok_t] = disp[ok_t].values.astype("datetime64[s]").astype(np.int64).astype(float)
+        t = disp_s.copy()
+        off = _utc_offset_h(df)
+        g = df["gnss_ms"].to_numpy() / 1000.0
+        gok = ok_t & (df["gnss"].to_numpy() > 0) & (g > 0) & (g < 86400)
+        if off is not None and gok.any():
+            local = g + off * 3600.0
+            d = ((disp_s % 86400.0) - local + 43200.0) % 86400.0 - 43200.0       # display clock - GNSS (s)
+            med = float(np.median(d[gok]))
+            t = np.where(gok, disp_s - d + med, disp_s)
+        keep = ok_t & ~df["pos_bad"].to_numpy()
+        f = pd.DataFrame({"t_ms": np.round(t[keep] * 1000.0).astype(np.int64), "lat": df["lat0"].to_numpy()[keep],
+                          "lon": df["lon0"].to_numpy()[keep], "heading": df["heading"].to_numpy()[keep],
+                          "logging": df["logging"].to_numpy()[keep], "task": r["task"]})
+        out.setdefault(r["vehicle"], []).append(f)
+    res = {}
+    for veh, fs in out.items():
+        f = pd.concat(fs, ignore_index=True).sort_values("t_ms", kind="stable")
+        res[veh] = f.drop_duplicates("t_ms", keep="first").reset_index(drop=True)
+    return res
 
 
 def _period_s(df):

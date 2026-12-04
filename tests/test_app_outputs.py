@@ -125,6 +125,30 @@ def test_app_export_offers_isoxml_only(tmp_path, monkeypatch):
     assert any("Written from an earlier cleaning" in w.value for w in at.warning)
 
 
+def test_app_isoxml_advanced_options_time_logs_and_sections(tmp_path, monkeypatch):
+    """The writers' advanced options for ISOXML: 'ISOXML: time logs' (one per combine by default, or several as in
+    0.4.5) and 'sections per header' offered as 224 (default), 160, 112 and 64, with the cost of fewer sections in
+    its help; the choice reaches the writer."""
+    F = make_field(str(tmp_path / "data"))
+    at = _app(tmp_path / "ws", monkeypatch)
+    _open(at, F["shp"])
+    at.button(key="clean_one").click().run()
+    assert not at.exception, at.exception
+    _by_key(at.toggle, "nw_adv_").set_value(True).run()
+    assert not at.exception, at.exception
+    li, ms = _by_key(at.radio, "nw_li_"), _by_key(at.radio, "nw_ms_")
+    assert li.label == "ISOXML: time logs" and li.value == "one"
+    assert ms.options == ["224 (the default)", "160", "112 (every section's offsets logged as in the sets SMS read)",
+                          "64 (as many as the sets SMS has read)"] and ms.value == 224
+    assert "cost per-reading area" in str(ms.help) and "give the cost of 112 and 64" in str(ms.help)
+    ms.set_value(112).run()
+    assert not at.exception, at.exception
+    _write_buttons(at)[0].click().run()
+    assert not at.exception, at.exception
+    rec, wd = _record(at, "isoxml")
+    assert rec["machines"] and all(m["sections"] <= 112 for m in rec["machines"])
+
+
 def test_app_isoxml_readings_with_no_grain_are_not_a_failed_check(tmp_path, monkeypatch):
     """E2E-1: readings with no grain kept by a min. yield volume of 0 are written but are not points when the set is
     read: the writer's check line says how many were written and why fewer are read back, and is not a failure."""

@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 import zipfile
 
 import numpy as np
@@ -101,6 +102,12 @@ SETS = {"kept": "after the cleaning (the readings it kept)", "raw": "without the
 # these columns at its end, and the record its 'plot_edits', only when there is a hand edit (else byte for byte 0.4.3)
 HAND_COLUMNS = ["hand_removed", "hand_put_back", "hand_ids"]
 HAND_LEFT_OUT = "left out: "              # the id of a reading the import left out (not in the flagged file)
+# 0.4.6: a reading of the decoded file the import kept that is not in the flagged file: the field boundary's clip,
+# which runs before the cleaning (S1), left it out; grain / ground reads it from the decoded file as the readings the
+# import left out (status 'left_out'), its step says which (clipped_by_boundary); said so only when the cleaning
+# set readings aside at a field boundary (boundary_set_aside: detail_of marks the rows, 'boundary_clip')
+NOT_IN_FLAGGED = "not in the flagged file"
+CLIPPED_TEXT = "outside the field boundary (clipped before the cleaning, not in the flagged file)"
 HAND_RULE = ("readings removed from a plot or put back in it by hand (step 5), per plot: a reading removed leaves "
              "every figure of that plot (the cleaned map average, SMS's query, and grain / ground with the ground its "
              "strip alone covered; overlaps still counted once); a reading the cleaning removed and put back counts "
@@ -117,6 +124,51 @@ HAND_WHY = {"gone": "no longer in this cleaning (no reading has this id)",
             "left_out": "left out by the import: not in the clean file, so it cannot be put back",
             "no_strip": "no strip in the clean file (cut before or by Optimize Swath Widths): nothing to put back",
             "no_plot": "no plot of this name in the plot boundary"}
+# 0.4.6: a reading put back by hand with some of its values only (step 5, the card's ticks). The owner, 2026-12-01: a
+# reading removed for its moisture whose other values are inside their limits goes back with those values and not
+# with its moisture. The plot's edits then have 'leave_out' {id: [the values left out]} beside 'put_back' (only when
+# a value is left out: a whole put back, and a work saved before 0.4.6, have none and are measured as before).
+# The values, in the card's order: the dry yield, the moisture, the speed and the swath width (with the distance, the
+# reading's area). What each one is in the plot's figures (PART_RULE):
+#   yield     the yield figures: the bushels, the area-weighted dry yield, the plain mean, min, max and SD
+#   moisture  the moisture mean; left out, the reading's dry yield is taken at a substitute moisture (below)
+#   speed     the strip's distance is the speed over the reading's time (the logged distance is that product), so
+#   width     the speed and the swath width make the reading's area: either one left out leaves its area out (the area
+#             counted, and with it its bushels and its weight in the area-weighted dry yield; its yield still enters
+#             the plain mean, min, max and SD)
+# The area counted is the area of the readings whose dry yield counts too (checker, 2026-12-03): a reading put back
+# without its dry yield (or whose dry yield is left out with its moisture, below) does not add its area either, even
+# with its speed and swath width ticked, so that the plot's bushels over its acres is always its dry yield (in the
+# sums, the CSV and the report). Its speed and swath width then change nothing; its moisture still counts.
+# A dry yield put back without its moisture (decided 2026-12-02): the monitor dried it at the reading's own moisture,
+# which is the value left out, so it is taken at a substitute moisture, the plain mean moisture of the plot's readings
+# the cleaning kept that count in its cleaned map average (its edge rule): dry yield x (100 - substitute) / (100 - its
+# own moisture), the shrink of a dry bushel from one moisture to another (the standard moisture cancels out). One
+# substitute per plot: SMS's query takes the cleaned map average's, also for a reading put back that only SMS's query
+# counts (its strip whole inside, but not counted under the edge rule, 'point' or 'clip' with no part inside).
+# No substitute (no kept reading with a moisture in the plot), a substitute of 100 % or more, no own moisture, or an
+# own moisture of 100 % or more (no dry matter to take a dry yield from): its dry yield is left out too, and the
+# record says which ('why': no_substitute / substitute_100 / no_moisture / moisture_100). The alternative not taken:
+# the dry yield as the monitor logged it, the moisture left out of the moisture mean only (simpler, but the yield then
+# still carries the moisture the user said was wrong); another alternative, the field's mean moisture, would not
+# follow the plot.
+# Grain / ground counts every reading as logged whatever the cleaning did (HAND_RULE), so a put back with some values
+# changes nothing there either.
+PUT_BACK_VALUES = ("yield", "moisture", "speed", "width")
+PUT_BACK_WORDS = {"yield": "dry yield", "moisture": "moisture", "speed": "speed", "width": "swath width"}
+PUT_BACK_LABELS = {"yield": "Dry yield", "moisture": "Moisture", "speed": "Speed", "width": "Swath width"}
+PART_RULE = ("a reading put back by hand with some of its values (0.4.6): only the values ticked return to the plot's "
+             "figures: its dry yield to the yield figures (bushels, dry yield, mean, min, max, SD), its moisture to "
+             "the moisture mean, its speed and its swath width to its area (the strip's distance is its speed over "
+             "its time, its area that distance x the width: either one left out leaves its area out, and with it its "
+             "bushels and its weight in the area-weighted dry yield; its yield still enters the plain mean, min, max "
+             "and SD). The area counted is only that of readings whose dry yield counts, so a reading put back "
+             "without its dry yield adds no area either and the bushels over the acres is always the dry yield. A dry "
+             "yield put back without its moisture is taken at a substitute moisture, the mean moisture of the plot's "
+             "readings the cleaning kept (counted in its cleaned map average; one per plot, SMS's query takes the "
+             "same): dry yield x (100 - substitute) / (100 - its own moisture); with no substitute or no own moisture "
+             "(or one of 100 % or more) its dry yield is left out too. Grain / ground counts every reading as logged, "
+             "so this changes nothing there")
 
 
 def rule_key(rule) -> str:
@@ -372,7 +424,13 @@ def prepare(flagged: gpd.GeoDataFrame, cols: dict | None = None) -> dict:
             "position": pos, "yield_column": ycol, "columns": used}
 
 
-def _figures(yv, area_ac, moist, rem, removed_mask) -> dict:
+def _figures(yv, area_ac, moist, rem, removed_mask, part=None) -> dict:
+    """The figures of the readings counted in a polygon (yv: the yield used, area_ac: the area counted, moist: the
+    moisture). part (0.4.6, a reading put back with some of its values, PART_RULE): (y_ok, a_ok, m_ok), per reading
+    whether its yield, its area and its moisture return to the figures; None (every value of every reading) is the
+    computation of before, line for line."""
+    if part is not None:
+        return _figures_part(yv, area_ac, moist, part)
     ok = np.isfinite(yv) & np.isfinite(area_ac)
     yv, area_ac, moist = yv[ok], area_ac[ok], moist[ok]
     a = float(area_ac.sum())
@@ -393,6 +451,30 @@ def _figures(yv, area_ac, moist, rem, removed_mask) -> dict:
         out["removed_by_cleaning"] = int(removed_mask.sum())
         out["removed_by_step"] = dict(sorted(steps.items()))
     return out
+
+
+def _figures_part(yv, area_ac, moist, part) -> dict:
+    """_figures of the kept set of a plot with a reading put back with some of its values (PART_RULE): the readings
+    are those of _figures (a yield and an area, as the clean file has them); the area counted, the bushels and the
+    area-weighted dry yield are those of the readings whose yield and area both return (the area of a reading whose
+    yield is left out is not counted, so total_dry_bu / area_ac is dry_yield_bu_ac in every case), the plain mean,
+    min, max and SD the yields that return (y_ok), the moisture mean the moistures that return (m_ok). With every
+    value returning it gives _figures' numbers (a test compares them)."""
+    y_ok, a_ok, m_ok = (np.asarray(v, bool) for v in part)
+    ok = np.isfinite(yv) & np.isfinite(area_ac)
+    yv, area_ac, moist, y_ok, a_ok, m_ok = yv[ok], area_ac[ok], moist[ok], y_ok[ok], a_ok[ok], m_ok[ok]
+    w = y_ok & a_ok
+    a = float(area_ac[w].sum())
+    bu = float((yv[w] * area_ac[w]).sum())
+    yy = yv[y_ok]
+    mm = moist[m_ok & np.isfinite(moist)]
+    return {"readings": int(len(yv)), "area_ac": a, "total_dry_bu": bu,
+            "dry_yield_bu_ac": (bu / a if a > 0 else None),
+            "mean_bu_ac": (float(yy.mean()) if len(yy) else None),
+            "min_bu_ac": (float(yy.min()) if len(yy) else None),
+            "max_bu_ac": (float(yy.max()) if len(yy) else None),
+            "sd_bu_ac": (float(yy.std(ddof=0)) if len(yy) else None),
+            "moisture_mean_pct": (float(mm.mean()) if len(mm) else None)}
 
 
 def _labels(flagged, cols: dict | None = None) -> dict:
@@ -425,7 +507,8 @@ WHY = {"clip": "footprint clipped by the line: the part inside counted",
 
 
 def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = DEFAULT_RULE,
-            detail_margin_m: float = 0.0, cols: dict | None = None, keep_by: dict | None = None) -> dict:
+            detail_margin_m: float = 0.0, cols: dict | None = None, keep_by: dict | None = None,
+            part_by: dict | None = None, subst_by: dict | None = None) -> dict:
     """{'rule', 'crs', 'polygons': [{name, area_ac, kept: figures, raw: figures}], 'rows': {name: (index of the
     kept readings that count, area counted ac, yield used)}, 'readings': {name: per-reading rows}}. The per-reading
     rows (every reading of the flagged file whose strip at the clean file's position touches the polygon grown by
@@ -437,7 +520,14 @@ def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = D
     cols: the columns the cleaning used (columns_of(flagged, R)); None: found in the flagged file as the cleaning
     finds them. M['columns'] says which were read. keep_by (0.4.4): {polygon name: the Keep of every row for that
     polygon} with the hand edits of the plots (plot_keep): the kept set of that polygon only (its rows then have
-    'hand': 'removed' / 'put_back' / ''); the set without the cleaning ('raw') is never changed."""
+    'hand': 'removed' / 'put_back' / ''); the set without the cleaning ('raw') is never changed. part_by (0.4.6):
+    {polygon name: {flagged row: [the values left out]}}, the readings put back in that polygon with some of their
+    values (plot_parts): the kept set's figures count only the values that return (PART_RULE, _part_values), the rows
+    say what each one counts with ('partial'); subst_by: {polygon name: the substitute moisture} to use (SMS's query
+    takes the cleaned map average's, one per plot), else the polygon's own (substitute_moisture over the readings the
+    cleaning kept that count in it under this rule). M['subst'] has the substitute of every polygon (the one used, or
+    the one a put back without its moisture would use: the card shows it before the put back). Neither changes
+    anything without such a reading."""
     rule = rule_key(rule)
     if flagged.crs is None:
         flagged = flagged.set_crs(4326)
@@ -455,7 +545,7 @@ def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = D
     geoms = list(polys.geometry)
     fps = {s: footprints(XY[s][0], XY[s][1], P["heading"], P[s]["len_ft"] * FT_M, P[s]["wid_ft"] * FT_M)
            for s in ("kept", "raw")}
-    res, rows, detail = [], {}, {}
+    res, rows, detail, subst = [], {}, {}, {}
     lab = _labels(flagged, P["columns"])
     for name, g in zip(polys["name"], polys.geometry):
         shapely.prepare(g)
@@ -488,24 +578,112 @@ def measure(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = D
                 hit = np.zeros(len(keep), bool)
                 hit[idx] = (inter > 0) | (fa <= 0)    # a reading of no area counts when its point touches it
             removed = (hit & ~keep) if s == "raw" else None
-            rec[s] = _figures(P[s]["yield"][hit], area[hit], P["moist"][hit], P["rem"], removed)
+            # 0.4.6: the readings of this plot put back with some of their values (part_by), counted in it
+            pr = {r: v for r, v in ((part_by or {}).get(name) or {}).items() if s == "kept" and hit[int(r)]}
+            if s == "kept":                          # the plot's substitute moisture (PART_RULE), one per plot
+                if subst_by is not None and name in subst_by:
+                    subst[name] = subst_by[name]
+                else:
+                    subst[name] = substitute_moisture(P["moist"], hit & keep)
+            if pr:
+                pt = _part_values(P, pr, subst[name])
+                rec[s] = _figures(pt["yield"][hit], area[hit], P["moist"][hit], P["rem"], None,
+                                  part=(pt["y_ok"][hit], pt["a_ok"][hit], pt["m_ok"][hit]))
+            else:
+                pt = None
+                rec[s] = _figures(P[s]["yield"][hit], area[hit], P["moist"][hit], P["rem"], removed)
             if s == "kept":
                 ii = np.flatnonzero(hit)
-                rows[name] = (ii, area[ii], P["kept"]["yield"][ii])
+                if pt is None:
+                    rows[name] = (ii, area[ii], P["kept"]["yield"][ii])
+                else:                                    # the area and the yield each counts with (NaN: left out)
+                    rows[name] = (ii, np.where(pt["a_ok"][ii], area[ii], 0.0),
+                                  np.where(pt["y_ok"][ii], pt["yield"][ii], np.nan))
                 detail[name] = _detail(g, fps["kept"], XY["kept"], hit, area, full_ac, P, rule, lab, detail_margin_m,
-                                       kk)
+                                       kk, pt)
         res.append(rec)
-    return {"rule": rule, "rule_text": EDGE_RULES[rule], "crs": crs.to_string(), "position": P["position"],
-            "yield_column": P["yield_column"], "columns": P["columns"], "polygons": res, "rows": rows,
-            "readings": detail, "geoms": geoms, "n": int(len(flagged))}
+    out = {"rule": rule, "rule_text": EDGE_RULES[rule], "crs": crs.to_string(), "position": P["position"],
+           "yield_column": P["yield_column"], "columns": P["columns"], "polygons": res, "rows": rows,
+           "readings": detail, "geoms": geoms, "n": int(len(flagged)), "subst": subst}
+    return out
 
 
-def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m, kk=None) -> dict:
+def substitute_moisture(moist, kept_in) -> float | None:
+    """The substitute moisture of a plot (0.4.6, PART_RULE): the plain mean moisture (%) of its readings the cleaning
+    kept that count in its cleaned map average (kept_in: per row of the flagged file), those with a moisture; None
+    when none has one."""
+    m = np.asarray(moist, float)[np.asarray(kept_in, bool)]
+    m = m[np.isfinite(m)]
+    return float(m.mean()) if len(m) else None
+
+
+def at_substitute(y0, own_m, sub_m) -> dict:
+    """A dry yield y0 (bu/ac, dried by the monitor at its own moisture own_m, %) taken at the plot's substitute
+    moisture sub_m (0.4.6, PART_RULE): {yield_bu_ac: y0 x (100 - sub_m) / (100 - own_m), or None when it cannot be
+    taken; moisture_used_pct: sub_m, or None; why: None, or 'no_substitute' (no substitute), 'substitute_100' (a
+    substitute of 100 % or more), 'no_moisture' (no own moisture), 'moisture_100' (an own moisture of 100 % or more:
+    no dry matter to take its dry yield from)}. The card shows it before a put back, _part_values uses it."""
+    s_ = float(sub_m) if sub_m is not None else float("nan")
+    o_ = float(own_m) if own_m is not None else float("nan")
+    why = ("no_substitute" if not np.isfinite(s_) else "substitute_100" if s_ >= 100 else
+           "no_moisture" if not np.isfinite(o_) else "moisture_100" if o_ >= 100 else None)
+    if why:
+        return {"yield_bu_ac": None, "moisture_used_pct": None, "why": why}
+    return {"yield_bu_ac": float(y0) * (100.0 - s_) / (100.0 - o_), "moisture_used_pct": s_, "why": None}
+
+
+SUBST_WHY = {"no_substitute": "no reading the cleaning kept in the plot has a moisture, so there is no substitute",
+             "substitute_100": ("the substitute moisture (the mean of the plot's readings the cleaning kept) is "
+                                "100 % or more, so there is no dry matter to take a dry yield at"),
+             "no_moisture": "it has no moisture of its own to take its dry yield from",
+             "moisture_100": ("its own moisture is 100 % or more, so its dry yield cannot be taken from it to the "
+                              "substitute")}
+
+
+def _part_values(P: dict, pr: dict, sub_m) -> dict:
+    """Per row of the flagged file, what returns to a plot's kept set (0.4.6, PART_RULE): y_ok, a_ok, m_ok (its
+    yield, its area, its moisture; True for every reading not put back with some values; the area of a reading whose
+    yield does not return does not return either, so the bushels over the acres stay the dry yield), yield (the yield
+    used: the clean file's, x Swath_Scl; a reading put back without its moisture at the substitute moisture sub_m,
+    at_substitute) and info {row: what was done with each reading of pr ({row: the values left out})}: left_out,
+    moisture_pct (its own), moisture_used_pct (the substitute, when its dry yield was taken at it), yield_bu_ac (the
+    clean file's), yield_used_bu_ac (None: left out), area (whether its area counts) and why (a reading put back
+    without its moisture whose dry yield could not be taken at the substitute: at_substitute's why; else None)."""
+    n = len(P["keep"])
+    y = np.asarray(P["kept"]["yield"], float).copy()
+    y_ok, a_ok, m_ok = np.ones(n, bool), np.ones(n, bool), np.ones(n, bool)
+    info = {}
+    for r, vals in sorted(pr.items()):
+        r = int(r)
+        vals = [v for v in PUT_BACK_VALUES if v in set(vals)]
+        own_m = float(P["moist"][r])
+        y0 = float(y[r])
+        why, m_used = None, None
+        yo = "yield" not in vals
+        if "moisture" in vals:
+            m_ok[r] = False
+            if yo:
+                S_ = at_substitute(y0, own_m, sub_m)
+                why, m_used = S_["why"], S_["moisture_used_pct"]
+                if why is None:
+                    y[r] = S_["yield_bu_ac"]
+                yo = why is None
+        y_ok[r] = yo
+        a_ok[r] = yo and not ("speed" in vals or "width" in vals)
+        info[r] = {"left_out": vals, "moisture_pct": (own_m if np.isfinite(own_m) else None),
+                   "moisture_used_pct": m_used, "yield_bu_ac": y0,
+                   "yield_used_bu_ac": (float(y[r]) if yo else None), "area": bool(a_ok[r]), "why": why}
+    return {"yield": y, "y_ok": y_ok, "a_ok": a_ok, "m_ok": m_ok, "info": info}
+
+
+def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m, kk=None, pt=None) -> dict:
     """The per-reading rows of one polygon (measure): the counted readings of the kept set with their share, area and
     bushels as the figures count them, and the other readings whose strip touches the polygon (or its margin), with
     why they are not counted. kk: this polygon's Keep with its hand edits (0.4.4), else the cleaning's: the rows then
     say 'hand' ('removed': kept by the cleaning, removed from this plot by hand, why 'plot_removed'; 'put_back': removed
-    by the cleaning, put back in this plot by hand; '')."""
+    by the cleaning, put back in this plot by hand; ''). pt (0.4.6, _part_values): the readings put back with some of
+    their values: their rows carry the yield and the area they count with (a yield left out: NaN and no bushels; an
+    area left out: 0 ac counted) and 'partial' {flagged row: what returned} says it."""
     gm = g.buffer(float(margin_m)) if margin_m and margin_m > 0 else g
     near = shapely.intersects(gm, fps) | hit
     idx = np.flatnonzero(near)
@@ -518,8 +696,12 @@ def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m, kk=None) -> 
     counted = hit[idx]
     keep0 = P["keep"][idx]
     keep = keep0 if kk is None else kk[idx]
-    yv = P["kept"]["yield"][idx]
-    a_c = np.where(counted, area[idx], 0.0)
+    if pt is None:
+        yv = P["kept"]["yield"][idx]
+        a_c = np.where(counted, area[idx], 0.0)
+    else:                                   # 0.4.6: the yield and the area each reading counts with (PART_RULE)
+        yv = np.where(pt["y_ok"][idx], pt["yield"][idx], np.nan)
+        a_c = np.where(counted & pt["a_ok"][idx], area[idx], 0.0)
     ok = counted & np.isfinite(yv) & np.isfinite(a_c)
     bu = np.where(ok, np.nan_to_num(yv) * a_c, 0.0)
     why = []
@@ -541,9 +723,11 @@ def _detail(g, fps, xy, hit, area, full_ac, P, rule, lab, margin_m, kk=None) -> 
     out = {"idx": idx, "counted": counted, "why": why, "share": share, "full_ac": full_ac[idx], "area_ac": a_c,
            "yield": yv, "bu": bu, "removed_by": P["rem"][idx], "machine": lab["machine"][idx],
            "time": lab["time"][idx], "record": lab["order"][idx], "fp": fp, "part": part,
-           "yield_column": P["yield_column"]}
+           "yield_column": P["yield_column"], "moisture": P["moist"][idx]}
     if kk is not None:
         out["hand"] = np.where(keep0 & ~keep, "removed", np.where(~keep0 & keep, "put_back", "")).astype(object)
+    if pt is not None and pt["info"]:
+        out["partial"] = {int(r): dict(v) for r, v in pt["info"].items()}
     # 0.4.4: a reading the cleaning removed with a part inside (one that can be put back in this plot by hand): whether
     # its clean strip would count if put back, as measure() counts it: under this rule (back_in) and under SMS's query,
     # the whole strip inside (back_whole); False for every other reading. Display and the record only
@@ -611,9 +795,50 @@ def reading_text(D: dict, j: int, polygon: str, rule: str) -> list:
         out.append("Outside the polygon: not counted")
     if D.get("hand") is not None and D["hand"][j] == "put_back":
         out.append(f"Removed by the cleaning ({D['removed_by'][j] or '?'}), put back in {polygon} by hand (step 5)")
+        pi = partial_of(D, int(D["idx"][j]))
+        if pi:                                         # 0.4.6: with some of its values only
+            out.append(_first_cap(partial_text(pi)))
     if D["counted"][j]:
         out.append(f"{_n(y, 2)} bu/ac x {a:.5f} ac = {b:.4f} bu, counted in {polygon}")
     return out
+
+
+def partial_of(D: dict, row: int) -> dict | None:
+    """What returned of a reading put back with some of its values (0.4.6, _part_values' info), by its row of the
+    flagged file, from a polygon's rows (measure's or measure_grounds': their 'partial'); None for a reading put back
+    whole or not put back."""
+    P_ = D.get("partial") if hasattr(D, "get") else None
+    return (P_ or {}).get(int(row))
+
+
+def part_words(vals) -> str:
+    """'moisture', 'dry yield and moisture', 'speed, swath width and moisture': the values named in words, in
+    PUT_BACK_VALUES order."""
+    w = [PUT_BACK_WORDS[v] for v in PUT_BACK_VALUES if v in set(vals or [])]
+    return w[0] if len(w) == 1 else ", ".join(w[:-1]) + " and " + w[-1] if w else ""
+
+
+def partial_text(info: dict) -> str:
+    """The words of a reading put back with some of its values (0.4.6): the values left out and what that does (the
+    dry yield at the substitute moisture, with the numbers; the yield left out too, and why, SUBST_WHY; the area not
+    counted, and why). Two decimals and units."""
+    lo = list(info.get("left_out") or [])
+    out = [f"without its {part_words(lo)}"]
+    mu, own = info.get("moisture_used_pct"), info.get("moisture_pct")
+    if mu is not None:
+        out.append(f"its dry yield taken at the substitute moisture {_n(mu, 2)} % (the mean moisture of the plot's "
+                   f"readings the cleaning kept): {_n(info.get('yield_used_bu_ac'), 2)} bu/ac instead of "
+                   f"{_n(info.get('yield_bu_ac'), 2)} bu/ac at its own {_n(own, 2)} %")
+    elif info.get("why") in SUBST_WHY:
+        out.append(SUBST_WHY[info["why"]] + ": its dry yield is left out too")
+    if not info.get("area", True):
+        if "speed" in lo or "width" in lo:
+            out.append("its area is not counted (its speed or its swath width left out): no bushels and no weight in "
+                       "the area-weighted dry yield")
+        else:
+            out.append("its area is not counted either (no dry yield to go with it): the plot's bushels over its "
+                       "acres stay its dry yield")
+    return "; ".join(out)
 
 
 def polygon_sum_text(p: dict) -> str:
@@ -749,10 +974,14 @@ def table(M: dict) -> pd.DataFrame:
 
 
 def _read_flagged(flagged_path: str) -> gpd.GeoDataFrame:
-    src = flagged_path
-    if src.lower().endswith(".zip"):
-        src = "zip://" + os.path.abspath(src).replace("\\", "/")
-    return gpd.read_file(src)
+    """The flagged file (a .zip or a .shp) as a GeoDataFrame; 0.4.6: read once per version of the file in this
+    process (cached_read; a copy each time)."""
+    def read():
+        src = flagged_path
+        if src.lower().endswith(".zip"):
+            src = "zip://" + os.path.abspath(src).replace("\\", "/")
+        return gpd.read_file(src)
+    return cached_read("flagged", flagged_path, read)
 
 
 def _decoded_for(flagged_path, decoded, import_rec, R=None):
@@ -798,8 +1027,10 @@ def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str
     D, dpath, IM, dnote = _decoded_for(flagged_path, decoded, import_rec, R)
     # the columns the cleaning read (its record: R, else the cleaning JSON next to the flagged file)
     cols = columns_of(fl, R if isinstance(R, dict) else cleaning_record(flagged_path))
+    rk = reuse_key("run", flagged_path, polygons_path)
     M = measure_all(fl, polys, rule, method, decoded=D, cv_pct=cv_pct, interior_m=interior_m, cols=cols,
-                    plot_edits=E)
+                    plot_edits=E, reuse=reuse_get(rk))
+    reuse_put(rk, M)
     CU = M["columns"]
     os.makedirs(out_dir, exist_ok=True)
     csv = os.path.join(out_dir, f"{tag}_small_area.csv")
@@ -821,7 +1052,10 @@ def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str
             if E:                                        # 0.4.4: a reading put back in this plot by hand says so
                 hb = dict(zip(np.asarray(Dd["idx"]).tolist(), (Dd.get("hand") if Dd.get("hand") is not None
                                                                else [""] * len(Dd["idx"]))))
-                sub["SA_Hand"] = ["put back" if hb.get(int(i)) == "put_back" else "" for i in ii]
+                pw = Dd.get("partial") or {}                 # 0.4.6: with some of its values only
+                sub["SA_Hand"] = [("put back" + (f" without its {part_words(pw[int(i)]['left_out'])}"
+                                                 if int(i) in pw else ""))
+                                  if hb.get(int(i)) == "put_back" else "" for i in ii]
             parts.append(sub)
     shp_zip = None
     if parts:
@@ -861,6 +1095,8 @@ def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str
     if E:                                                # 0.4.4: only with hand edits (else the record of 0.4.3)
         rec["plot_edits"] = E
         rec["hand_rule"] = HAND_RULE
+        if any_partial(M["polygons"]):                   # 0.4.6: a reading put back with some of its values
+            rec["part_rule"] = PART_RULE
     if not legacy_columns(CU):
         # a file cleaned under its own column names (an Operations Center export ...): the columns read, said in the
         # record (a file with OCED's names keeps the record of before, byte for byte)
@@ -957,8 +1193,12 @@ def parts_frame(M: dict) -> gpd.GeoDataFrame | None:
             out.append({"SA_Poly": str(name)[:80], "SA_Row": int(D["idx"][j]), "SA_Share": float(D["share"][j]),
                         "SA_Area_ac": float(D["area_ac"][j]), "SA_Yld_Dr": float(D["yield"][j]),
                         "SA_Bu": float(D["bu"][j]), "SA_Rule": M["rule"],
-                        "SA_Why": ((("put back by hand in this plot; " if D.get("hand") is not None
-                                     and D["hand"][j] == "put_back" else "") + WHY[D["why"][j]])[:250]),
+                        "SA_Why": ((("put back by hand in this plot"
+                                     # 0.4.6: with some of its values only
+                                     + (f" without its {part_words(partial_of(D, D['idx'][j])['left_out'])}"
+                                        if partial_of(D, D["idx"][j]) else "") + "; "
+                                     if D.get("hand") is not None and D["hand"][j] == "put_back" else "")
+                                    + WHY[D["why"][j]])[:250]),
                         "geometry": D["part"][j]})
     if not out:
         return None
@@ -1000,8 +1240,15 @@ def detail_of(flagged_path: str, polygons_path: str, rule: str = DEFAULT_RULE, m
     if method is None:
         return measure(fl, polys, rule, detail_margin_m=margin_m, cols=cols)
     D, _p, _im, _note = _decoded_for(flagged_path, decoded, None, R)
-    return measure_all(fl, polys, rule, method, decoded=D, cv_pct=cv_pct, interior_m=interior_m,
-                       detail_margin_m=margin_m, cols=cols, plot_edits=plot_edits)
+    rk = reuse_key("detail", flagged_path, polygons_path, margin_m=margin_m)     # 0.4.6: the plots not changed kept
+    M = measure_all(fl, polys, rule, method, decoded=D, cv_pct=cv_pct, interior_m=interior_m,
+                    detail_margin_m=margin_m, cols=cols, plot_edits=plot_edits, reuse=reuse_get(rk))
+    reuse_put(rk, M)
+    # 0.4.6: the rows say whether the cleaning set readings aside at a field boundary (clipped_by_boundary); a copy
+    # of each polygon's rows (their arrays shared), display only
+    bc = boundary_set_aside(R)
+    M["ground_rows"] = {n_: dict(G_, boundary_clip=bc) for n_, G_ in (M.get("ground_rows") or {}).items()}
+    return M
 
 
 def _f(v, d=2):
@@ -1544,7 +1791,7 @@ def ground_readings(flagged: gpd.GeoDataFrame, crs, decoded: gpd.GeoDataFrame | 
                        "yield": D["dry_bu_ac"].to_numpy(float), "moisture": D["moisture"].to_numpy(float),
                        "src": np.full(k, "decoded", object), "row": np.flatnonzero(new),
                        "keep": np.zeros(k, bool), "rem": np.full(k, "", object),
-                       "step": np.array([s_ or "not in the flagged file" for s_ in D["step"].astype(str)], object),
+                       "step": np.array([s_ or NOT_IN_FLAGGED for s_ in D["step"].astype(str)], object),
                        "machine": dm[new].astype(object), "time": dt[new].astype(object),
                        "record": D["order"].astype(str).to_numpy().astype(object),
                        "dataset": D["dataset"].astype(str).to_numpy().astype(object)}
@@ -1732,6 +1979,30 @@ STATUS_TEXT = {"kept": "Kept by the cleaning",
                "left_out": "Left out by the import ({by}; read from the decoded file): counted in grain / ground"}
 
 
+def boundary_set_aside(R: dict | None) -> bool:
+    """The cleaning (its record R) clipped the readings at a field boundary before it cleaned: a field of interest
+    with a file that set readings aside (aoi 'n_outside_buffer' > 0; a record without that count: the file alone).
+    Without it, a reading of the decoded file that is not in the flagged file cannot be one the boundary's clip left
+    out (clipped_by_boundary)."""
+    A = (R or {}).get("aoi")
+    if not isinstance(A, dict) or not A.get("file"):
+        return False
+    n = A.get("n_outside_buffer")
+    try:
+        return n is None or int(n) > 0
+    except (TypeError, ValueError):
+        return True
+
+
+def clipped_by_boundary(D: dict, j: int) -> bool:
+    """Row j of grain / ground's rows is a reading the import kept that the field boundary's clip left out before the
+    cleaning (a reading of the decoded file whose step is NOT_IN_FLAGGED), not one the import left out (0.4.6). Only
+    on rows marked 'boundary_clip' (detail_of: the cleaning set readings aside at a boundary, boundary_set_aside);
+    without a boundary such a reading is still called left out by the import, as before 0.4.6."""
+    return (bool(D.get("boundary_clip")) and str(D["status"][j]) == "left_out"
+            and str(D["step"][j]) == NOT_IN_FLAGGED)
+
+
 def ground_text(D: dict, j: int, polygon: str, cleaned: dict | None = None) -> list:
     """The hover text of one reading of the grain / ground rows (measure_ground's rows, row j): the reading, what the
     cleaning or the import did with it, its yield and strip as logged, the clip by the line, the grain counted, its
@@ -1742,10 +2013,13 @@ def ground_text(D: dict, j: int, polygon: str, cleaned: dict | None = None) -> l
     out = [head or "reading"]
     stt = str(D["status"][j])
     by = str(D["removed_by"][j] or "?") if stt == "removed" else str(D["step"][j] or "?")
-    out.append(STATUS_TEXT[stt].format(by=by))
+    out.append(_status_line(D, j, stt, by))
     hd = hand_of(D, j)
     if hd:
         out.append(HAND_CARD[hd].format(p=polygon))
+        pi = partial_of(D, D["row"][j]) if hd == "put_back" and D["src"][j] == "flagged" else None
+        if pi:                                          # 0.4.6: put back with some of its values only
+            out.append("Put back " + partial_text(pi))
     y, full, sh, ca = float(D["yield"][j]), float(D["full_ac"][j]), float(D["share"][j]), float(D["clip_ac"][j])
     out.append(f"Yield {_n(y, 2)} bu/ac dry, as imported ({D.get('yield_column') or OCED_COLUMNS['yield']})")
     out.append(f"Strip as logged {_n(float(D['wid_ft'][j]), 1)} ft x {_n(float(D['len_ft'][j]), 1)} ft = "
@@ -1784,6 +2058,14 @@ def ground_text(D: dict, j: int, polygon: str, cleaned: dict | None = None) -> l
     return out
 
 
+def _status_line(D: dict, j: int, stt: str, by: str) -> str:
+    """The card's line of what the cleaning or the import did with row j (STATUS_TEXT); 0.4.6: a reading the field
+    boundary's clip left out before the cleaning says so (CLIPPED_TEXT), not 'left out by the import'."""
+    if clipped_by_boundary(D, j):
+        return _first_cap(CLIPPED_TEXT) + " (read from the decoded file): counted in grain / ground"
+    return STATUS_TEXT[stt].format(by=by)
+
+
 def _ft2(ac) -> str:
     """An area of the map's card: ft² with two decimals (a reading's strip is a few hundred ft², 0.00 ac)."""
     return f"{_n(float(ac) * FT2_PER_AC, 2)} ft²"
@@ -1798,10 +2080,13 @@ def ground_card_text(D: dict, j: int, polygon: str, cleaned: dict | None = None)
     out = [head or "reading"]
     stt = str(D["status"][j])
     by = str(D["removed_by"][j] or "?") if stt == "removed" else str(D["step"][j] or "?")
-    out.append(STATUS_TEXT[stt].format(by=by))
+    out.append(_status_line(D, j, stt, by))
     hd = hand_of(D, j)
     if hd:
         out.append(HAND_CARD[hd].format(p=polygon))
+        pi = partial_of(D, D["row"][j]) if hd == "put_back" and D["src"][j] == "flagged" else None
+        if pi:                                          # 0.4.6: put back with some of its values only
+            out.append("Put back " + partial_text(pi))
     y, full, sh, ca = float(D["yield"][j]), float(D["full_ac"][j]), float(D["share"][j]), float(D["clip_ac"][j])
     out.append(f"Yield {_n(y, 2)} bu/ac dry, as imported ({D.get('yield_column') or OCED_COLUMNS['yield']})")
     out.append(f"Strip as logged {_n(float(D['wid_ft'][j]), 2)} ft x {_n(float(D['len_ft'][j]), 2)} ft = "
@@ -1898,7 +2183,8 @@ def ground_hover_fields(D: dict, j: int, polygon: str) -> dict:
         shl, shv = f"In {polygon}", "no width or no distance, no area"
     else:
         shl, shv = f"Inside {polygon}", f"{100 * sh:.2f} % of its strip · {_hv(float(D['grain'][j]))} bu"
-    st_ = HOVER_STATUS[stt].format(by=str(D["removed_by"][j] or "?"))
+    st_ = (CLIPPED_TEXT if clipped_by_boundary(D, j) else             # 0.4.6: the boundary's clip, said so
+           HOVER_STATUS[stt].format(by=str(D["removed_by"][j] or "?")))
     if hd == "put_back":
         st_ += f" · put back in {polygon} by hand"
     return {"st": st_, "shl": shl, "sh": shv, "ck": HOVER_CLICK}
@@ -1980,7 +2266,11 @@ def hand_of(D: dict, j: int) -> str:
 def plot_edits_of(E) -> dict:
     """The hand edits of the plots, validated: {plot name: {'remove': [ids], 'put_back': [ids]}}, each list sorted and
     unique, the plots in name order, a plot without an edit left out; {} for none (None, {} or empty lists).
-    ValueError for something that is not such a dict, or for a reading both removed from and put back in one plot."""
+    ValueError for something that is not such a dict, or for a reading both removed from and put back in one plot.
+    0.4.6: 'leave_out' {id: [values]} (PUT_BACK_VALUES), the values of a reading put back that do not return to the
+    plot's figures, kept only for the ids put back, the values in PUT_BACK_VALUES order, a reading with none left out
+    dropped and the key only when one is left (a whole put back stays {'remove', 'put_back'}, as before 0.4.6).
+    ValueError for a value that is not one of them, or for a reading put back with every value left out."""
     if not E:
         return {}
     if not isinstance(E, dict):
@@ -2000,6 +2290,22 @@ def plot_edits_of(E) -> dict:
         if both:
             raise ValueError(f"small area: plot {name!r}: a reading both removed and put back by hand: "
                              f"{sorted(both)[0]}")
+        lo = e.get("leave_out") or {}
+        if not isinstance(lo, dict):
+            raise ValueError(f"small area: the hand edits of plot {name!r}: 'leave_out' must be a dict of reading ids")
+        part = {}
+        for i, vals in lo.items():
+            if not isinstance(vals, (list, tuple)) or any(v not in PUT_BACK_VALUES for v in vals):
+                raise ValueError(f"small area: the hand edits of plot {name!r}: the values left out of {i!r} must be "
+                                 f"a list of {', '.join(PUT_BACK_VALUES)}")
+            vs = [v for v in PUT_BACK_VALUES if v in vals]
+            if i in lists["put_back"] and vs:
+                if len(vs) == len(PUT_BACK_VALUES):
+                    raise ValueError(f"small area: plot {name!r}: {i} is put back with every value left out: tick "
+                                     "at least one value, or do not put it back")
+                part[str(i)] = vs
+        if part:
+            lists["leave_out"] = dict(sorted(part.items()))
         if lists["remove"] or lists["put_back"]:
             out[str(name)] = lists
     return dict(sorted(out.items()))
@@ -2073,6 +2379,23 @@ def plot_keep(E: dict, P: dict, fid) -> dict:
     return out
 
 
+def plot_parts(E: dict, P: dict, fid) -> dict:
+    """{plot name: {flagged row: [the values left out]}} (0.4.6): the readings put back in a plot with some of their
+    values (the edits' 'leave_out'), only those plot_keep puts back (removed by the cleaning, with a strip in the clean
+    file); only the plots that have one ({} for none: everything measured as before)."""
+    keep = np.asarray(P["keep"], bool)
+    pos = {k: i for i, k in enumerate(np.asarray(fid, dtype=object).tolist())}
+    ok = back_ok(P)
+    out = {}
+    for name, e in E.items():
+        lo = e.get("leave_out") or {}
+        d = {pos[i]: list(v) for i, v in lo.items() if i in pos and i in e["put_back"] and v
+             and not keep[pos[i]] and ok[pos[i]]}
+        if d:
+            out[name] = d
+    return out
+
+
 def hand_record(e: dict, G: dict, D: dict | None, keep, ok, fid_pos: dict, all_ids: set, left_ids: set) -> dict:
     """What the hand edits of one plot did (the record's polygon 'hand'): removed / put_back (the ids applied, sorted)
     and not_applied [{id, edit, why}] (HAND_WHY's words). G: the plot's grain / ground rows (with 'id'), D: its rows
@@ -2110,16 +2433,25 @@ def hand_record(e: dict, G: dict, D: dict | None, keep, ok, fid_pos: dict, all_i
             out["not_applied"].append({"id": i, "edit": "put back", "why": why})
         else:
             out["put_back"].append(i)
+    # 0.4.6: the readings put back with some of their values, what returned of each (the rows' 'partial'), only when
+    # there is one (else the record of before)
+    part = (D or {}).get("partial") or {}
+    pl = [{"id": i, **part[fid_pos[i]]} for i in out["put_back"] if fid_pos.get(i) in part]
+    if pl:
+        out["partial"] = pl
     return out
 
 
 def hand_ids_text(H: dict) -> str:
-    """The readings a plot's hand edits removed and put back, as the CSV's hand_ids writes them ('' for none)."""
+    """The readings a plot's hand edits removed and put back, as the CSV's hand_ids writes them ('' for none); 0.4.6:
+    a reading put back with some of its values says which it was put back without."""
     parts = []
     if H.get("removed"):
         parts.append("removed: " + ", ".join(H["removed"]))
     if H.get("put_back"):
-        parts.append("put back: " + ", ".join(H["put_back"]))
+        pw = {x["id"]: x.get("left_out") for x in H.get("partial") or []}
+        parts.append("put back: " + ", ".join(i + (f" (without its {part_words(pw[i])})" if pw.get(i) else "")
+                                              for i in H["put_back"]))
     return "; ".join(parts)
 
 
@@ -2165,6 +2497,17 @@ def hand_report(story, X: dict):
         H = p.get("hand")
         if H and hand_ids_text(H):
             story.append(Paragraph(e_(f"{p['name']}: {hand_ids_text(H)}."), cr.CAP))
+    # 0.4.6: the readings put back with some of their values: the rule, then what returned of each
+    if X.get("part_rule"):
+        story.append(Paragraph(e_(_first_cap(X["part_rule"]) + "."), cr.BODY))
+        for p in X.get("polygons") or []:
+            for x in (p.get("hand") or {}).get("partial") or []:
+                story.append(Paragraph(e_(f"{p['name']}: {x['id']} put back {partial_text(x)}."), cr.CAP))
+
+
+def any_partial(polys) -> bool:
+    """A plot of these polygons (measure_all's, or a record's) has a reading put back with some of its values."""
+    return any((p.get("hand") or {}).get("partial") for p in polys or [])
 
 
 def _first_cap(s) -> str:
@@ -2195,7 +2538,7 @@ def _back_not_counted(e: dict, D: dict, fid_pos: dict, keep) -> set:
 def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str = DEFAULT_RULE,
                 method: str = DEFAULT_METHOD, decoded: gpd.GeoDataFrame | None = None, cv_pct=None,
                 interior_m: float = 0.0, grid_heading: bool = True, detail_margin_m: float = 0.0,
-                cols: dict | None = None, plot_edits: dict | None = None) -> dict:
+                cols: dict | None = None, plot_edits: dict | None = None, reuse: dict | None = None) -> dict:
     """The three figures of every polygon (section J): measure() under the edge rule (the cleaned map average, and the
     readings as imported), measure() under 'full' (SMS's query: the kept readings whose whole strip is inside) and
     grain / ground (measure_ground over ground_readings; with `decoded` also the readings the import left out). The
@@ -2206,7 +2549,18 @@ def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str
     the cleaning finds them. plot_edits (0.4.4, plot_edits_of): per plot the readings removed from it or put back in
     it by hand, by id (flagged_ids / reading_ids; every grain / ground row has its 'id'): that plot alone is measured
     with them (HAND_RULE), its polygon gets 'hand' (hand_record), M 'plot_edits' and the notes say what was not
-    applied. Without edits everything is as in 0.4.3."""
+    applied. 0.4.6: a reading put back with some of its values (the edits' 'leave_out', plot_parts) counts in the
+    cleaned map average and SMS's query with those values only (PART_RULE; one substitute moisture per plot, the
+    cleaned map average's, M['subst'], also for a reading only SMS's query counts), its plot's 'hand' has 'partial'
+    (the cleaned map average's, and SMS's for a reading only it counts) and its rows (both) 'partial'. Without edits
+    everything is as in 0.4.3. reuse (0.4.6): an earlier result of measure_all (M_reuse): each
+    polygon of the same name and shape whose hand edits are the same as there is taken from it as it was measured,
+    only the others are measured (a hand edit measures again only the plot it changed); taken only when the readings
+    (the flagged file and the decoded file, by their content), the edge rule, the margin, the columns and the grid
+    heading are the ones it was measured with (_measure_sig), else every polygon is measured. The figure, the
+    calibration range and the pairs are always made again (the figure shown and the CV are not in the signature).
+    The result is the one a measure of every polygon gives, number for number and file for file (a test compares
+    them)."""
     method = method_key(method)
     E = plot_edits_of(plot_edits)
     rule = rule_key(rule)
@@ -2223,43 +2577,93 @@ def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str
     # polygons, detail_of); a flagged file of many rows takes a while to key
     need_ids = bool(E) or bool(detail_margin_m and detail_margin_m > 0)
     fid = flagged_ids(flagged) if need_ids else None
-    KB, P0 = None, None
+    KB, P0, PB = None, None, None
     if E:
         P0 = prepare(flagged, cols)
         KB = plot_keep(E, P0, fid)
-    M = measure(flagged, polygons, rule, detail_margin_m=detail_margin_m, cols=cols, keep_by=KB)
-    MS = M if rule == "full" else measure(flagged, polygons, "full", cols=cols, keep_by=KB)
-    A = ground_readings(flagged, M["crs"], decoded=decoded, grid_heading=grid_heading, cols=cols)
-    if need_ids:
-        A["id"] = reading_ids(A, fid)
+        PB = plot_parts(E, P0, fid) or None             # 0.4.6: put back with some of their values
+    # 0.4.6: the polygons an earlier measure of the same readings has with the same shape and the same hand edits are
+    # taken from it (reuse); only the others (fresh) are measured
+    sig = _measure_sig(flagged, decoded, rule, grid_heading, detail_margin_m, cols, polygons.crs)
+    pkeys = [(str(n), shapely.to_wkb(g, hex=True)) for n, g in zip(polygons["name"], polygons.geometry)]
+    RU = (reuse or {}).get("_reuse") if isinstance(reuse, dict) else None
+    if not RU or sig is None or RU.get("sig") != sig:
+        RU = None
+    old = {key: j for j, key in enumerate(RU["keys"])} if RU else {}
+    fresh = [k for k, key in enumerate(pkeys)
+             if key not in old or RU["edits"][old[key]] != E.get(key[0])]
+    M1 = MS = None
+    if fresh or RU is None:
+        sub = polygons.iloc[fresh] if RU is not None else polygons
+        M1 = measure(flagged, sub, rule, detail_margin_m=detail_margin_m, cols=cols, keep_by=KB, part_by=PB)
+        # SMS's query takes the substitute moisture of the cleaned map average (one per plot, PART_RULE), also for a
+        # reading put back that only SMS's query counts
+        MS = M1 if rule == "full" else measure(flagged, sub, "full", cols=cols, keep_by=KB, part_by=PB,
+                                               subst_by=(M1.get("subst") or {}) if PB else None)
+    base = M1 if M1 is not None else reuse
+    if RU is not None and RU.get("A") is not None:
+        A = _with_ids(RU["A"], fid if need_ids else None)
+    else:
+        A = ground_readings(flagged, base["crs"], decoded=decoded, grid_heading=grid_heading, cols=cols)
+        if need_ids:
+            A["id"] = reading_ids(A, fid)
     G_rows, C_rows = {}, {}
     cv = cv_value(cv_pct)
     if E:
         fid_pos = {v: i for i, v in enumerate(fid.tolist())}
         all_ids = set(A["id"].tolist()) | set(fid.tolist())
         left_ids = set(A["id"][A["src"] == "decoded"].tolist())
-    for k, (p, g) in enumerate(zip(M["polygons"], M["geoms"])):
-        ps = MS["polygons"][k]
-        p["sms"] = {f: ps["kept"].get(f) for f in ("readings", "area_ac", "total_dry_bu", "dry_yield_bu_ac")}
-        e = E.get(str(p["name"]))
-        D = M["readings"][p["name"]]
-        nc = _back_not_counted(e, D, fid_pos, P0["keep"]) if e else set()
-        drop = np.flatnonzero(np.isin(A["id"], e["remove"])) if e else None
-        back = np.flatnonzero(np.isin(A["id"], [i for i in e["put_back"] if i not in nc])) if e else None
-        fig, rows = measure_ground(A, g, p["name"], sms_in=MS["rows"][p["name"]][0].tolist(),
-                                   margin_m=detail_margin_m, drop=drop, back=back)
-        p["ground"] = fig
-        c = np.asarray(D["counted"], bool)
-        C_rows[p["name"]] = dict(zip(np.asarray(D["idx"])[c].tolist(),
-                                     zip(np.asarray(D["area_ac"], float)[c].tolist(),
-                                         np.asarray(D["bu"], float)[c].tolist())))
-        G_rows[p["name"]] = rows
+    at = {k: i for i, k in enumerate(fresh)} if RU is not None else {k: k for k in range(len(pkeys))}
+    polys_out, geoms, rows_out, read_out, subst = [], [], {}, {}, {}
+    for k, key in enumerate(pkeys):
+        if k not in at:                                 # 0.4.6: as the earlier measure has it
+            j = old[key]
+            p = dict(reuse["polygons"][j])
+            name = p["name"]
+            subst[name] = (reuse.get("subst") or {}).get(name)
+            geoms.append(reuse["geoms"][j])
+            rows_out[name], read_out[name] = reuse["rows"][name], reuse["readings"][name]
+            G_rows[name] = _rows_ids(reuse["ground_rows"][name], A)
+            C_rows[name] = reuse["cleaned_rows"][name]
+        else:
+            i = at[k]
+            p, g = M1["polygons"][i], M1["geoms"][i]
+            name = p["name"]
+            subst[name] = (M1.get("subst") or {}).get(name)
+            geoms.append(g)
+            rows_out[name], read_out[name] = M1["rows"][name], M1["readings"][name]
+            ps = MS["polygons"][i]
+            p["sms"] = {f: ps["kept"].get(f) for f in ("readings", "area_ac", "total_dry_bu", "dry_yield_bu_ac")}
+            e = E.get(str(name))
+            D = M1["readings"][name]
+            nc = _back_not_counted(e, D, fid_pos, P0["keep"]) if e else set()
+            drop = np.flatnonzero(np.isin(A["id"], e["remove"])) if e else None
+            back = np.flatnonzero(np.isin(A["id"], [i_ for i_ in e["put_back"] if i_ not in nc])) if e else None
+            fig, rows = measure_ground(A, g, name, sms_in=MS["rows"][name][0].tolist(),
+                                       margin_m=detail_margin_m, drop=drop, back=back)
+            p["ground"] = fig
+            c = np.asarray(D["counted"], bool)
+            C_rows[name] = dict(zip(np.asarray(D["idx"])[c].tolist(),
+                                    zip(np.asarray(D["area_ac"], float)[c].tolist(),
+                                        np.asarray(D["bu"], float)[c].tolist())))
+            # 0.4.6: what returned of each reading put back with some of its values: the cleaned map average's, and
+            # SMS's for a reading only SMS's query counts (the same substitute, so the same numbers where both have it)
+            part = {**((MS["readings"].get(name) or {}).get("partial") or {} if MS is not M1 else {}),
+                    **(D.get("partial") or {})}
+            if part:                                     # the card of the map and the record say what returned
+                rows["partial"] = part
+            G_rows[name] = rows
+            p.pop("hand", None)
+            if e:
+                p["hand"] = hand_record(e, rows, {**D, "partial": part} if part else D, P0["keep"], back_ok(P0),
+                                        fid_pos, all_ids, left_ids)
         y = figure_of(p, method)
         p["figure"] = y
         p["calibration"] = ({"cv_pct": cv, "lo": y * (1 - 1.96 * cv / 100), "hi": y * (1 + 1.96 * cv / 100),
                              "half": 1.96 * cv / 100 * y} if (cv and y is not None) else None)
-        if e:
-            p["hand"] = hand_record(e, rows, D, P0["keep"], back_ok(P0), fid_pos, all_ids, left_ids)
+        polys_out.append(p)
+    M = {k_: base[k_] for k_ in ("rule", "rule_text", "crs", "position", "yield_column", "columns", "n")}
+    M.update(polygons=polys_out, rows=rows_out, readings=read_out, geoms=geoms)
     if E:
         notes = notes + hand_notes(E, M["polygons"])
         M["plot_edits"] = E
@@ -2267,7 +2671,143 @@ def measure_all(flagged: gpd.GeoDataFrame, polygons: gpd.GeoDataFrame, rule: str
              pairs=pair_table(M["polygons"], method, cv), cv_pct=cv, interior_m=im,
              ground_notes=notes + A["notes"], duplicates=A["duplicates"], decoded_added=A["decoded_added"],
              convergence_deg=A["convergence_deg"], grid_heading=bool(grid_heading))
+    M["measured"] = [str(pkeys[k][0]) for k in sorted(at)]   # 0.4.6: the polygons measured by this call
+    M["subst"] = subst                                  # 0.4.6: each plot's substitute moisture (PART_RULE)
+    M["_reuse"] = {"sig": sig, "keys": pkeys, "edits": [E.get(key[0]) for key in pkeys], "A": A}
     return M
+
+
+def _frame_sig(g) -> str | None:
+    """A digest of a GeoDataFrame's content (every column, the geometry as WKB, the crs; None for none): two reads of
+    one file give the same digest, any change of a value another. None when it cannot be made (nothing is reused)."""
+    import hashlib
+    if g is None:
+        return "none"
+    try:
+        h = hashlib.sha256()
+        h.update(repr((len(g), [str(c) for c in g.columns], str(g.crs))).encode("utf-8"))
+        gc = g.geometry.name
+        h.update(pd.util.hash_pandas_object(pd.DataFrame(g.drop(columns=[gc])), index=True).to_numpy().tobytes())
+        for b in shapely.to_wkb(np.asarray(g.geometry.values)):
+            h.update(b if b is not None else b"-")
+        return h.hexdigest()
+    except Exception:                                   # noqa: BLE001 - not digested: measured again in full
+        return None
+
+
+def _measure_sig(flagged, decoded, rule, grid_heading, margin_m, cols, poly_crs) -> str | None:
+    """measure_all's signature of what every polygon's measure depends on besides its own shape and hand edits: the
+    readings (the flagged and the decoded file's content), the edge rule, the grid heading, the margin of the rows,
+    the columns read and the crs of the polygons. None: no reuse."""
+    a, b = _frame_sig(flagged), _frame_sig(decoded)
+    if a is None or b is None:
+        return None
+    return repr((a, b, rule_key(rule), bool(grid_heading), float(margin_m or 0.0),
+                 sorted((str(k), str(v)) for k, v in (cols or {}).items()), str(poly_crs)))
+
+
+def _with_ids(A: dict, fid) -> dict:
+    """ground_readings' A of an earlier measure as this measure wants it: with the readings' ids when it needs them
+    (fid given; made as measure_all makes them), without them else (a copy: the earlier one stays as it was)."""
+    if fid is None:
+        return {k: v for k, v in A.items() if k != "id"} if "id" in A else A
+    if "id" in A:
+        return A
+    out = dict(A)
+    out["id"] = reading_ids(out, fid)
+    return out
+
+
+def _rows_ids(rows: dict, A: dict) -> dict:
+    """A polygon's grain / ground rows of an earlier measure with the ids as measure_ground gives them with this A
+    (its 'id' at the rows' readings when A has ids, none else)."""
+    if "id" in A and "id" not in rows:
+        return dict(rows, id=A["id"][rows["idx"]])
+    if "id" not in A and "id" in rows:
+        return {k: v for k, v in rows.items() if k != "id"}
+    return rows
+
+
+# 0.4.6: the last measures kept in this process (run's and detail_of's), so that a hand edit measures again only the
+# plot it changed; keyed by what was measured (the flagged file, the polygon file, the margin); measure_all checks
+# that the readings are the same (by content) before it takes anything from them
+REUSE_MAX = 3
+_REUSE: dict = {}
+_REUSE_LOCK = threading.Lock()                  # the app's sessions run in threads of one process
+
+
+def reuse_get(key):
+    """The measure kept under key (reuse_put), or None."""
+    with _REUSE_LOCK:
+        return _REUSE.get(key)
+
+
+def reuse_put(key, M: dict):
+    """Keeps measure_all's result M under key, the latest REUSE_MAX keys only."""
+    with _REUSE_LOCK:
+        _REUSE.pop(key, None)
+        _REUSE[key] = M
+        while len(_REUSE) > REUSE_MAX:
+            _REUSE.pop(next(iter(_REUSE)))
+
+
+def reuse_clear():
+    """Forgets every measure kept (the next measure measures every polygon)."""
+    with _REUSE_LOCK:
+        _REUSE.clear()
+
+
+# 0.4.6: the files read in this process (the flagged file, the decoded file with what the import computed, the
+# replay's frame of the flagged file), so that a hand edit does not read them again; keyed by the file's path, size
+# and modification time (a file written again is read again), the latest READ_MAX only
+READ_MAX = 4
+_READ: dict = {}
+
+
+def _file_stamp(path) -> tuple:
+    """(path, size, modification time in ns) of a file and of the .dbf beside a .shp (its values)."""
+    p = os.path.normcase(os.path.abspath(str(path)))
+    out = [p]
+    for q in ([p] + ([p[:-4] + ".dbf"] if p.endswith(".shp") else [])):
+        st_ = os.stat(q) if (q == p or os.path.exists(q)) else None
+        out += [st_.st_size, st_.st_mtime_ns] if st_ is not None else [None, None]
+    return tuple(out)
+
+
+def _copy_read(v):
+    """A copy of what cached_read keeps, so that the caller may change its own (a frame: copied; else as it is)."""
+    return v.copy() if isinstance(v, (pd.DataFrame, pd.Series)) else v
+
+
+def cached_read(kind: str, path, read, extra=None):
+    """read() of the file at path, once per version of the file in this process (0.4.6): kept under (kind, the
+    file's path, size and modification time, extra: what else the result depends on), the latest READ_MAX; each call
+    gets a copy. A file that cannot be stated is read every time."""
+    try:
+        key = (kind, _file_stamp(path), extra)
+    except OSError:
+        return read()
+    with _REUSE_LOCK:
+        hit = _READ.get(key)
+    if hit is None:
+        hit = read()
+        with _REUSE_LOCK:
+            _READ.pop(key, None)
+            _READ[key] = hit
+            while len(_READ) > READ_MAX:
+                _READ.pop(next(iter(_READ)))
+    return _copy_read(hit)
+
+
+def read_clear():
+    """Forgets every file kept by cached_read."""
+    with _REUSE_LOCK:
+        _READ.clear()
+
+
+def reuse_key(kind: str, *paths, margin_m: float = 0.0) -> tuple:
+    """The key of a kept measure: its kind ('run', 'detail'), its files (absolute, case folded) and its margin."""
+    return (kind, *(os.path.normcase(os.path.abspath(str(p))) for p in paths), float(margin_m or 0.0))
 
 
 def decoded_values(path, import_rec):
@@ -2281,6 +2821,8 @@ def decoded_values(path, import_rec):
                sources=import_rec.get("sources") or {}) if isinstance(import_rec, dict) and
           import_rec.get("resolved") else None)
     try:
-        return si.all_import_values(str(path), RS), None
+        # 0.4.6: read and computed once per version of the file and settings in this process (a copy each time)
+        return cached_read("decoded", str(path), lambda: si.all_import_values(str(path), RS),
+                           extra=repr(sorted((RS or {}).items(), key=lambda kv: str(kv[0])))), None
     except Exception as e:                               # noqa: BLE001 - grain / ground then from the flagged file
         return None, f"the decoded file {os.path.basename(str(path))} could not be read ({type(e).__name__}: {e})"

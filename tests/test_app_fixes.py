@@ -871,7 +871,7 @@ def test_step_3_shows_the_import_minimum_of_the_file(field, tmp_path, monkeypatc
     t = at.session_state["active"]
     assert not [x for x in at.number_input if x.key == "min_yield"]       # one minimum per file: the import's
     sf = _starts_from(at)
-    assert "S0 minimum 0.000 bu/ac" in sf.value                 # as steps 1 and 2 write it
+    assert "S0 minimum 0.00 bu/ac" in sf.value                  # 0.4.6: two decimals and the unit
     assert "SMS's generic import of a point file" in sf.help and "readings at 0 stay" in sf.help
     for src in (si.SRC_TABLE, si.SRC_YOU):
         DS = at.session_state["datasets"]
@@ -887,7 +887,7 @@ def test_step_3_shows_the_import_minimum_of_the_file(field, tmp_path, monkeypatc
     at.session_state["datasets"] = DS
     at.run()
     sf = _starts_from(at)
-    assert "S0 minimum 3.000 bu/ac" in sf.value and "S0 takes the minimum of this file's import" in sf.help
+    assert "S0 minimum 3.00 bu/ac" in sf.value and "S0 takes the minimum of this file's import" in sf.help
     # a file not imported as SMS: the step's own minimum, editable, as before
     DS = at.session_state["datasets"]
     DS[t].pop("sms_import")

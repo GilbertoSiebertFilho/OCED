@@ -141,6 +141,9 @@ SMS_POINT_MIN_YIELD, SMS_POINT_MAX_YIELD = 0.0, None
 JOHN_DEERE_FORMATS = ("jd_gs3_rcd", "jd_jdl")
 CNH_FORMATS = ("cnh_cn1",)
 ISOXML_FORMATS = ("isoxml",)
+# ADAPT exports (engine/formats/adapt_adm.py): what SMS makes of them was not compared, so the decoded readings are
+# imported as SMS's generic import of a point file (family "point": the product table, every reading kept)
+ADAPT_FORMATS = ("adapt_adm",)
 POINT_EXPORT = "point_export"     # the format of a point export (engine.run.import_format)
 OPS_CENTER = "jd_ops_center"      # an Operations Center export: a point export too (its own id for the DIFM file)
 POINT_FORMATS = (POINT_EXPORT, OPS_CENTER)
@@ -291,13 +294,14 @@ def reading_crops(g, cols) -> np.ndarray:
 def format_family(fmt) -> str | None:
     """'john_deere' for a GreenStar 3 card or Gen4 .jdl logs, 'cnh' for a Case IH / New Holland card, 'isoxml' for
     ISOXML task data (whatever the maker of the display), 'point' for a point export (POINT_FORMATS: a point file of
-    any software, an Operations Center export), None for anything else (unknown)."""
+    any software, an Operations Center export) and for the readings of an ADAPT export (ADAPT_FORMATS), None for
+    anything else (unknown)."""
     f = str(fmt or "").strip().lower()
     if not f:
         return None
     if f in ISOXML_FORMATS:
         return "isoxml"
-    if f in POINT_FORMATS or "ops_center" in f:
+    if f in POINT_FORMATS or f in ADAPT_FORMATS or "ops_center" in f:
         return "point"
     if f in CNH_FORMATS or f.startswith("cnh"):
         return "cnh"

@@ -47,7 +47,8 @@ Record, version 1:
     small_area  (0.3.7, optional) {tag: {path, name, rule}}  the small area kept per harvest file, measured again
                 after every cleaning of it (its polygon file copied into the work, small_area/<tag>/); 0.4.4:
                 plot_edits {plot: {remove: [ids], put_back: [ids]}}, the readings removed from a plot or put back
-                in it by hand (step 5), only when there is one
+                in it by hand (step 5), only when there is one; 0.4.6: + leave_out {id: [values]} in a plot
+                whose reading was put back with some of its values only (small_area.PART_RULE), only then
 A folder written before saved works existed (decoded/ and clean/<tag>/*_cleaning.json, no oced_work.json) is listed
 with legacy=True, its record rebuilt in memory from those files; nothing is written into it until it is saved. Such a
 record holds no inputs_left_out of its own: inputs_left_out(record) takes what its files carry (the decode reports

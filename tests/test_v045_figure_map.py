@@ -238,31 +238,34 @@ def test_step_5_says_when_step_1_has_another_figure(maps):
     note = ns["sa_figure_notice"]
     SA = {"method": "ground", "rule": "clip", "interior_m": 0.0}
     P1 = {"method": "sms", "rule": "clip", "interior": 0.0, "cv": 0.0}
-    assert note(P1, SA) == ("Step 1 now has figure as SMS's query; the table and the map below show figure grain / "
-                            "ground, as these plots were measured. Press Measure to measure them with figure as "
-                            "SMS's query and show it.")
+    # 0.4.6: what was measured first, then what step 1 has now, each choice in quotes
+    assert note(P1, SA) == ("The table and the map below are the plots as they were measured, with the figure 'grain "
+                            "/ ground'. Step 1 now has the figure 'as SMS's query': press Measure to measure the plots "
+                            "with it.")
     assert note(dict(P1, method="ground"), SA) is None
     assert note(dict(P1, method="grain"), SA) is None                        # an alias of the same figure
     t = note(dict(P1, method="ground", rule="full", interior=10.0), SA)
-    assert t.startswith(f"Step 1 now has edge rule {sa.EDGE_RULES['full']}, interior cut 10.00 m; the table and the "
-                        f"map below show edge rule {sa.EDGE_RULES['clip']}, interior cut 0.00 m,")
+    assert t == (f"The table and the map below are the plots as they were measured, with the edge rule "
+                 f"'{sa.EDGE_RULES['clip']}' and no interior cut. Step 1 now has the edge rule "
+                 f"'{sa.EDGE_RULES['full']}' and an interior cut of 10.00 m: press Measure to measure the plots with "
+                 "them.")
     assert note(P1, {"rule": "clip"}) is None and note(P1, None) is None      # 0.3.6 (no figure) / none measured
     # the calibration CV, to two decimals, beside the figure, the edge rule and the interior cut
     P0 = dict(P1, method="ground")
     assert note(dict(P0, cv=3.5), dict(SA, cv_pct=3.5)) is None
     assert note(dict(P0, cv=3.501), dict(SA, cv_pct=3.5)) is None                       # the same to two decimals
     assert note(dict(P0, cv=4.25), dict(SA, cv_pct=3.5)) == (
-        "Step 1 now has calibration CV 4.25 %; the table and the map below show calibration CV 3.50 %, as these plots "
-        "were measured. Press Measure to measure them with calibration CV 4.25 % and show it.")
-    assert note(dict(P0, cv=2.0), SA).startswith("Step 1 now has calibration CV 2.00 %; the table and the map below "
-                                                 "show no calibration CV,")
+        "The table and the map below are the plots as they were measured, with a calibration CV of 3.50 %. Step 1 now "
+        "has a calibration CV of 4.25 %: press Measure to measure the plots with it.")
+    assert note(dict(P0, cv=2.0), SA).startswith("The table and the map below are the plots as they were measured, "
+                                                 "with no calibration CV. Step 1 now has a calibration CV of 2.00 %:")
     assert note(dict(P1, cv=0.0), dict(SA, cv_pct=1.0)).startswith(
-        "Step 1 now has figure as SMS's query, no calibration CV; the table and the map below show figure grain / "
-        "ground, calibration CV 1.00 %,")
+        "The table and the map below are the plots as they were measured, with the figure 'grain / ground' and a "
+        "calibration CV of 1.00 %. Step 1 now has the figure 'as SMS's query' and no calibration CV:")
     src = open(APP, encoding="utf-8").read()
     i = src.index("def small_area_box(")
     body = src[i:src.index("\ndef ", i + 10)]
-    a, b, c = (body.index("sa_figure_notice(P1, SA)"), body.index("small_area_figures(SA, k)"),
+    a, b, c = (body.index("sa_figure_notice(P1, SA)"), body.index("small_area_figures(SA, k, R)"),
                body.index("small_area_map(C, SA"))
     assert a < b < c and "st.warning(note_" in body
 

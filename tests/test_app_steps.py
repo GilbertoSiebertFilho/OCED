@@ -257,7 +257,7 @@ def test_none_uses_the_export_as_it_is(field, tmp_path, monkeypatch):
     m = at.number_input(key="min_yield")
     assert not m.disabled
     sf = _starts_from(at)
-    assert "As it is" in sf.value and f"S0 minimum {float(m.value):,.3f} bu/ac" in sf.value
+    assert "As it is" in sf.value and f"S0 minimum {float(m.value):,.2f} bu/ac" in sf.value
     assert "Not imported as SMS" in sf.help
     C = _clean(at)
     assert "sms_import" not in C["R"] or not C["R"]["sms_import"]
@@ -1073,7 +1073,7 @@ def test_steps_1_and_2_lead_to_the_next_action(field, tmp_path, monkeypatch):
     _open(at, field["shp"])
     _apply_import(at, how="none")
     at.number_input(key="min_yield").set_value(2.0).run()
-    assert any("Step 3's S0 minimum then applies (now 2.000 bu/ac" in c.value for c in at.caption)
+    assert any("Step 3's S0 minimum then applies (now 2.00 bu/ac" in c.value for c in at.caption)
     _apply_import(at, how="sms", min=9999.0)
     assert any("leave no reading with a position" in w.value for w in at.warning)
     assert [e.proto.expanded for e in at.expander if e.label == "Edit the settings"] == [True]

@@ -30,10 +30,41 @@ Time (reading_times): the readings' own clock (the Time column with a time of da
 that carry their zone (an Operations Center IsoTime) shown in this computer's clock time; the combines are synchronised on that clock. A file without a time of day: each
 dataset's start time when every dataset name carries one ('YY/MM/DD-HH:MM:SS', the SMS / CNH dataset name) plus the
 readings' durations; else the file order with each reading's duration, one reading after the other (combines are
-then NOT shown working together). The player says which. No clock time is ever made up.
+then NOT shown working together). The player says which. A logged time of day is never changed; a time is made up
+only where the file has none: from a dataset name's start time plus the durations, from the readings' durations in
+the file order, or (0.4.6, below) by placing a dataset with no time at all after the timed ones. Those times are
+shown like the logged ones (the reading cards, reading_cards / _clock_text, write them as 'date · time' with no
+mark), so the note of the player and the line under the replay name every dataset whose order is reconstructed.
+
+The clock of each dataset (0.4.6): when only some datasets (or machines) have a time of day, or only some dataset names
+carry a start time (an SMS point export whose Time holds the date only, one dataset name without a start time among
+stamped ones; a merged file where one machine has real times and another only dates), the clock is decided per dataset
+and machine (basis kind "mixed"): a dataset's own times where it has them, else its name's start time plus the
+durations, else it is played on its date (the Time column's date) after the END of the timed datasets that start on
+or before that date, taken whole (one that runs past midnight is never cut), from the midnight of that date when none
+ends later, and at the end when no date is known, in file order; a dataset so placed never plays while a timed one
+does (one that starts on a later date included: it then starts after that one ends). One dataset without a stamp no
+longer sends the whole file to the file order. The player's note and the line under the replay in the app say which
+datasets have a reconstructed order (basis["datasets"], order_text); a combine with readings of such a dataset gets
+no estimated turn.
 
 Idle time: a gap of more than IDLE_GAP_S between two readings of a combine breaks its activity; a time when no combine
 works for more than IDLE_SKIP_S is skipped in playback when 'skip idle time' is on (the clock keeps the real time).
+
+Estimated turns (0.4.6, estimated_turns): a file with no position between two passes (an export of the harvested
+points only, or a gap of the log between passes) leaves the turns out. Each combine of the payload carries 'est':
+the paths estimated for those gaps (a smooth curve from the end of one pass to the start of the next, along the two
+travel directions, the times of the two readings; coded as the readings' columns and counted in max_bytes), and
+P['est_turns'] the rule's numbers. A path whose travel direction changes EST_TURN_DEG or more is a turn; any other
+(a gap inside a pass, two passes driven the same way) is only a path with no position, and the player says so
+('estimated path (no position)', not 'estimated turn'). The player draws a combine without logged motion
+(P['motion']) on such a path faint, the path dashed, and says it is estimated; it is never logged, never painted as
+harvested and never read by the import or the cleaning. A file without a clock (the SMS point exports checked carry
+no time of day) gets no estimated path: the time between two passes is not known, and the legend says so. That is why the
+'harvested points only' case is helped only when the export has the time of each reading (an Operations Center
+export, or a raw file the app reads). With the machines' motion (raw logs) the logged positions are drawn instead
+(their own gaps are estimated in engine/replay_motion), and add_motion takes the estimated paths of the combines it
+draws out of the payload (_drop_est_of_moving: kept only as the fallback when the motion cannot be read).
 
 Size: every column is quantised (positions 1e-7 deg, about 1 cm; direction 0.1 deg; width and distance 0.01 ft, WD_Q
 (0.01 m before 0.4.2: the player reads P['wd_q']); offset 0.01 m; yield 0.01 bu/ac, Y_Q (0.1 before 0.4.0: the player
@@ -91,6 +122,18 @@ from engine.clean import yield_clean
 FORMAT_VERSION = 1
 IDLE_GAP_S = 45.0          # a gap between two readings of one combine longer than this breaks its activity
 IDLE_SKIP_S = 90.0         # a time with no combine working longer than this is skipped in playback
+# estimated turns (estimated_turns): a stretch between two readings of one combine with no position in the file
+EST_GAP_S = 3.0            # a gap longer than this (and than EST_GAP_K x the readings' median duration) ...
+EST_GAP_K = 2.5
+EST_TURN_MAX_S = 300.0     # ... and at most this long ...
+EST_MIN_M = 3.0            # ... between two positions this far apart at least ...
+EST_MAX_M = 400.0          # ... and at most this far ...
+EST_MAX_V = 8.0            # ... that a machine could drive at this mean speed (m/s, straight line): an estimated turn
+EST_STEP_S = 1.0           # a point of the estimated path every this many seconds (EST_PTS points at least and most)
+EST_PTS = (6, 41)
+EST_MAX_POINTS = 150_000   # the points of all the estimated paths of a file: above, drawn every 2nd, 4th ... second
+EST_MAX_SHARE = 0.10       # ... and when their encoded columns pass this share of max_bytes (counted in the budget)
+EST_TURN_DEG = 120.0       # a path whose travel direction changes this much at least is a turn; less: a path only
 Y_Q = 0.01                 # the yield's quantum (bu/ac): the values shown are the real ones to two decimals
 MAX_BYTES = 5_500_000      # the encoded readings (base64) above this are thinned
 EDIT_MAX_BYTES = 16_000_000   # a cleaning replay the app can edit: every reading up to this, else no edit mode
@@ -331,63 +374,175 @@ def _clock_offset_h(epoch_s: float) -> float:
         return 0.0
 
 
+def _group_keys(g, det: dict, n: int) -> tuple[np.ndarray, list, list]:
+    """(group number of each reading, labels, dataset names): the readings split by dataset and machine (reading_times
+    decides the clock of each group). The groups are numbered in the order of their first reading in the file; a
+    label is the dataset's name, with the machine when the file has no dataset column or the dataset holds several
+    machines; the dataset name of each group ('' without a dataset column)."""
+    dcol, mcol = det.get("dataset"), det.get("machine")
+    names = _text(g[dcol]) if dcol and dcol in g else np.full(n, "", object)
+    machs = _text(g[mcol]) if mcol and mcol in g else np.full(n, "", object)
+    codes, uniq = pd.factorize(pd.Series([f"{a}\x1f{b}" for a, b in zip(names, machs)], dtype=object), sort=False)
+    pairs = [str(u).split("\x1f", 1) for u in uniq]
+    per_name: dict = {}
+    for nm, mc in pairs:
+        per_name.setdefault(nm, set()).add(mc)
+    labels = []
+    for nm, mc in pairs:
+        if nm and (not mc or len(per_name[nm]) == 1):
+            labels.append(nm)
+        elif nm:
+            labels.append(f"{nm} (machine {mc})")
+        elif mc:
+            labels.append(f"machine {mc}")
+        else:
+            labels.append("the readings without a dataset name")
+    return np.asarray(codes, np.int64), labels, [nm for nm, _mc in pairs]
+
+
+def _clock_secs(g, tcol: str, t, src_fmt, rows: np.ndarray) -> tuple[np.ndarray, str, str, str]:
+    """(seconds of the rows' own times, NaN elsewhere and where a time does not parse, zone, note, how: the note's
+    words after 'the readings' own times') of the readings `rows` (a boolean mask): a UTC log (src_fmt in
+    UTC_FORMATS) or times that carry their zone are moved to this computer's clock time, hour by hour; any other clock
+    is kept as written (the monitor's)."""
+    secs = t.astype("datetime64[ns]").astype("int64").to_numpy() / 1e9
+    ok = t.notna().to_numpy() & rows
+    secs = np.where(ok, secs, np.nan)
+    raw = _text(g[tcol])[rows]
+    sample = [v for v in raw[: min(len(raw), 2000)] if v][:200]
+    zoned = bool(sample) and sum(bool(_ZONED.search(v.strip())) for v in sample) >= 0.8 * len(sample)
+    if str(src_fmt or "") in UTC_FORMATS or zoned:
+        first = float(np.nanmin(secs))
+        hours = np.floor(np.where(ok, secs, first) / 3600.0)
+        uh = np.unique(hours)
+        off = {h: _clock_offset_h(h * 3600.0) for h in uh}
+        shift = np.array([off[h] for h in hours]) * 3600.0
+        secs = secs + shift
+        offs = sorted(set(off.values()))
+        zone = "this computer's clock time (UTC " + ", ".join(f"{o:+g} h" for o in offs) + ")"
+        how = "(" + ("with their time zone" if zoned else "UTC in the logs") + "), shown in " + zone
+    else:
+        zone = "the monitor's clock"
+        how = "as the monitor logged them"
+    note = "Clock: the readings' own times" + (" " if how.startswith("(") else ", ") + how + "."
+    return secs, zone, note, how
+
+
+def _fill_gaps(secs: np.ndarray, dur: np.ndarray, idx: np.ndarray) -> None:
+    """A reading of `idx` (file order) without a time: its predecessor's + its duration; the readings before the first
+    timed one: back from it by their durations (in place)."""
+    s = secs[idx]
+    if not np.isnan(s).any():
+        return
+    d = dur[idx]
+    for i in np.flatnonzero(np.isnan(s)):
+        s[i] = s[i - 1] + d[i] if i > 0 and np.isfinite(s[i - 1]) else np.nan
+    first_ok = np.flatnonzero(np.isfinite(s))
+    if len(first_ok):
+        j0 = first_ok[0]
+        s[:j0] = s[j0] - np.cumsum(d[:j0][::-1])[::-1]
+    secs[idx] = s
+
+
+def _stamp_of(name: str):
+    """The start time in a dataset name ('YY/MM/DD-HH:MM:SS', the SMS / CNH dataset name) as seconds of that clock
+    written as UTC, or None."""
+    m = _STAMP.search(name)
+    if not m:
+        return None
+    yy, mo, dd, hh, mi, ss_ = (int(x) for x in m.groups())
+    try:
+        return _dt.datetime(2000 + yy, mo, dd, hh, mi, ss_).replace(tzinfo=_dt.timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _quoted(labels: list, k: int = 6) -> str:
+    """'a', 'b' and 3 more: the names of a list in the player's notes."""
+    out = ", ".join(f"'{x}'" for x in labels[:k])
+    return out + (f" and {len(labels) - k} more" if len(labels) > k else "")
+
+
+def _n_ds(k: int) -> str:
+    return f"{k} dataset" + ("" if k == 1 else "s")
+
+
 def reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray, dict]:
     """(seconds of each reading on one clock, basis) of the readings in file order. basis["kind"]: "clock" (the
     readings' own time of day, the combines synchronised), "dataset" (each dataset's start time in its name plus the
-    durations, file order within a dataset), "order" (no clock: the file order with each reading's duration, one
-    reading after another). basis["zone"]: what the clock shows; basis["note"]: the sentence the player shows. The
-    seconds are since 1970-01-01 of the clock shown (a UTC log is moved to this computer's clock time)."""
+    durations, file order within a dataset), "mixed" (0.4.6: the clock decided per dataset and machine, below),
+    "order" (no clock: the file order with each reading's duration, one reading after another). basis["zone"]: what
+    the clock shows; basis["note"]: the sentence the player shows. The seconds are since 1970-01-01 of the clock shown
+    (a UTC log is moved to this computer's clock time). See _reading_times."""
+    secs, basis, _how = _reading_times(g, det, src_fmt)
+    return secs, basis
+
+
+HOW_CLOCK, HOW_NAME, HOW_PLACED, HOW_ORDER = 0, 1, 2, 3
+RECON_GAP_S = 60.0         # a dataset with no time at all starts this long after the readings it is placed after
+
+
+def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray, dict, np.ndarray]:
+    """reading_times and, per reading, how its time was found (HOW_CLOCK its own time of day, HOW_NAME its dataset
+    name's start time plus the durations, HOW_PLACED placed after the timed readings, HOW_ORDER the file order).
+
+    The readings are split by dataset and machine (_group_keys). A group whose Time column has a time of day (yield_
+    clean._parse_time's rule: 99 % of its readings parse, half of them not at midnight; half of them parse when the
+    file as a whole passes that rule, whose readings without a time then follow their predecessor) is on its own
+    clock. When
+    every group is, the whole file is ("clock", as before 0.4.6); when no group is, every dataset name carries a start
+    time ("dataset") or the file order is played ("order"), as before. Otherwise (0.4.6, "mixed": an SMS point export
+    whose Time holds the date only, with a dataset name without a start time among stamped ones; a merged file where
+    one machine has real times and another only dates) each group keeps what it has: its own clock, else its dataset
+    name's start time plus the readings' durations (file order), else it is placed on the date of its readings (the
+    Time column's date): RECON_GAP_S after the end of the timed groups that start on or before that date, taken whole
+    (a timed group that runs past midnight is never cut, so nothing is placed inside it), from the midnight of that
+    date when none ends later; after every timed group when no date is known. The groups so placed play one after the
+    other in that order (date, then file order), RECON_GAP_S apart, each in file order with the durations, and never
+    over a timed group: one that would overlap any (one that starts on a later date included, which a chain of placed
+    groups can run into) starts RECON_GAP_S after that group's end, until it overlaps none.
+    basis["datasets"] lists every group ({"name", "how": "clock" | "name" | "placed", "n", "date"}), and the note says
+    which have a reconstructed order. The per-reading array never goes to the payload."""
     n = len(g)
     tcol = det.get("time")
     dur = _num(g, det.get("duration_s"))
     med = float(np.nanmedian(dur)) if np.isfinite(dur).any() else 1.0
     dur = np.where(np.isfinite(dur) & (dur > 0) & (dur < 600), dur, med if med > 0 else 1.0)
+    t, has_tod = None, False
     if tcol and tcol in g and n:
         t, has_tod = yield_clean._parse_time(g[tcol])
-        if has_tod:
-            secs = t.astype("datetime64[ns]").astype("int64").to_numpy() / 1e9
-            ok = t.notna().to_numpy()
-            secs = np.where(ok, secs, np.nan)
-            raw = _text(g[tcol])
-            sample = [v for v in raw[: min(len(raw), 2000)] if v][:200]
-            zoned = bool(sample) and sum(bool(_ZONED.search(v.strip())) for v in sample) >= 0.8 * len(sample)
-            if str(src_fmt or "") in UTC_FORMATS or zoned:
-                first = float(np.nanmin(secs))
-                hours = np.floor(np.where(ok, secs, first) / 3600.0)
-                uh = np.unique(hours)
-                off = {h: _clock_offset_h(h * 3600.0) for h in uh}
-                shift = np.array([off[h] for h in hours]) * 3600.0
-                secs = secs + shift
-                offs = sorted(set(off.values()))
-                zone = "this computer's clock time (UTC " + ", ".join(f"{o:+g} h" for o in offs) + ")"
-                note = ("Clock: the readings' own times (" + ("with their time zone" if zoned else "UTC in the logs")
-                        + "), shown in " + zone + ".")
-            else:
-                zone = "the monitor's clock"
-                note = "Clock: the readings' own times, as the monitor logged them."
-            if np.isnan(secs).any():                            # a reading without a time: its predecessor + duration
-                for i in np.flatnonzero(np.isnan(secs)):
-                    secs[i] = secs[i - 1] + dur[i] if i > 0 and np.isfinite(secs[i - 1]) else np.nan
-                first_ok = np.flatnonzero(np.isfinite(secs))
-                if len(first_ok):
-                    j0 = first_ok[0]
-                    secs[:j0] = secs[j0] - np.cumsum(dur[:j0][::-1])[::-1]
-            return secs, {"kind": "clock", "zone": zone, "note": note, "column": tcol}
+    order_basis = {"kind": "order", "zone": "time since the first reading",
+                   "note": "No clock in the file: the readings play in the file order, one after another, each for "
+                           "its duration. Combines are not shown working at the same time."}
+    if not n:
+        return np.zeros(0), order_basis, np.zeros(0, np.int8)
+    codes, labels, gnames = _group_keys(g, det, n)
+    members = [np.flatnonzero(codes == k) for k in range(len(labels))]
+    gclock = [False] * len(labels)
+    if t is not None:
+        good = t.notna().to_numpy()
+        tt = t.to_numpy("datetime64[ns]")
+        for k, idx in enumerate(members):
+            gk = good[idx]
+            if not gk.any() or gk.mean() < (0.5 if has_tod else 0.99):
+                continue
+            v = tt[idx][gk]
+            tod = (v - v.astype("datetime64[D]")).astype("int64")
+            gclock[k] = bool((tod != 0).mean() >= 0.5)
+    if all(gclock):                                               # every dataset on its own clock (before 0.4.6 too)
+        secs, zone, note, _w = _clock_secs(g, tcol, t, src_fmt, np.ones(n, bool))
+        _fill_gaps(secs, dur, np.arange(n))
+        return secs, {"kind": "clock", "zone": zone, "note": note, "column": tcol}, np.full(n, HOW_CLOCK, np.int8)
     dcol = det.get("dataset")
-    if dcol and dcol in g and n:
+    if not any(gclock) and dcol and dcol in g:                    # no clock: every dataset name with its start time
         names = _text(g[dcol])
         starts = {}
         for nm in pd.unique(names):
-            m = _STAMP.search(nm)
-            if not m:
+            s0 = _stamp_of(nm)
+            if s0 is None:
                 starts = None
                 break
-            yy, mo, dd, hh, mi, ss_ = (int(x) for x in m.groups())
-            try:
-                starts[nm] = _dt.datetime(2000 + yy, mo, dd, hh, mi, ss_).replace(tzinfo=_dt.timezone.utc).timestamp()
-            except ValueError:
-                starts = None
-                break
+            starts[nm] = s0
         if starts:
             secs = np.empty(n)
             for nm in starts:
@@ -395,11 +550,123 @@ def reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray,
                 secs[idx] = starts[nm] + np.r_[0.0, np.cumsum(dur[idx])[:-1]]
             return secs, {"kind": "dataset", "zone": "the dataset names' clock",
                           "note": "No time of day in the file: each dataset starts at the time in its name, then its "
-                                  "readings follow one another by their durations (file order)."}
-    secs = np.r_[0.0, np.cumsum(dur)[:-1]] if n else np.zeros(0)
-    return secs, {"kind": "order", "zone": "time since the first reading",
-                  "note": "No clock in the file: the readings play in the file order, one after another, each for its "
-                          "duration. Combines are not shown working at the same time."}
+                                  "readings follow one another by their durations (file order)."}, \
+                np.full(n, HOW_NAME, np.int8)
+    stamps = [(_stamp_of(nm) if nm else None) for nm in gnames]
+    if not any(gclock) and not any(s is not None for s in stamps):   # no clock, no start time: the file order
+        return np.r_[0.0, np.cumsum(dur)[:-1]], order_basis, np.full(n, HOW_ORDER, np.int8)
+    # mixed: each dataset (and machine) with what it has
+    secs = np.full(n, np.nan)
+    how = np.full(n, HOW_PLACED, np.int8)
+    zone, clock_how = "the dataset names' clock", ""
+    if any(gclock):
+        rows = np.zeros(n, bool)
+        for k, idx in enumerate(members):
+            rows[idx] = gclock[k]
+        csecs, zone, _n, clock_how = _clock_secs(g, tcol, t, src_fmt, rows)
+        for k, idx in enumerate(members):
+            if gclock[k]:
+                secs[idx] = csecs[idx]
+                _fill_gaps(secs, dur, idx)
+                how[idx] = HOW_CLOCK
+    for k, idx in enumerate(members):
+        if not gclock[k] and stamps[k] is not None:
+            secs[idx] = stamps[k] + np.r_[0.0, np.cumsum(dur[idx])[:-1]]
+            how[idx] = HOW_NAME
+    # the date of each group's readings (the Time column, date only or not): where a group with no time is placed
+    day = [None] * len(labels)
+    if t is not None:
+        tt = t.to_numpy("datetime64[ns]")
+        good = t.notna().to_numpy()
+        for k, idx in enumerate(members):
+            v = tt[idx][good[idx]]
+            if len(v):
+                day[k] = int(v.astype("datetime64[D]").astype("int64").min())
+    # each timed group (its own clock or its name's start time) taken whole: the date it starts on and its end. A
+    # group without a time is placed after the END of the timed groups that start on or before its date, never inside
+    # one: a group that starts late in the evening and runs past midnight is not cut at midnight (taking the date of
+    # each reading did, and a group placed on that date could start while it was still playing)
+    tgroups = []                                  # (day it starts on, start, end) of each timed group
+    for k, idx in enumerate(members):
+        if how[idx[0]] != HOW_PLACED:
+            s0 = float(np.nanmin(secs[idx]))
+            tgroups.append((math.floor(s0 / 86400.0), s0, float(np.nanmax(secs[idx] + dur[idx]))))
+    placed = sorted((k for k in range(len(labels)) if how[members[k][0]] == HOW_PLACED),
+                    key=lambda k: (day[k] if day[k] is not None else math.inf, members[k][0]))
+    last_end = -math.inf
+    for k in placed:
+        idx = members[k]
+        if day[k] is not None:                    # its date: after the timed groups that start on or before it,
+            base = max([day[k] * 86400.0] +       # not before the midnight that starts it
+                       [e + RECON_GAP_S for d0, _s0, e in tgroups if d0 <= day[k]])
+        else:                                     # no date: after every timed group
+            base = max(e for _d0, _s0, e in tgroups) + RECON_GAP_S
+        start = max(base, last_end + RECON_GAP_S)
+        rel = np.r_[0.0, np.cumsum(dur[idx])[:-1]]
+        span = float(rel[-1] + dur[idx][-1])
+        # never over a timed group, one that starts on a later date included (a chain of placed groups can run into
+        # it; one combine's readings are sorted by time, so it would alternate between the two): after its end
+        while True:
+            hit = [e for _d0, s0, e in tgroups if start < e and s0 < start + span]
+            if not hit:
+                break
+            start = max(hit) + RECON_GAP_S
+        secs[idx] = start + rel
+        last_end = start + span
+    word = {HOW_CLOCK: "clock", HOW_NAME: "name", HOW_PLACED: "placed"}
+    ds = []
+    for k, idx in enumerate(members):
+        h = int(how[idx[0]])
+        ds.append({"name": labels[k], "how": word[h], "n": int(len(idx)),
+                   "date": (str(np.datetime64(day[k], "D")) if day[k] is not None else None)})
+    by = {w: [d["name"] for d in ds if d["how"] == w] for w in ("clock", "name", "placed")}
+    parts = ["Not every dataset has a time of day: the order of some is reconstructed."]
+    if by["clock"]:
+        parts.append(f"On the readings' own times{' ' if clock_how.startswith('(') else ', '}{clock_how}: "
+                     f"{_n_ds(len(by['clock']))}, {_quoted(by['clock'])}.")
+    if by["name"]:
+        parts.append(f"Order reconstructed from the start time in the dataset name, then the readings one after "
+                     f"another by their durations (file order): {_n_ds(len(by['name']))}, {_quoted(by['name'])}.")
+    if by["placed"]:
+        parts.append(f"Order reconstructed with no time at all (no time of day, no start time in the name), played "
+                     f"after the timed datasets that start on the same date (from the midnight of that date when "
+                     f"none does, at the end when no date is known), in file order, never while a timed one plays: "
+                     f"{_n_ds(len(by['placed']))}, {_quoted(by['placed'])}; their clock times are not logged.")
+    basis = {"kind": "mixed", "zone": zone + " (order partly reconstructed)", "note": " ".join(parts),
+             "datasets": ds}
+    if tcol:
+        basis["column"] = tcol
+    return secs, basis, how
+
+
+def order_text(basis: dict) -> str:
+    """The line under the replay that says which datasets have a reconstructed order ('' on the readings' own clock):
+    the app writes it under the player (the player itself shows basis["note"])."""
+    kind = (basis or {}).get("kind")
+    if kind == "mixed":
+        ds = basis.get("datasets") or []
+        rec = [d for d in ds if d.get("how") != "clock"]
+        name = [d["name"] for d in rec if d["how"] == "name"]
+        plc = [d["name"] for d in rec if d["how"] == "placed"]
+        out = (f"Reconstructed order in {len(rec)} of {len(ds)} datasets (no time of day in these datasets: the "
+               "times of their readings are not the logged ones).")
+        if name:
+            out += (f" From the start time in the dataset name, then the readings' durations in file order: "
+                    f"{_quoted(name, 12)}.")
+        if plc:
+            out += (f" No time at all, played after the timed datasets that start on their date, in file order, "
+                    f"never while a timed one plays: {_quoted(plc, 12)}.")
+        clk = [d["name"] for d in ds if d.get("how") == "clock"]
+        if clk:
+            out += f" On the readings' own times: {_quoted(clk, 12)}."
+        return out
+    if kind == "dataset":
+        return ("Reconstructed order in every dataset: each starts at the time in its name, its readings follow one "
+                "another by their durations (file order).")
+    if kind == "order":
+        return ("Reconstructed order for the whole file: no clock, the readings play in the file order, one after "
+                "another.")
+    return ""
 
 
 # ------------------------------------------------------------------------------------------------- encoding
@@ -478,6 +745,78 @@ def _short_name(machine: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------- the payload
+def estimated_turns(t, x, y, ang_deg, dist_m, dur_s, step_s: float = EST_STEP_S) -> list:
+    """The turns between two passes of one combine that a file without positions there leaves out (an export of the
+    harvested points only, a gap between passes), drawn by the player as ESTIMATED paths: never logged, never read by
+    the import or the cleaning. t (s), x, y (m, a local plane), ang_deg (the travel direction the player draws, deg),
+    dist_m and dur_s of the readings of ONE combine in time order. Returns [(i, t_a, t_b, xs, ys, turn)]: after
+    reading i, from its time t_a to the next reading's t_b, the points xs, ys (m) of the path, both readings included,
+    and turn: True when the travel direction of the two readings differs by EST_TURN_DEG or more (an estimated turn,
+    from one pass to the next in the other direction), False for any other gap (an estimated path with no position:
+    a gap inside a pass, or between two passes driven the same way), which the player does not call a turn.
+
+    A path is estimated between readings i and i + 1 when no position is in the file for longer than EST_GAP_S (and
+    than EST_GAP_K x the readings' median duration), at most EST_TURN_MAX_S, the two positions EST_MIN_M to EST_MAX_M
+    apart and no farther than a drive at EST_MAX_V m/s: a cubic Hermite curve from the end of one pass to the start of
+    the next, leaving along the travel direction of the first and arriving along that of the second, its tangents
+    the readings' speed times the gap, at most max(2 x the distance, 15 m) (a U-turn between two neighbouring passes
+    then reaches out about half the distance between them beyond the ends; two readings of one pass give a straight
+    line). The points are spread evenly along the curve, one every step_s seconds (EST_PTS). Shorter, longer or
+    implausible gaps: no path (the player holds the combine or lets it jump, as before)."""
+    t = np.asarray(t, float)
+    n = len(t)
+    if n < 2:
+        return []
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    dur = np.asarray(dur_s, float)
+    med = float(np.nanmedian(dur)) if np.isfinite(dur).any() else 1.0
+    gmin = max(EST_GAP_S, EST_GAP_K * (med if med > 0 else 1.0))
+    dt = np.diff(t)
+    D = np.hypot(np.diff(x), np.diff(y))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cand = (dt > gmin) & (dt <= EST_TURN_MAX_S) & (D >= EST_MIN_M) & (D <= EST_MAX_M) & (D / dt <= EST_MAX_V)
+        v = np.where(np.isfinite(dist_m) & np.isfinite(dur) & (dur > 0), np.asarray(dist_m, float) / dur, np.nan)
+    a = np.radians(np.asarray(ang_deg, float))
+    s = np.linspace(0.0, 1.0, 101)
+    h00, h10, h01, h11 = 2 * s ** 3 - 3 * s ** 2 + 1, s ** 3 - 2 * s ** 2 + s, -2 * s ** 3 + 3 * s ** 2, s ** 3 - s ** 2
+    out = []
+    for i in np.flatnonzero(cand):
+        if not (np.isfinite(x[i]) and np.isfinite(y[i]) and np.isfinite(x[i + 1]) and np.isfinite(y[i + 1])
+                and np.isfinite(a[i]) and np.isfinite(a[i + 1])):
+            continue
+        g, d = float(dt[i]), float(D[i])
+        vv = [q for q in (v[i], v[i + 1]) if np.isfinite(q) and q > 0]
+        vm = float(np.mean(vv)) if vv else d / g
+        k = min(vm * g, max(2.0 * d, 15.0))
+        cx = h00 * x[i] + h10 * k * math.sin(a[i]) + h01 * x[i + 1] + h11 * k * math.sin(a[i + 1])
+        cy = h00 * y[i] + h10 * k * math.cos(a[i]) + h01 * y[i + 1] + h11 * k * math.cos(a[i + 1])
+        L = np.r_[0.0, np.cumsum(np.hypot(np.diff(cx), np.diff(cy)))]
+        m = int(min(EST_PTS[1], max(EST_PTS[0], round(g / max(step_s, 0.1)) + 1)))
+        if L[-1] <= 0:
+            continue
+        at = np.linspace(0.0, L[-1], m)
+        turn = abs(((math.degrees(a[i + 1] - a[i]) + 180.0) % 360.0) - 180.0) >= EST_TURN_DEG
+        out.append((int(i), float(t[i]), float(t[i + 1]), np.interp(at, L, cx), np.interp(at, L, cy), bool(turn)))
+    return out
+
+
+def _est_part(T: list, t_lo: float, kx: float, ky: float) -> dict:
+    """The estimated paths of one combine (estimated_turns) as the payload carries them, coded like the readings'
+    columns (_varint: zig-zag LEB128 varints of the deltas, base64): 'n' paths, 't' their start and end times
+    (deciseconds since the first reading, two per path), 'k' the points of each, 'u' 1 for a turn and 0 for a path
+    only, 'lon' / 'lat' the points (1e-7 deg from the payload's centre, one after the other)."""
+    return {"n": len(T), "n_turn": int(sum(1 for q in T if q[5])),
+            "t": _varint(_q([v for q in T for v in (q[1] - t_lo, q[2] - t_lo)], 0.1)),
+            "k": _varint([len(q[3]) for q in T]), "u": _varint([int(q[5]) for q in T]),
+            "lon": _varint(_q(np.concatenate([q[3] for q in T]) / kx, 1e-7)),
+            "lat": _varint(_q(np.concatenate([q[4] for q in T]) / ky, 1e-7))}
+
+
+def _est_bytes(E: dict) -> int:
+    """The encoded size of an estimated part (_est_part): its base64 columns."""
+    return sum(len(E[k]) for k in ("t", "k", "u", "lon", "lat"))
+
+
 def replay_payload(path: str, kind: str = "auto", outline=None, title: str | None = None, makes: dict | None = None,
                    hints: dict | None = None, steps: dict | None = None, max_bytes: int = MAX_BYTES,
                    yield_col: str | None = None, g=None, rows: bool = False, zones=None,
@@ -513,7 +852,7 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
     if "Src_Fmt" in g:
         u = pd.unique(_text(g["Src_Fmt"]))
         src_fmt = str(u[0]) if len(u) == 1 else None
-    secs, basis = reading_times(g, det, src_fmt)
+    secs, basis, how_t = _reading_times(g, det, src_fmt)
     ok &= np.isfinite(secs)
     ycol = yield_col if (yield_col and yield_col in g) else det.get("yield")
     yld = _num(g, ycol)
@@ -603,6 +942,8 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
                   if rauto is not None else [])
     auto_idx = {c: i + 1 for i, c in enumerate(auto_codes)}
     out_c, total_bytes, n_used = [], 0, int(ok.sum())
+    est_in = []                                                 # per combine: what estimated_turns needs
+    n_clock_c = 0                                               # combines all of whose readings are on a clock
     all_y, all_m, all_s = [], [], []
     for ci, m in enumerate(combos):
         idx = np.flatnonzero(ok & (machines == m))
@@ -697,17 +1038,44 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
         })
         if rows:
             out_c[-1]["rows"] = idx.tolist()
+        # a gap between readings is real only on a clock: a combine with a reading of a reconstructed order (a dataset
+        # without a time of day, "mixed") gets no estimated path
+        if len(idx) and bool((how_t[idx] == HOW_CLOCK).all()):
+            est_in.append((t_m, x, y, ang, d, dur[idx]))
+            n_clock_c += 1
+        else:
+            est_in.append(((), (), (), (), (), ()))
+    # the estimated paths (estimated_turns): one point a second, fewer (every 2nd, 4th ... second) when they would
+    # pass EST_MAX_POINTS or their encoded columns EST_MAX_SHARE of max_bytes; their bytes count in the budget below
+    est_step, n_est_turns, n_est_paths = EST_STEP_S, 0, 0
+    while True:
+        est_all = [estimated_turns(*e, step_s=est_step) for e in est_in]
+        n_pts = sum(len(q[3]) for T in est_all for q in T)
+        est_parts = [_est_part(T, t_lo, kx, ky) if T else None for T in est_all]
+        est_bytes = sum(_est_bytes(E) for E in est_parts if E)
+        if (n_pts <= EST_MAX_POINTS and est_bytes <= EST_MAX_SHARE * max_bytes) or est_step >= 64:
+            break
+        est_step *= 2
+    for C, E in zip(out_c, est_parts):
+        if not E:
+            continue
+        n_est_turns += E["n_turn"]
+        n_est_paths += E["n"] - E["n_turn"]
+        C["est"] = E
     # thinning: every k-th reading of each combine, the distance of the readings skipped added to the one kept
     enc_cols = ("t", "lon", "lat", "dir", "w", "d", "off", "y", "m", "s", "f")
+    # (the estimated paths' bytes are counted: the readings get what they leave of max_bytes)
     thin = 1
+    budget = max(max_bytes - est_bytes, 1)
     while True:
         total_bytes = 0
         for C in out_c:
             C["enc"] = _encode_cols(C["cols"], thin)
             total_bytes += sum(len(v) for v in C["enc"].values())
-        if total_bytes <= max_bytes or thin >= 64:
+        if total_bytes <= budget or thin >= 64:
             break
-        thin = int(math.ceil(thin * total_bytes / max_bytes * 1.05)) if thin == 1 else thin + 1
+        thin = int(math.ceil(thin * total_bytes / budget * 1.05)) if thin == 1 else thin + 1
+    total_bytes += est_bytes
     for C in out_c:
         C["data"] = C.pop("enc")
         C.pop("cols")
@@ -745,6 +1113,23 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
         "t0": float(t_lo), "t_end": round(t_hi - t_lo, 1), "y_q": Y_Q, "wd_q": WD_Q,
         "basis": basis, "idle": [[round(a - t_lo, 1), round(b - t_lo, 1)] for a, b in gaps],
         "idle_gap_s": IDLE_GAP_S, "idle_skip_s": IDLE_SKIP_S, "sms_rect": bool(sms_out),
+        "est_turns": {"n": int(n_est_turns + n_est_paths), "n_turn": int(n_est_turns),
+                      "n_path": int(n_est_paths), "step_s": float(est_step), "bytes": int(est_bytes),
+                      "gap_s": [EST_GAP_S, EST_TURN_MAX_S], "min_m": EST_MIN_M, "max_m": EST_MAX_M,
+                      "max_v": EST_MAX_V, "turn_deg": EST_TURN_DEG,
+                      "note": ("" if basis.get("kind") == "clock" else
+                               ("Some datasets have no time of day: the time between two of their passes is not "
+                                "known, so the combines with readings of those datasets get no estimated turn; the "
+                                "combines on their own clock do" if n_clock_c else
+                                "Some datasets have no time of day and no combine has its own clock: the time "
+                                "between two passes is not known, so no turn is estimated (the combine goes from "
+                                "the end of one pass to the start of the next)")
+                               if basis.get("kind") == "mixed" else
+                               "No clock in the file: the time between two passes is not known, so no turn is "
+                               "estimated (the combine goes from the end of one pass to the start of the next). "
+                               "Estimated turns need a file with the time of each reading, such as an Operations "
+                               "Center export or a raw file read by the app (the SMS point exports checked carry "
+                               "none)")},
         "src_fmt": src_fmt, "center": [lon0, lat0],
         "bbox": ([float(lon[ok].min()), float(lat[ok].min()), float(lon[ok].max()), float(lat[ok].max())]
                  if ok.any() else None),
@@ -970,7 +1355,13 @@ def reading_cards(g, rows, record: dict | None = None, steps: dict | None = None
     way, Swath width · distance, State (the player's stateText). record: the cleaning record (limits and step
     names); steps: {Rem_By code: name} (else from the record). The small area's and the zone's lines are the
     caller's. The same words as the player's, the logged yield and speed beside the filtered ones with their unit
-    (0.4.2: the player writes it too). Pure."""
+    (0.4.2: the player writes it too). 0.4.6: the Dry yield, Moisture and Speed rows of a flagged file with its fates
+    also carry 'check' {value, limits: [{step, lo, hi, out ('below' / 'above' / ''), reached}]}: the value of the line
+    compared with every limit shown on it, whether or not the step reached the reading (reached: the reading was
+    kept, or the step comes no later than the one that removed it; a reading removed by hand, by the step that
+    removed it in the automatic cleaning, Rem_Auto). The arrow (▼ / ▲, as the player's) still marks only the steps it
+    reached; the check lets the app say the state of each limit without claiming a test the step never made (the
+    ticks of Put back, small area). The line's text and html are unchanged. Pure."""
     rows = [int(r) for r in rows]
     if not rows:
         return {}
@@ -1023,6 +1414,24 @@ def reading_cards(g, rows, record: dict | None = None, steps: dict | None = None
             return ""
         return (("3-sigma limits of all the combines (one group)" if lim_all else "3-sigma limits of this combine")
                 + ": " + ", ".join(parts))
+
+    def check_of(cid, code, v, attr, i):
+        # 0.4.6: the value against every limit shown on its line (lim_keys, the record's lo and hi as out_txt reads
+        # them), each said reached or not by the reading (as out_txt decides it; a reading removed by hand by its
+        # automatic fate)
+        c_ = code
+        if c_ == "SM" and rauto is not None:
+            c_ = str(rauto[i])
+        oc = _ord(c_)
+        lims = []
+        for k in lim_keys(cid, attr):
+            lo, hi = LIM[cid][k][0], LIM[cid][k][1]
+            o = ""
+            if math.isfinite(v):
+                o = "below" if (lo is not None and v < lo) else "above" if (hi is not None and v > hi) else ""
+            lims.append({"step": k, "lo": lo, "hi": hi, "out": o,
+                         "reached": (not c_) or (oc >= 3 and _ord(k) <= oc)})
+        return {"value": (float(v) if math.isfinite(v) else None), "limits": lims}
 
     def out_txt(cid, code, v, attr):
         if not math.isfinite(v):
@@ -1080,22 +1489,24 @@ def reading_cards(g, rows, record: dict | None = None, steps: dict | None = None
         def differs(a, b):
             return a is not None and math.isfinite(a) and math.isfinite(b) and abs(a - b) > 0.005
 
-        def row(label, val, unit, note="", out_="", lim=""):
+        def row(label, val, unit, note="", out_="", lim="", check=None):
             h = (f"<b>{E(val)}</b> {E(unit)}" + (f" <i>{E(note)}</i>" if note else "")
                  + (f' <b class="out">{E(out_)}</b>' if out_ else "")
                  + (f' <span class="lim">{E(lim)}</span>' if lim else ""))
             t = (f"{val} {unit}" + (f" {note}" if note else "") + (f" {out_}" if out_ else "")
                  + (f" · {lim}" if lim else ""))
-            R_.append({"label": label, "html": h, "text": t})
+            R_.append({"label": label, "html": h, "text": t, **({"check": check} if check is not None else {})})
 
         row("Dry yield", _cfmt(yv), "bu/ac",
             f"(as filtered; logged {_cfmt(y_log)} bu/ac)" if differs(y_f, y_log) else "",
-            out_txt(cid, code, yv, "yield") if fated else "", lim_txt(cid, "yield") if fated else "")
+            out_txt(cid, code, yv, "yield") if fated else "", lim_txt(cid, "yield") if fated else "",
+            check_of(cid, code, yv, "yield", i) if fated else None)
         row("Moisture", _cfmt(mv), "%", "", out_txt(cid, code, mv, "moisture") if fated else "",
-            lim_txt(cid, "moisture") if fated else "")
+            lim_txt(cid, "moisture") if fated else "", check_of(cid, code, mv, "moisture", i) if fated else None)
         row("Speed", _cfmt(sv), "mph",
             f"(after the swath step; logged {_cfmt(s_log)} mph)" if differs(s_f, s_log) else "",
-            out_txt(cid, code, sv, "speed") if fated else "", lim_txt(cid, "speed") if fated else "")
+            out_txt(cid, code, sv, "speed") if fated else "", lim_txt(cid, "speed") if fated else "",
+            check_of(cid, code, sv, "speed", i) if fated else None)
         wn = f"(logged {_cfmt(w_l / FT)} ft)" if differs(w_l, w) else ""
         R_.append({"label": "Swath width",
                    "html": f"<b>{_cfmt(w / FT)}</b> ft" + (f" <i>{E(wn)}</i>" if wn else "")
@@ -1514,20 +1925,22 @@ def _clean_floats(o):
 def build(path: str, out: str | None = None, boundary: str | None = None, raw: str | None = None,
           makes: dict | None = None, title: str | None = None, height: int | None = None,
           max_bytes: int = MAX_BYTES, kind: str = "auto", zones=None, zone_column: str | None = None,
-          zone_csv: str | None = None, motion: str | None = None, motion_field: str | None = None) -> dict:
+          zone_csv: str | None = None, motion: str | None = None, motion_field: str | None = None,
+          motion_format: str = "jd_jdl") -> dict:
     """The payload of a file (with the boundary rings of a polygon file, the make hints of raw data, the step names
     of a cleaning record found beside a flagged file, a management zone map) and, with out, the standalone HTML
     written there; with zone_csv (and a zone map) the table of the management zones (zones.write_csv). motion: a
     folder of raw John Deere .jdl logs of the same field: the payload then carries P['motion']
     (engine/replay_motion.py: every logged position, the header state, the tractors with their carts, the
-    unloadings) and its timeline covers the machines' whole time in the field."""
+    unloadings) and its timeline covers the machines' whole time in the field. motion_format (0.4.6): 'cnh_cn1' or
+    'jd_gs3_rcd' when motion is a Case IH / New Holland or a GreenStar 3 card (every combine of the card)."""
     outline = boundary_rings(boundary) if boundary else None
     hints = make_hints(raw) if raw else {}
     steps = steps_of_record(path)
     P = replay_payload(path, kind=kind, outline=outline, title=title, makes=makes, hints=hints,
                        steps=steps, max_bytes=max_bytes, zones=zones, zone_column=zone_column)
     if motion:
-        add_motion(P, motion, field=motion_field)
+        add_motion(P, motion, field=motion_field, fmt=motion_format)
     P = _clean_floats(P)
     if out:
         with open(out, "w", encoding="utf-8", newline="\n") as fh:
@@ -1539,18 +1952,24 @@ def build(path: str, out: str | None = None, boundary: str | None = None, raw: s
 
 
 def add_motion(P: dict, root: str, field: str | None = None, log=print, season: int | None = None,
-               units: list | None = None) -> dict:
+               units: list | None = None, fmt: str | None = None, unit_ids=None) -> dict:
     """P['motion'] from the raw logs under root (engine/replay_motion.motion_part; field / season: the display's
     field name and the harvest year, units: the logs already read by replay_motion.load_units), the end of the
     timeline moved to the last machine's last moment in the field and the idle gaps made again: a time is idle only
     when no combine harvests and no machine moves or unloads (IDLE_SKIP_S). Changes P in place and returns it; P is
     left as it was when the logs hold no machine of the field. The readings (P['combines']) are never changed: the
-    motion is a layer of the view only."""
+    motion is a layer of the view only (only the estimated paths of the combines it draws are taken out,
+    _drop_est_of_moving). fmt / unit_ids (0.4.6): the raw format and the units the file was decoded
+    from, when units is None and the raw data is not .jdl logs (replay_motion.load_units_for: a .cn1 or a GreenStar 3
+    card)."""
     from engine import replay_motion
+    if units is None and fmt and fmt != replay_motion.FMT_JDL:
+        units = replay_motion.load_units_for(fmt, root, unit_ids or (), log=log)
     M = replay_motion.motion_part(root, P, field=field, log=log, season=season, units=units)
     if not M:
         return P
     P["motion"] = M
+    _drop_est_of_moving(P, M)
     P["t_end"] = max(float(P.get("t_end") or 0.0), float(M["t_end"]))
     ivs = sorted([list(r) for C in P["combines"] for r in C["runs"]] + [list(r) for r in M["active"]])
     gaps, cur = [], None
@@ -1570,6 +1989,35 @@ def add_motion(P: dict, root: str, field: str | None = None, log=print, season: 
         gaps.append([round(cur[1], 1), P["t_end"]])
     P["idle"] = gaps
     return P
+
+
+def _drop_est_of_moving(P: dict, M: dict) -> None:
+    """The estimated paths (estimated_turns) of the combines the motion M draws, taken out of P: the player draws a
+    combine with logged motion from its logged positions and never its estimated paths (estTurnAt), so their bytes
+    would only weigh on the page. replay_payload makes them before the motion is read and keeps them as the fallback
+    when the motion cannot be read (with_motion in the app, a card with no combine of the field); once the motion is
+    in P they go, with P['est_turns'] counted again and P['bytes'] less their bytes. The readings and their thinning
+    are left as they are (they were sized with the paths' bytes taken out of max_bytes, so the page only gets
+    smaller). New dicts are made for the combines changed (P may be a shallow copy of a cached payload)."""
+    moving = {u.get("num") for u in (M.get("units") or []) if u.get("kind") == "combine"}
+    if not moving or not any(C.get("est") and C.get("num") in moving for C in P.get("combines") or []):
+        return
+    out, dropped = [], 0
+    for C in P["combines"]:
+        if C.get("est") and C.get("num") in moving:
+            dropped += _est_bytes(C["est"])
+            C = {k: v for k, v in C.items() if k != "est"}
+        out.append(C)
+    P["combines"] = out
+    E = dict(P.get("est_turns") or {})
+    left = [C["est"] for C in out if C.get("est")]
+    n_turn = sum(int(e.get("n_turn", 0)) for e in left)
+    n_all = sum(int(e.get("n", 0)) for e in left)
+    E.update({"n": n_all, "n_turn": n_turn, "n_path": n_all - n_turn,
+              "bytes": max(int(E.get("bytes", 0)) - dropped, 0)})
+    P["est_turns"] = E
+    if "bytes" in P:
+        P["bytes"] = max(int(P["bytes"]) - dropped, 0)
 
 
 def boundary_rings(path: str) -> list:
@@ -1638,11 +2086,15 @@ def main(argv=None) -> int:
     ap.add_argument("--zone-column", default=None, help="the column of the zone map that holds the zones (default: "
                                                         "the best candidate, such as 'zone')")
     ap.add_argument("--zone-csv", default=None, help="write the table of the management zones (zone_yield.csv) here")
-    ap.add_argument("--motion", default=None, help="a folder of the raw John Deere .jdl logs of the same field: every "
+    ap.add_argument("--motion", default=None, help="a folder of the raw John Deere .jdl logs of the same field (or a card: "
+                                                  "--motion-format): every "
                                                   "logged position, the header state, the tractors with their grain "
                                                   "carts and the unloadings (engine/replay_motion.py)")
     ap.add_argument("--motion-field", default=None, help="the display's field name in those logs (default: the field "
                                                         "of the most files of the latest season)")
+    ap.add_argument("--motion-format", default="jd_jdl", choices=["jd_jdl", "cnh_cn1", "jd_gs3_rcd"],
+                    help="the raw format of --motion: John Deere .jdl logs (default), a Case IH / New Holland card "
+                         "(.cn1) or a John Deere GreenStar 3 card (every combine of the card)")
     a = ap.parse_args(argv)
     if (a.zone_column or a.zone_csv) and not a.zones:
         ap.error("--zone-column and --zone-csv need --zones")
@@ -1664,7 +2116,7 @@ def main(argv=None) -> int:
     try:
         P = build(a.input, a.out, boundary=a.boundary, raw=a.raw, makes=makes, title=a.title, kind=a.kind,
                   max_bytes=int(a.max_mb * 1e6), zones=a.zones, zone_column=a.zone_column, zone_csv=a.zone_csv,
-                  motion=a.motion, motion_field=a.motion_field)
+                  motion=a.motion, motion_field=a.motion_field, motion_format=a.motion_format)
     except ValueError as e:                                     # a zone map that cannot be used: the reason, no trace
         if not a.zones:
             raise

@@ -30,6 +30,28 @@ and day; every display writes its own logs):
   cart (hitch to axle: read per tractor, TRACTOR['L'] when the file has none); no cart scale and no unloading signal.
 All the displays log on the receivers' clock (GPS-synchronised UTC, ms): the machines are on one time base.
 
+THE OTHER RAW FORMATS (0.4.6, load_units_for): the same motion from the combines' own records, read aside by the
+format's reader (nothing of the decode or the cleaning reads them), one unit per combine of the file, no tractor and
+no unloading channel in either (the unloadings are then not known, never 0):
+- a Case IH / New Holland AFS Pro 700 card (.cn1, engine/formats/cnh_cn1.motion_records): a record a second with a
+  position, the display's heading and the logging bit (.tlo[0] bit 0); the records with the bit off (dropped by the
+  decode) are logged too, so the turns at the headlands have positions. The position is the middle of the header (the
+  card's reading point): the front axle is drawn CNH_HEADER_M behind it (a drawing default, not in the card). Header
+  up = the logging bit off (area counting off, not a height sensor). Time: the display clock (the readings' clock),
+  with the receiver's own spacing.
+- a John Deere GreenStar 3 card (.fdl / .fdd, engine/formats/jd_gs3_rcd.motion_records): a record a second with the
+  header point (dtiComputedImplement, the reading's position), its heading, the header status and the sections'
+  recording states. Header up = dtHeaderStatus Off or every section Off. Found on the cards checked: with the header
+  up the display logs about 10 to 12 s more and then pauses its log until the header goes down, so most of a turn is
+  a logging gap, drawn as an estimated path (F_EST) like any other gap that moved. The header is drawn at the logged
+  point (where the readings and the SMS export of the same logs lie, as for .cn1), the front axle gs3_header_m() behind
+  it: the .fdl's axle-to-connection offset when it places the connection 1 to 10 m ahead of the axle (GS3_A2C_M),
+  else HEADER_DEFAULT_M (a drawing default; the offset was 0 on the cards checked). Time: UTC, as the readings.
+For both the logged heading takes the place of the cutter bar a .jdl gives (heading within BAR_TOL_S of a sample),
+and a logging gap is a stretch of more than GAP_1HZ_S with no record (the records come once a second).
+Any other format has no position between its readings: the replay of its readings draws an estimated turn between
+two passes instead (engine/replay.estimated_turns), never as logged.
+
 HOW EACH THING IS DERIVED (the constants below, all in this module):
 - position: every fix on a 0.2 s grid (DT_S), smoothed with a Gaussian of SMOOTH_S (never across a logging gap);
   fixes more than OUTLIER_KM from the machine's median position are dropped (lat / lon 0);
@@ -117,6 +139,42 @@ TANK_PCT_Q = 0.001         # the tank's fill in the file, in steps of this (the 
 # display stores in the tractor's file (cart_geometry) when it is there and plausible (CART_L_M)
 TRACTOR = {"a": 1.0, "b": 1.93, "c": 0.5, "L": 5.79, "front": 1.93}
 CART_L_M = (1.0, 20.0)     # a cart length read from the file outside this range (m) is not used
+HEADER_DEFAULT_M = 4.4     # the header ahead of the front axle when nothing measures it (the drawing's default)
+CNH_HEADER_M = HEADER_DEFAULT_M   # a .cn1 card's position is the header's middle: the front axle this far behind
+GS3_A2C_M = (1.0, 10.0)    # a GreenStar 3 axle-to-connection offset (forward, m) used as the header's distance ahead
+GAP_1HZ_S = 2.5            # the logging gap of the formats logged once a second (.cn1, GreenStar 3): 2.5 intervals
+FMT_JDL, FMT_CN1, FMT_GS3 = "jd_jdl", "cnh_cn1", "jd_gs3_rcd"
+MOTION_FORMATS = (FMT_JDL, FMT_CN1, FMT_GS3)
+# what each raw format's motion is (the player's help, its legend and the app's caption say it in these words)
+SOURCES = {
+    FMT_JDL: {"format": FMT_JDL, "label": "John Deere Gen4 / G5 display logs (.jdl)", "rate": "five times a second",
+              "files": "raw .jdl logs",
+              "header": "area counting off from the monitor (every section off), not a header-height sensor: the "
+                        "header may be up or the operator may have stopped the recording",
+              "legend": "area counting off (the monitor's sections), not a height sensor"},
+    FMT_CN1: {"format": FMT_CN1, "label": "Case IH / New Holland AFS Pro 700 card (.cn1)", "rate": "once a second",
+              "files": "raw Case IH / New Holland card (.cn1)",
+              "header": "the record's logging bit off (area counting off), not a header-height sensor: the header "
+                        "may be up or the operator may have stopped the recording",
+              "legend": "the card's logging bit off (area counting off), not a height sensor",
+              "position": "The card places each record at the middle of the header (the two header ends it logs): "
+                          "the combine is drawn with its header there and turns about its front axle, drawn "
+                          f"{CNH_HEADER_M:.2f} m behind it (a drawing default, not in the card). The heading is the "
+                          "one the display logged with each record. The records with the logging bit off (the header "
+                          "up, the turns) are logged too: the decode leaves them out, the replay draws them."},
+    FMT_GS3: {"format": FMT_GS3, "label": "John Deere GreenStar 3 card (.fdl / .fdd)", "rate": "once a second",
+              "files": "raw GreenStar 3 card (.fdl / .fdd)",
+              "header": "the display's header status off or every section off (its own header switch and section "
+                        "states)",
+              "legend": "the display's header status off or every section off",
+              "position": "The card places each record at the point the readings lie on (the display's computed "
+                          "implement point): the combine is drawn with its header there and turns about its front "
+                          "axle, drawn behind it by the card's axle-to-connection offset when it gives one, else "
+                          f"{HEADER_DEFAULT_M:.2f} m (a drawing default, not in the card). The heading is the one the "
+                          "display logged. With the header up the display logs about 10 to 12 s more and then "
+                          "pauses its log until the header goes down: most of a turn has no position and is drawn as "
+                          "an estimated path (dashed, the machine faint), never as logged."},
+}
 # flags of a motion sample
 F_REC, F_AUGER, F_STOP, F_REV, F_EST, F_HIDE, F_NOLOG = 1, 2, 4, 8, 16, 32, 64
 
@@ -196,6 +254,98 @@ def load_units(root: str, field: str | None = None, season: int | None = None, l
 def _day(ms) -> int:
     """The UTC day of a time in ms (days since 1970)."""
     return int(ms // 86_400_000) if ms else -1
+
+
+def _sections_of(t_ms, on) -> dict:
+    """A unit's 'cws' (the section work states load_units gives a .jdl combine) from one on / off state per record:
+    one section, on where the record records (the .cn1 logging bit; GreenStar 3: header on and some section on)."""
+    t = np.asarray(t_ms, np.int64)
+    return {0: (t, np.asarray(on, bool).astype(np.uint8).reshape(-1, 1))}
+
+
+def _gnss_of(f: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame({"t_ms": f["t_ms"].to_numpy(np.int64), "lat": f["lat"].to_numpy(float),
+                         "lon": f["lon"].to_numpy(float)})
+
+
+def load_units_cnh(root: str, unit_ids, log=print) -> list[dict]:
+    """The combines of a Case IH / New Holland card (.cn1) for the motion, one per vehicle of the tasks unit_ids (none:
+    every task of the card; engine/formats/cnh_cn1.motion_records: every record, the logging bit off included). Each unit as load_units's,
+    with 'heading' (the display's, in place of a cutter bar), 'gap_s' GAP_1HZ_S and 'source' FMT_CN1; the position is
+    the header's middle, so the front axle is CNH_HEADER_M behind it (gnss_x = header_x = CNH_HEADER_M)."""
+    from engine.formats import cnh_cn1 as N
+    out = Units()
+    out.left_out = []
+    ids = list(unit_ids or []) or [u.id for u in N.list_units(root)]      # none given (the command line): every task
+    for veh, f in sorted(N.motion_records(root, ids, log=log).items()):
+        if not len(f):
+            continue
+        t = f["t_ms"].to_numpy(np.int64)
+        out.append({"vin": str(veh), "model": "", "kind": "combine", "files": int(f["task"].nunique()),
+                    "field": None, "season": None, "gnss": _gnss_of(f), "ends": None,
+                    "cws": _sections_of(t, f["logging"].to_numpy(bool)), "samples": {},
+                    "heading": (t, f["heading"].to_numpy(float)), "gap_s": GAP_1HZ_S, "source": FMT_CN1, "make": None,
+                    "gnss_x": CNH_HEADER_M, "header_x": CNH_HEADER_M, "implements": []})
+        log(f"motion: {veh}: {len(f):,} records ({int((~f['logging'].to_numpy(bool)).sum()):,} with the logging bit "
+            "off)")
+    return out
+
+
+def gs3_header_m(axle_to_connection_m) -> float:
+    """How far a GreenStar 3 combine's header (the logged point) is drawn ahead of its front axle (m): the .fdl's
+    vrNonSteeringAxleToConnectionOffset when it places the connection GS3_A2C_M ahead of the axle, else
+    HEADER_DEFAULT_M (0 or no offset on the display: a drawing default, not in the card). The offset is read as the
+    decode's fallback reads it (engine/formats/jd_gs3_rcd: the header point = the receiver moved forward by
+    GPS-to-axle minus axle-to-connection), so a connection ahead of the axle is a negative offset; one of the other
+    sign or out of GS3_A2C_M is not used."""
+    try:
+        a = -float(axle_to_connection_m)
+    except (TypeError, ValueError):
+        return HEADER_DEFAULT_M
+    return a if np.isfinite(a) and GS3_A2C_M[0] <= a <= GS3_A2C_M[1] else HEADER_DEFAULT_M
+
+
+def load_units_gs3(root: str, unit_ids, log=print) -> list[dict]:
+    """The combines of a John Deere GreenStar 3 card for the motion, one per machine of the units unit_ids (none: every
+    harvest unit; engine/formats/jd_gs3_rcd.motion_records: every record, the header up included). Each unit as load_units's, with
+    'heading', 'gap_s' GAP_1HZ_S and 'source' FMT_GS3; the position is the point the display logs for the readings
+    (dtiComputedImplement), so the header is drawn there and the front axle gs3_header_m behind it (gnss_x = header_x,
+    as a .cn1 card's)."""
+    from engine.formats import jd_gs3_rcd as G
+    out = Units()
+    out.left_out = []
+    for mach, f in sorted(G.motion_records(root, list(unit_ids) if unit_ids else None, log=log).items()):
+        if not len(f):
+            continue
+        t = f["t_ms"].to_numpy(np.int64)
+        hx = gs3_header_m(f.attrs.get("axle_to_connection_m"))
+        out.append({"vin": str(mach), "model": str(f.attrs.get("model") or ""), "kind": "combine", "files": 1,
+                    "field": None, "season": None, "gnss": _gnss_of(f), "ends": None,
+                    "cws": _sections_of(t, f["recording"].to_numpy(bool)), "samples": {},
+                    "heading": (t, f["heading"].to_numpy(float)), "gap_s": GAP_1HZ_S, "source": FMT_GS3,
+                    "make": "john_deere", "gnss_x": hx, "header_x": hx, "implements": []})
+        log(f"motion: {mach}: {len(f):,} records ({int((~f['recording'].to_numpy(bool)).sum()):,} with the header "
+            "up or every section off)")
+    return out
+
+
+def load_units_for(fmt: str, root: str, unit_ids=(), field: str | None = None, season: int | None = None,
+                   scopes=None, log=print, exact: bool = True) -> list[dict]:
+    """The machines' motion units of a raw format (MOTION_FORMATS): the .jdl logs of the field (load_units: field,
+    season, scopes), the combines of the tasks of a .cn1 card or of the units of a GreenStar 3 card (unit_ids: those
+    the file was decoded from). Any other format: [] (it has no record between its readings)."""
+    if fmt == FMT_JDL:
+        return load_units(root, field=field, season=season, log=log, exact=exact, scopes=scopes or None)
+    if fmt == FMT_CN1:
+        return load_units_cnh(root, unit_ids, log=log)
+    if fmt == FMT_GS3:
+        return load_units_gs3(root, unit_ids, log=log)
+    return Units()
+
+
+def _who(u: dict) -> str:
+    """A machine in a note: its model (or 'a combine' / 'a machine') and the end of its id."""
+    return f"{u.get('model') or ('a combine' if u.get('kind') == 'combine' else 'a machine')} {str(u['vin'])[-6:]}"
 
 
 def model_name(model: str) -> str:
@@ -368,7 +518,7 @@ def _track(u: dict, lat0: float, lon0: float, box=None) -> dict | None:
     xi, yi = np.interp(tg, t, x), np.interp(tg, t, y)
     j = np.clip(np.searchsorted(t, tg, side="right"), 1, len(t) - 1)
     gap = (t[j] - t[j - 1]) / 1000.0
-    in_gap = (gap > GAP_S) & (tg > t[j - 1]) & (tg < t[j])
+    in_gap = (gap > float(u.get("gap_s") or GAP_S)) & (tg > t[j - 1]) & (tg < t[j])   # 1 Hz formats: GAP_1HZ_S
     flags = np.zeros(n, np.int64)
     seg = np.cumsum(np.r_[0, np.diff(in_gap.astype(int)) != 0])       # segments between gaps (gaps are own segments)
     # gaps: held, estimated or hidden
@@ -461,6 +611,19 @@ def _combine_motion(u: dict, tr: dict, lat0: float, lon0: float) -> dict:
             near = np.minimum(np.abs(te[k] - t), np.abs(te[k - 1] - t)) <= BAR_TOL_S * 1000
             hb[~near] = np.nan
             bar_c = (te, (x1 + x2) / 2, (y1 + y2) / 2)
+    hd = u.get("heading")
+    if bar_c is None and hd is not None and len(hd[0]) > 1:
+        # the display's own logged heading (a .cn1 card, a GreenStar 3 card: no cutter bar is logged) where a record
+        # is within BAR_TOL_S
+        th, vh = np.asarray(hd[0], np.int64), np.asarray(hd[1], float)
+        okh = np.isfinite(vh)
+        th, vh = th[okh], vh[okh]
+        if len(th) > 1:
+            ang = np.unwrap(np.radians(vh))
+            hb = np.interp(t, th, ang)
+            k = np.clip(np.searchsorted(th, t), 1, len(th) - 1)
+            near = np.minimum(np.abs(th[k] - t), np.abs(th[k - 1] - t)) <= BAR_TOL_S * 1000
+            hb[~near] = np.nan
     gx = u["gnss_x"]
     # the body heading from the bar; where no bar sample is near, the travel direction of the antenna (forward
     # assumed); held while stopped; then unwrapped and smoothed
@@ -502,7 +665,7 @@ def _combine_motion(u: dict, tr: dict, lat0: float, lon0: float) -> dict:
             d = (cx - fx[k]) * ux[k] + (cy - fy[k]) * uy[k]
             hdr = float(np.median(d[use]))
     if not np.isfinite(hdr):
-        hdr = 4.4
+        hdr = HEADER_DEFAULT_M
     # 'stop' for the numbers: a logging gap is held still in the drawing but it is no record, not a stop
     return {"h": h, "fx": fx, "fy": fy, "ux": ux, "uy": uy, "flags": flags, "rec": rec, "auger": aug,
             "stop": stop & ((flags & F_NOLOG) == 0), "sp": np.hypot(fvx, fvy), "header_m": hdr,
@@ -889,7 +1052,8 @@ def _encode_units(cmbs: list, trs: list, P: dict, lat0: float, lon0: float, step
         else:
             px, py = m["jx"][k_], m["jy"][k_]
         la, lo = J._local_ll(px, py, lat0, lon0)
-        rec = {"kind": u["kind"], "id": u["vin"], "name": u["vin"][-6:], "model": u["model"], "make": "john_deere",
+        rec = {"kind": u["kind"], "id": u["vin"], "name": u["vin"][-6:], "model": u["model"],
+               "make": u.get("make", "john_deere"),
                "num": x["num"], "t0": float(rel[0]), "n": int(len(rel)), "dt": DT_S * step,
                "cuts": [[i, round(float(rel[i + 1] - rel[i]) - DT_S * step, 6)] for i, _ in cuts],
                "data": {"lon": _enc(np.asarray(lo) - lon0, 1e-7), "lat": _enc(np.asarray(la) - lat0, 1e-7),
@@ -929,7 +1093,8 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
     none). P: the payload of the readings (engine/replay.replay_payload), for its centre, clock and combines. field /
     season: the display's field name and the harvest year (scope_of_units gives them from the units decoded; None:
     the field of the most files of the latest season). units: load_units's result, already read (the app keeps it in
-    its cache). max_bytes: the encoded tracks above this (MOTION_MAX_BYTES), or more than MOTION_MAX_SAMPLES
+    its cache), or load_units_for's of another raw format (a .cn1 or GreenStar 3 card: 'source' says which, and the
+    result's 'source' carries that format's words for the player). max_bytes: the encoded tracks above this (MOTION_MAX_BYTES), or more than MOTION_MAX_SAMPLES
     drawn samples of all the machines (the nights left out: drawn_samples), are drawn every 2nd, 4th ... sample
     (MAX_STEP at most; still above, a note says so); the numbers stay those of the full grid."""
     max_bytes = MOTION_MAX_BYTES if max_bytes is None else int(max_bytes)
@@ -948,17 +1113,17 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
     for u in units:
         tr = _track(u, lat0, lon0, box)
         if tr is None:
-            notes.append(f"{u['model']} {u['vin'][-6:]}: no position in the field")
+            notes.append(f"{_who(u)}: no position in the field")
             continue
         if tr["note"]:
             t_left, far = tr["note"]
             hh = (float(_rel_s([t_left], P)[0]) + float(P["t0"])) % 86400.0
-            notes.append(f"{u['model']} {u['vin'][-6:]} left the field at {int(hh // 3600):02d}:{int(hh % 3600 // 60):02d} "
+            notes.append(f"{_who(u)} left the field at {int(hh // 3600):02d}:{int(hh % 3600 // 60):02d} "
                          f"and drove on ({far / 1000:.2f} km away at most): not shown")
         if u["kind"] == "combine":
             pc = by_id.get(u["vin"])
             if pc is None:
-                notes.append(f"{u['model']} {u['vin'][-6:]}: a combine with no readings in this file, left out")
+                notes.append(f"{_who(u)}: a combine with no readings in this file, left out")
                 continue
             cmbs.append({"u": u, "t": tr["t"], "tr": tr, "m": _combine_motion(u, tr, lat0, lon0), "num": pc["num"]})
         else:
@@ -1122,8 +1287,11 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
         rel = _rel_s(x["t"], P)
         for a, b in _runs(busy):
             active.append([float(rel[a]), float(rel[b - 1]) + DT_S])
+    srcs = sorted({str(x["u"].get("source") or FMT_JDL) for x in cmbs + trs})
+    src = dict(SOURCES.get(srcs[0], SOURCES[FMT_JDL])) if len(srcs) == 1 else dict(SOURCES[FMT_JDL])
+    gap_s = max(float(x["u"].get("gap_s") or GAP_S) for x in cmbs + trs)
     return {
-        "active": sorted(active),
+        "active": sorted(active), "source": src,
         "v": FORMAT_VERSION, "dt": DT_S, "draw_step": step, "units": out_units, "unloads": ev_out, "budgets": budgets,
         "auger_no_grain": no_grain_out,
         "tractor_budgets": tr_budgets, "field": field, "checks": checks, "notes": notes, "t_start": t_min,
@@ -1141,7 +1309,7 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
         "auger_kind": ("measured; the channel (ISO DDI 2506) is identified by its behaviour, not by a name in the "
                        "file" if has_aug else "inferred from position" if trs else "not known"),
         "constants": {"dt_s": DT_S, "smooth_s": SMOOTH_S, "stop_v": STOP_V, "move_v": MOVE_V, "min_stop_s": MIN_STOP_S,
-                      "stop_hold_m": STOP_HOLD_M, "rev_v": REV_V, "min_rev_s": MIN_REV_S, "gap_s": GAP_S,
+                      "stop_hold_m": STOP_HOLD_M, "rev_v": REV_V, "min_rev_s": MIN_REV_S, "gap_s": gap_s,
                       "hold_m": HOLD_M, "hold_max_s": HOLD_MAX_S, "est_max_s": EST_MAX_S, "field_pad_m": FIELD_PAD_M,
                       "unload_min_s": UNLOAD_MIN_S, "unload_merge_s": UNLOAD_MERGE_S, "beside_fwd_m": BESIDE_FWD_M,
                       "beside_lat_m": BESIDE_LAT_M, "beside_dh": BESIDE_DH, "beside_min_s": BESIDE_MIN_S,

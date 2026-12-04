@@ -251,14 +251,14 @@ def test_the_before_and_after_rows_are_grain_over_ground():
                                 "kept before": 9, "kept after": 7,
                                 "removed by hand before": 0, "removed by hand after": 2,
                                 "cleaned map average bu/ac before": 55.0, "cleaned map average bu/ac after": 56.0}]
-    assert num["ground ac before"] == "%.3f" and num["bu/ac after"] == "%.2f" and "readings before" not in num
+    assert num["ground ac before"] == "%.2f" and num["bu/ac after"] == "%.2f" and "readings before" not in num
     assert not {"kept before", "kept after", "removed by hand before", "removed by hand after"} & set(num)
     # a 'before' without grain / ground (saved before 0.3.8), or a small area of 0.3.6: the cleaned map average
     for SA_, BF_ in ((SA, {"polygons": [{"name": "A", "kept": K0}]}),
                      ({"polygons": SA["polygons"]}, BF)):
         rows, num, ground = ns["before_after_rows"](SA_, BF_)
         assert not ground and rows[0]["bu/ac before"] == 55.0 and rows[0]["bu/ac after"] == 56.0
-        assert rows[0]["ac before"] == 0.09 and num["ac before"] == "%.3f"
+        assert rows[0]["ac before"] == 0.09 and num["ac before"] == "%.2f"        # 0.4.6: two decimals
 
 
 # ------------------------------------------------------------------------------------------------ the app

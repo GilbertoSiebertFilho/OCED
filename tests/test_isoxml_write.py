@@ -76,6 +76,52 @@ def _clean_file(folder: str, seed: int = 3, date_only: bool = False, jitter: boo
     return path
 
 
+def _monitor_file(folder: str, seed: int = 11, name: str = "synthetic_1hz_clean.shp") -> str:
+    """Two made-up combines logging once per second, as a real 1-Hz monitor: on each, a pass, a stop (the combine
+    stands 25 s, its readings removed), the pass goes on, a pass end (a 40-s turn) and a pass back. The positions
+    are updated in turn a little early and a little late along the track, so that the step between two positions
+    differs from the reading's distance by a few % (up to about 8 %) almost everywhere; a few readings are narrowed."""
+    import geopandas as gpd
+    rng = np.random.default_rng(seed)
+    rows = []
+    for m, (mach, w_ft) in enumerate((("SYNTH-COMBINE-A", 40.0), ("SYNTH-COMBINE-B", 30.0))):
+        t = pd.Timestamp("2026-08-21 10:00:00") + pd.Timedelta(minutes=11 * m)
+        oid = 0
+        y0 = m * 200.0
+        for p, (east, n, gap_s) in enumerate(((True, 80, 0), (True, 60, 25), (False, 90, 40))):
+            t += pd.Timedelta(seconds=gap_s)
+            if p == 2:
+                y0 += w_ft * 0.3048
+                x_true = x_true + 6.0                                  # the turn ends just beyond the pass end
+            elif p == 0:
+                x_true = 0.0
+            for i in range(n):
+                dist = (4.3 + rng.normal(0, 0.15)) * 1.466667           # ft in 1 s
+                x_true += (dist if east else -dist) * 0.3048 if (i or p == 1) else 0.0
+                early = (0.02 + 0.02 * rng.random()) * (1 if i % 2 else -1)   # the position update in turn
+                x = x_true + (1 if east else -1) * early * dist * 0.3048
+                y = y0 + rng.normal(0, 0.03)
+                wc = w_ft - (5.0 if i % 23 == 7 else 0.0)
+                wet = 3600.0 + rng.normal(0, 250)
+                moist = 12.5 + rng.normal(0, 0.5)
+                t += pd.Timedelta(seconds=1)
+                oid += 1
+                rows.append({"Field": "Synthetic field", "Dataset": f"Synthetic {mach[-1]}",
+                             "Product": "Synthetic wheat", "Obj__Id": oid, "Time": t.strftime("%Y-%m-%d %H:%M:%S.%f")[:21], "Duration_s": 1.0,
+                             "Elevation_": 3000.0, "Speed_mph_": dist / 1.466667, "Distance_f": dist,
+                             "Track_deg_": 90.0 if east else 270.0, "Swth_Wdth_": wc, "Moisture__": round(moist, 1),
+                             "Yld_Mass_W": wet, "Yld_Mass_D": wet * min(1.0, (100 - moist) / 86.5),
+                             "Yld_Vol_We": wet / 60.0, "Yld_Vol_Dr": wet * min(1.0, (100 - moist) / 86.5) / 60.0,
+                             "Machine": mach, "Src_Fmt": "synthetic", "Crop": "wheat", "x": x, "y": y})
+    df = pd.DataFrame(rows)
+    lon = LON0 + df.x / (M_PER_DEG * np.cos(np.radians(LAT0)))
+    lat = LAT0 + df.y / M_PER_DEG
+    g = gpd.GeoDataFrame(df.drop(columns=["x", "y"]), geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326")
+    path = os.path.join(folder, name)
+    g.to_file(path, driver="ESRI Shapefile", encoding="UTF-8")
+    return path
+
+
 def _subset(path: str, out: str, seed: int = 5) -> str:
     import geopandas as gpd
     g = gpd.read_file(path)
@@ -102,23 +148,28 @@ def _clean_totals(path: str, widths: bool = True, factors=None):
 
 def test_isoxml_round_trip(tmp_path):
     shp = _clean_file(str(tmp_path))
-    W = iw.write_clean(None, shp, str(tmp_path / "out"), new_ids=False, log=lambda m: None)
     g, wet, area = _clean_totals(shp)
-    V = W["verify"]
-    assert W["n_kept"] == len(g) == V["n_points"] == V["n_matched"]
-    assert V["max_position_cm"] < 1.0
-    assert V["max_duration_s"] <= 1e-9                         # every reading keeps its own duration
-    assert V["n_late"] == 0 and V["max_late_s"] <= iw.CHAIN_TOL_MS / 1000      # and its own time
-    assert V["max_moisture_pct"] == 0.0
-    assert V["max_wet_lb"] < 1e-4
-    assert V["max_area_rel"] < 0.01 and V["n_area_off_1pct"] == 0
-    assert abs(V["totals_read"]["wet_lb"] / wet - 1) < 1e-7
-    assert abs(V["totals_read"]["area_ac"] / area - 1) < 1e-4
-    half = max(m["section_mm"] for m in W["machines"]) / 2 / 304.8
-    assert V["max_width_ft"] <= half + 1e-9
-    assert not W["warnings"]
-    P = iw.read_points(os.path.join(W["path"], "TASKDATA"))
-    assert len(P) == len(g) and P.groupby("Machine").size().to_dict() == g.groupby("Machine").size().to_dict()
+    for time_logs in ("one", "several"):
+        W = iw.write_clean(None, shp, str(tmp_path / time_logs), new_ids=False, time_logs=time_logs,
+                           log=lambda m: None)
+        V = W["verify"]
+        assert W["n_kept"] == len(g) == V["n_points"] == V["n_matched"] and W["time_logs"] == time_logs
+        assert V["max_position_cm"] < 1.0
+        assert V["max_duration_s"] <= 1e-9                         # every reading keeps its own duration
+        assert V["n_late"] == 0 and V["max_late_s"] <= iw.CHAIN_TOL_MS / 1000      # and its own time
+        assert V["max_moisture_pct"] == 0.0
+        assert V["max_wet_lb"] < 1e-4
+        assert abs(V["totals_read"]["wet_lb"] / wet - 1) < 1e-7
+        assert abs(V["totals_read"]["area_ac"] / area - 1) < 1e-4
+        half = max(m["section_mm"] for m in W["machines"]) / 2 / 304.8
+        if time_logs == "several":                                 # every width kept (whole sections)
+            assert V["max_area_rel"] < 0.01 and V["n_area_off_1pct"] == 0 and V["max_width_ft"] <= half + 1e-9
+            assert set(V["time_logs_per_combine"].values()) == {2}
+        else:                                                      # the width carries the area over SMS's step
+            assert V["p99_area_rel"] <= 0.02 and set(V["time_logs_per_combine"].values()) == {1}
+        assert not [w for w in W["warnings"] if "readings have a written area" not in w], W["warnings"]
+        P = iw.read_points(os.path.join(W["path"], "TASKDATA"))
+        assert len(P) == len(g) and P.groupby("Machine").size().to_dict() == g.groupby("Machine").size().to_dict()
 
 
 def _own_points(taskdata_dir: str):
@@ -179,15 +230,18 @@ def test_isoxml_every_reading_at_its_own_time_checked_with_a_parser_of_its_own(t
     g, wet, area = _clean_totals(shp)
     xy = gpd.read_file(shp).geometry
     g = g.assign(lon=xy.x.to_numpy(), lat=xy.y.to_numpy())
-    for lead_in in ("gaps", "always"):
-        W = iw.write_clean(None, shp, str(tmp_path / lead_in), new_ids=False, lead_in=lead_in, log=lambda m: None)
+    for time_logs, lead_in in (("one", "gaps"), ("several", "gaps"), ("several", "always")):
+        W = iw.write_clean(None, shp, str(tmp_path / f"{time_logs}_{lead_in}"), new_ids=False, lead_in=lead_in,
+                           time_logs=time_logs, log=lambda m: None)
         O, closest = _own_points(os.path.join(W["path"], "TASKDATA"))
         assert len(O) == len(g) and closest >= iw.MIN_GAP_MS
         I = pd.read_csv(W["index_csv"])
         # written at its Time: a reading behind a lead-in exactly, a monitor record within the 150 ms it may drift
         late = (I.t_written_ms - I.t_clean_ms).to_numpy()
         assert np.abs(late).max() <= iw.CHAIN_TOL_MS and W["verify"]["n_late"] == 0
-        assert (late == 0).mean() > 0.9 and not any("after their Time" in w for w in W["warnings"])
+        assert not any("after their Time" in w for w in W["warnings"])
+        if time_logs == "several":                  # mostly behind lead-ins; one log: monitor records (clean times
+            assert (late == 0).mean() > 0.9         # here to 0.1 s, durations to 5 ms: within CHAIN_TOL_MS)
         J = I.merge(O, left_on=["TLG", "t_written_ms"], right_on=["TLG", "t_ms"], how="left")
         assert J.dur_s.notna().all()
         c = g.iloc[J.src_row.to_numpy()].reset_index(drop=True)
@@ -196,7 +250,12 @@ def test_isoxml_every_reading_at_its_own_time_checked_with_a_parser_of_its_own(t
         assert np.abs(J.dur_s - c.Duration_s).max() < 1e-9 and np.abs(J.moist - c.Moisture__).max() < 1e-4
         a_clean = (c.Distance_f * c.Swth_Wdth_ / 43560.0).to_numpy()
         a_own = (J.dist_m * J.width_m / 4046.8564224).to_numpy()
-        assert np.abs(a_own / a_clean - 1).max() <= 0.0101 and abs(a_own.sum() / area - 1) < 1e-4
+        assert abs(a_own.sum() / area - 1) < 1e-4
+        if time_logs == "several":
+            assert np.abs(a_own / a_clean - 1).max() <= 0.0101
+        else:                                       # whole sections of the widened header over SMS's step
+            assert np.quantile(np.abs(a_own / a_clean - 1), 0.99) <= 0.02
+            assert O.TLG.nunique() == g.Machine.nunique() == 2
         w_clean = (c.Yld_Mass_W * a_clean).to_numpy()
         assert np.abs(J.wet_kg * common.LB_PER_KG / w_clean - 1).max() < 1e-6
         assert abs(O.wet_kg.sum() * common.LB_PER_KG / wet - 1) < 1e-7
@@ -235,7 +294,7 @@ def test_isoxml_readings_closer_than_sms_keeps_apart_are_said(tmp_path):
                                 + pd.to_timedelta(0.3 * g.groupby("Machine").cumcount(), unit="s")
                                 ).dt.strftime("%Y-%m-%d %H:%M:%S.%f").str[:23])
     g, wet, area = _clean_totals(shp)
-    W = iw.write_clean(None, shp, str(tmp_path / "o"), new_ids=False, log=lambda m: None)
+    W = iw.write_clean(None, shp, str(tmp_path / "o"), new_ids=False, time_logs="several", log=lambda m: None)
     V = W["verify"]
     assert V["n_points"] == len(g) and abs(V["total_wet_rel"]) < 1e-7
     assert V["time_logs"] == 2 * iw.TIME_LOGS_MAX and V["n_late"] > 0 and V["max_late_s"] > 1.0
@@ -243,6 +302,170 @@ def test_isoxml_readings_closer_than_sms_keeps_apart_are_said(tmp_path):
     assert len(w) == 2 and all("closer than 0.9 s" in x for x in w)
     O, closest = _own_points(os.path.join(W["path"], "TASKDATA"))
     assert len(O) == len(g) and closest >= iw.MIN_GAP_MS
+    # one time log per combine (the default) would hold them 0.9 s apart, every one pushing the next ones later
+    # (minutes late by the end of a run): such a combine is written as "several" instead, less late, and said so
+    Rs, tw = _readings_by_combine(shp)
+    late_one = [iw._plan_one(g_m, iw.MAX_SECTIONS, tw)["max_late_ms"] for g_m in Rs]
+    assert min(late_one) > 60_000
+    W1 = iw.write_clean(None, shp, str(tmp_path / "one"), new_ids=False, log=lambda m: None)
+    V1 = W1["verify"]
+    assert W1["time_logs"] == "one" and [m["layout"] for m in W1["machines"]] == ["several", "several"]
+    assert V1["time_logs_per_combine"] == V["time_logs_per_combine"] and V1["n_late"] == V["n_late"]
+    assert V1["max_late_s"] == V["max_late_s"] < min(late_one) / 1000
+    assert V1["n_points"] == len(g) and abs(V1["total_wet_rel"]) < 1e-7
+    assert [m["one_log_late_ms"] for m in W1["machines"]] == late_one
+    w = [x for x in W1["warnings"] if "sub-second logging" in x]
+    assert len(w) == 2 and all("time logs as with the writer's option time_logs='several'" in x and "late" in x
+                               for x in w)
+    assert any("in several time logs (below)" in n for n in W1["notes"])
+    O, closest = _own_points(os.path.join(W1["path"], "TASKDATA"))
+    assert len(O) == len(g) and closest >= iw.MIN_GAP_MS
+
+
+def _readings_by_combine(shp: str) -> tuple:
+    """The writer's readings of a clean file, one frame per combine in time order (as write_clean plans them), and
+    the test weight."""
+    df, cc = iw._load(shp)
+    cc["crop_values"] = iw._crop_values(df, cc, None)
+    notes, warns = [], []
+    tw, ms, _ = iw._crop_constants(df, cc, None, warns)
+    R = iw._readings(df, cc, True, None, tw, ms, notes, warns)
+    return [R[R.machine == m].sort_values(["t_ms", "src_row"], kind="stable").reset_index(drop=True)
+            for m in pd.unique(R.machine)], tw
+
+
+def test_isoxml_one_time_log_a_lone_sub_second_reading_stays_in_the_log(tmp_path):
+    """A 1-Hz monitor that logs one reading half a second after the previous one: one time log still holds the
+    combine; that reading and the next two are written a few tenths of a second late (counted, warned), and the
+    readings after them follow at their own Time again (within CHAIN_TOL_MS)."""
+    shp = _monitor_file(str(tmp_path))
+    import geopandas as gpd
+    gg = gpd.read_file(shp)
+    a = np.flatnonzero(gg.Machine == "SYNTH-COMBINE-A")
+    i = int(a[40])                                                     # inside the first pass
+    t = pd.to_datetime(gg.Time)
+    t.iloc[a[a >= i]] -= pd.Timedelta(milliseconds=500)                # this reading and every later one 0.5 s sooner
+    gg["Time"] = t.dt.strftime("%Y-%m-%d %H:%M:%S.%f").str[:23]
+    gg.loc[i, "Duration_s"] = 0.5
+    out = str(tmp_path / "lone.shp")
+    gg.to_file(out, driver="ESRI Shapefile", encoding="UTF-8")
+    g, wet, area = _clean_totals(out)
+    W = iw.write_clean(None, out, str(tmp_path / "o"), new_ids=False, log=lambda m: None)
+    V = W["verify"]
+    assert [m["layout"] for m in W["machines"]] == ["one", "one"]
+    assert V["time_logs_per_combine"] == {"SYNTH-COMBINE-A": 1, "SYNTH-COMBINE-B": 1}
+    assert 1 <= V["n_late"] <= 3 and V["max_late_s"] <= iw.ONE_LOG_LATE_MAX_MS / 1000
+    I = pd.read_csv(W["index_csv"])
+    lateA = (I.t_written_ms - I.t_clean_ms)[I.Machine == "SYNTH-COMBINE-A"].to_numpy()
+    assert np.abs(lateA[45:]).max() <= iw.CHAIN_TOL_MS                  # back at their own Time
+    assert any("after their Time" in x and "written in several time logs instead" in x for x in W["warnings"])
+    assert not any("sub-second logging" in x for x in W["warnings"])
+    assert V["n_points"] == len(g) and abs(V["total_wet_rel"]) < 1e-7 and abs(V["total_area_rel"]) < 1e-3
+
+
+def test_isoxml_x_offsets_logged_where_the_time_log_has_room():
+    """The notes and the time log header use the same test: every section's X and Y offset up to 115 sections (as
+    the sets SMS read), only the Y offsets above (a time log holds 255 logged values)."""
+    for N in range(iw.MIN_SECTIONS, iw.MAX_SECTIONS + 1):
+        dets = {"device": "DET-1", "nav": "DET-2", "header": "DET-3", "sections": [f"DET-{10 + j}" for j in range(N)]}
+        xml, order = iw._tlg_header(dets, N)
+        n_x = sum(1 for k, _, _ in order if k.startswith("sec") and k.endswith("_x"))
+        assert len(order) <= 255 and n_x == (N if iw._logs_x_offsets(N) else 0)
+        assert ("only the sections' Y offsets" in iw._sections_logged(N)) == (not iw._logs_x_offsets(N))
+    assert iw._logs_x_offsets(115) and not iw._logs_x_offsets(116) and iw._logs_x_offsets(112)
+    assert iw._sections_logged(224).startswith("condensed work states 0x00A1-0x00AE")
+    assert iw._sections_logged(112).startswith("condensed work states 0x00A1-0x00A7")
+
+
+def test_isoxml_one_time_log_per_combine_on_1hz_data(tmp_path):
+    """A 1-Hz monitor whose position steps differ from its distances by a few % almost everywhere, with a stop and a
+    pass end, two combines: one time log per combine; every reading at its own Time with its own duration, as a
+    monitor record one second after the previous one (a lead-in only at the start, after the stop and after the
+    turn); each one's width (whole sections of a widened header) carries its clean area over SMS's step, so the
+    total area and grain are the clean file's and 99 % of the readings are within 2 % of their own area; positions
+    unchanged. Checked with the reader and with this test's own parser. SMS's map links each point to the previous
+    one of its dataset: in one log that is the previous reading (time_logs="several" puts every other reading of a
+    run in another log, two readings apart)."""
+    import geopandas as gpd
+    shp = _monitor_file(str(tmp_path))
+    g, wet, area = _clean_totals(shp)
+    xy = gpd.read_file(shp).geometry
+    lat, lon = xy.y.to_numpy(), xy.x.to_numpy()
+    step = np.r_[np.nan, iw._sms_step_m(lat[:-1], lon[:-1], lat[1:], lon[1:])] / 0.3048
+    off = np.abs(step / g.Distance_f.to_numpy() - 1)[1:]
+    assert np.nanmedian(off) > 0.02 and np.nanquantile(off, 0.9) < 0.15         # a few %, almost everywhere
+    W = iw.write_clean(None, shp, str(tmp_path / "one"), new_ids=False, log=lambda m: None)
+    V = W["verify"]
+    assert W["time_logs"] == "one"
+    assert V["time_logs_per_combine"] == {"SYNTH-COMBINE-A": 1, "SYNTH-COMBINE-B": 1} and V["time_logs"] == 2
+    assert V["n_late"] == 0 and V["max_late_s"] <= iw.CHAIN_TOL_MS / 1000
+    assert V["n_points"] == V["n_matched"] == len(g) and V["max_duration_s"] <= 1e-9
+    assert V["max_position_cm"] < 1.0 and V["max_moisture_pct"] == 0.0
+    assert abs(V["total_wet_rel"]) < 1e-7 and abs(V["total_area_rel"]) < 1e-4
+    assert V["p99_area_rel"] <= 0.02 and V["widths_out_of_range"] == 0
+    assert [m["lead_ins"] for m in W["machines"]] == [3, 3]                    # start, after the stop, after the turn
+    assert V["monitor_records"] == len(g) - 6 and V["readings_without_lead_in"] == len(g) - 6
+    for m in W["machines"]:
+        assert m["header_widened"] > 1.0 and m["header_mm"] > m["clean_header_mm"]
+        assert m["sections"] in iw.SECTION_COUNTS and abs(m["running_area_m2"]) <= iw.RUN_MAX_M2
+    assert any(n.startswith("one time log per combine:") for n in W["notes"])
+    assert any("times its clean width" in n for n in W["notes"])
+    # this test's own parser: the same points, no two records closer than 0.9 s, readings one second apart
+    O, closest = _own_points(os.path.join(W["path"], "TASKDATA"))
+    assert len(O) == len(g) and closest >= iw.MIN_GAP_MS and O.TLG.nunique() == 2
+    assert abs((O.dist_m * O.width_m).sum() / 4046.8564224 / area - 1) < 1e-4
+    assert abs(O.wet_kg.sum() * common.LB_PER_KG / wet - 1) < 1e-7
+    assert (O.groupby("TLG").t_ms.diff().dropna() == 1000).mean() > 0.97
+    # the point-to-point link of SMS's map: one log keeps the areas (but at the stop and the turn), several do not
+    assert abs(V["if_distance_from_previous_point_area_rel"]) < 0.05
+    S = iw.write_clean(None, shp, str(tmp_path / "several"), new_ids=False, time_logs="several", log=lambda m: None)
+    assert set(S["verify"]["time_logs_per_combine"].values()) == {2}
+    assert S["verify"]["if_distance_from_previous_point_area_rel"] > 0.5
+
+
+def test_isoxml_one_time_log_notes_the_cost_of_fewer_sections(tmp_path):
+    """A header of more sections than the sets SMS has read: the notes say what it logs and what 64 sections (and 112
+    where more are written) would cost in per-reading area, as verify() would read it back; with 64 there is no such
+    note."""
+    shp = _monitor_file(str(tmp_path))
+    W = iw.write_clean(None, shp, str(tmp_path / "o"), new_ids=False, log=lambda m: None)
+    for m in W["machines"]:
+        assert m["layout"] == "one" and m["sections"] > iw.SMS_READ_SECTIONS
+        cost = m["fewer_sections"]
+        assert [c["sections"] for c in cost] == [m["sections"]] + [c for c in iw.FEWER_SECTIONS if c < m["sections"]]
+        assert cost[-1]["p99_area_rel"] > cost[0]["p99_area_rel"]           # fewer sections: less precise
+        note = [n for n in W["notes"] if n.startswith(f"{m['machine']}: {m['sections']} sections, more than")]
+        assert len(note) == 1 and iw._sections_logged(m["sections"]) in note[0]
+        assert f"64 sections ({iw._sections_logged(64)}): p99 {100 * cost[-1]['p99_area_rel']:.2f} %" in note[0]
+    # the cost as written is the one read back
+    V = W["verify"]
+    worst = max(c["fewer_sections"][0]["p99_area_rel"] for c in W["machines"])
+    assert V["p99_area_rel"] <= worst + 1e-9
+    assert sum(c["fewer_sections"][0]["n_area_off_1pct"] for c in W["machines"]) == V["n_area_off_1pct"]
+    W64 = iw.write_clean(None, shp, str(tmp_path / "o64"), new_ids=False, max_sections=64, log=lambda m: None)
+    assert {m["sections"] for m in W64["machines"]} == {64} and all(not m["fewer_sections"] for m in W64["machines"])
+    assert not any("more than the 64" in n for n in W64["notes"])
+    assert W64["verify"]["n_area_off_1pct"] == sum(m["fewer_sections"][-1]["n_area_off_1pct"] for m in W["machines"])
+    assert W64["verify"]["n_area_off_1pct"] > V["n_area_off_1pct"]
+
+
+def test_isoxml_one_time_log_width_out_of_range_is_counted_and_brought_back(tmp_path):
+    """A reading whose position jumps (its SMS step many times its distance) or does not move (step 0) cannot carry
+    its area in whole sections of the header: written with the nearest width, counted and warned; the readings
+    after it bring the combine's area back."""
+    shp = _monitor_file(str(tmp_path))
+    jump = _edit(shp, str(tmp_path / "jump.shp"))
+    import geopandas as gpd
+    gg = gpd.read_file(jump)
+    i = 30                                                          # a reading inside the first pass
+    gg.loc[i, "geometry"] = gg.geometry.iloc[i - 1]                 # no step from the previous reading
+    gg.to_file(jump, driver="ESRI Shapefile", encoding="UTF-8")
+    g, wet, area = _clean_totals(jump)
+    W = iw.write_clean(None, jump, str(tmp_path / "o"), new_ids=False, log=lambda m: None)
+    V = W["verify"]
+    assert V["widths_out_of_range"] >= 1 and V["time_logs_per_combine"]["SYNTH-COMBINE-A"] == 1
+    assert any("need a width outside its header" in w for w in W["warnings"])
+    assert abs(V["total_area_rel"]) < 1e-3 and abs(V["total_wet_rel"]) < 1e-7 and V["n_late"] == 0
 
 
 def test_isoxml_any_subset_and_gaps(tmp_path):
@@ -269,8 +492,11 @@ def test_isoxml_factors_and_raw_widths(tmp_path):
     g, wet, area = _clean_totals(shp, factors=fac)
     assert abs(W["verify"]["totals_read"]["wet_lb"] / wet - 1) < 1e-7
     assert any("1.1000 applied" in n for n in W["notes"])
-    W2 = iw.write_clean(None, shp, str(tmp_path / "raw"), widths=False, new_ids=False, log=lambda m: None)
     g, wet, area = _clean_totals(shp, widths=False)
+    W1 = iw.write_clean(None, shp, str(tmp_path / "raw1"), widths=False, new_ids=False, log=lambda m: None)
+    assert abs(W1["verify"]["totals_read"]["area_ac"] / area - 1) < 1e-4      # one time log: the raw area
+    W2 = iw.write_clean(None, shp, str(tmp_path / "raw"), widths=False, new_ids=False, time_logs="several",
+                        log=lambda m: None)
     assert abs(W2["verify"]["totals_read"]["area_ac"] / area - 1) < 1e-4
     P = iw.read_points(os.path.join(W2["path"], "TASKDATA"))
     I = pd.read_csv(W2["index_csv"]).merge(P, on=["TLG", "record"])
@@ -288,22 +514,23 @@ def test_isoxml_structure_and_ids(tmp_path):
     root = ET.parse(os.path.join(T, "TASKDATA.XML")).getroot()
     assert root.tag == "ISO11783_TaskData" and root.get("VersionMajor") == "4"
     tsks = root.findall("TSK")
-    # one device per combine; its readings in two time logs (their position steps are not their distances), one
-    # task per time log, the second one of a combine named '... (2)'
-    assert len(root.findall("DVC")) == 2 and len(tsks) == 4 == W["verify"]["time_logs"]
-    assert [len(t.findall("TLG")) for t in tsks] == [1, 1, 1, 1]
-    assert [t.find("DAN").get("C") for t in tsks] == ["DVC-1", "DVC-1", "DVC-2", "DVC-2"]
-    assert [t.get("B").endswith(" (2)") for t in tsks] == [False, True, False, True]
-    assert [m["time_logs"] for m in W["machines"]] == [2, 2] and [len(m["tlgs"]) for m in W["machines"]] == [2, 2]
-    for d in root.findall("DVC"):
+    # one device per combine, one task with one time log per combine
+    assert len(root.findall("DVC")) == 2 and len(tsks) == 2 == W["verify"]["time_logs"]
+    assert [len(t.findall("TLG")) for t in tsks] == [1, 1]
+    assert [t.find("DAN").get("C") for t in tsks] == ["DVC-1", "DVC-2"]
+    assert not any(t.get("B").endswith(" (2)") for t in tsks)
+    assert [m["time_logs"] for m in W["machines"]] == [1, 1] and [len(m["tlgs"]) for m in W["machines"]] == [1, 1]
+    for d, m in zip(root.findall("DVC"), W["machines"]):
         types = [e.get("C") for e in d.findall("DET")]
         assert types.count("1") == 1 and types.count("2") == 1 and types.count("7") == 1
-        assert 16 <= types.count("4") <= 64
+        assert types.count("4") == m["sections"] and m["sections"] in iw.SECTION_COUNTS
+        assert m["header_mm"] >= m["clean_header_mm"] and m["header_widened"] >= 1.0
     for t in tsks:
         name = t.find("TLG").get("A")
         h = ET.parse(os.path.join(T, name + ".XML")).getroot()
         ddis = {v.get("A") for v in h.findall("DLV")}
         assert {"008D", "0057", "0063", "0042", "0046", "00A1", "008F", "00B8", "0079", "DFFE"} <= ddis
+        assert len(h.findall("DLV")) <= 255
         assert h.find("PTN").attrib == {"A": "", "B": "", "C": "", "D": "1"}
         b = open(os.path.join(T, name + ".BIN"), "rb").read()
         ms, day = struct.unpack_from("<IH", b, 0)
@@ -318,6 +545,14 @@ def test_isoxml_structure_and_ids(tmp_path):
     stem = os.path.basename(W["path"])                      # the set, its zip and its index carry one name
     assert os.path.basename(W["zip"]) == stem + ".zip" and os.path.basename(W["index_csv"]) == stem + "_index.csv"
     assert all(n.startswith("TASKDATA/") for n in names) and sorted(names) == sorted(W["files_changed"])
+    # time_logs="several" (0.4.5): its readings in two time logs (their position steps are not their distances),
+    # one task per time log, the second one of a combine named '... (2)'
+    S = iw.write_clean(None, shp, str(tmp_path / "s"), new_ids=False, time_logs="several", log=lambda m: None)
+    st = ET.parse(os.path.join(S["path"], "TASKDATA", "TASKDATA.XML")).getroot().findall("TSK")
+    assert len(st) == 4 == S["verify"]["time_logs"]
+    assert [t.find("DAN").get("C") for t in st] == ["DVC-1", "DVC-1", "DVC-2", "DVC-2"]
+    assert [t.get("B").endswith(" (2)") for t in st] == [False, True, False, True]
+    assert all(16 <= m["sections"] <= 64 for m in S["machines"])
     # deterministic without new ids, new TLG numbers and task UUIDs with them
     W2 = iw.write_clean(None, shp, str(tmp_path / "b"), new_ids=False, log=lambda m: None)
     a = open(os.path.join(T, "TLG00001.BIN"), "rb").read()
@@ -376,12 +611,16 @@ def test_isoxml_monitor_records_where_contiguous(tmp_path):
     assert V["n_points"] == len(g)
     assert V["readings_without_lead_in"] >= 0.95 * len(g)
     assert abs(V["totals_read"]["wet_lb"] / wet - 1) < 1e-7
-    assert abs(V["totals_read"]["area_ac"] / area - 1) < 2e-3 and V["max_area_rel"] <= iw.AREA_TOL + 1e-6
+    assert abs(V["totals_read"]["area_ac"] / area - 1) < 2e-4 and V["p99_area_rel"] <= 0.02
+    # the reading where a dataset of a combine follows the previous one at once, on the next pass, takes its area
+    # from a step of a pass's width: a few sections, within their rounding
+    assert V["max_area_rel"] < 0.05 and V["n_area_off_1pct"] <= 4
     assert abs(V["if_duration_to_next_record_wet_rel"]) < 0.01
     assert sum(m["trail_outs"] for m in W["machines"]) >= 4            # before the pause and after the last reading
     # a second time log of a combine holds only the first reading of each pass (it follows the last of the pass
     # before in time, not in place)
     assert V["n_late"] == 0 and sum(m["readings_in_further_logs"] for m in W["machines"]) <= 0.05 * len(g)
+    assert set(V["time_logs_per_combine"].values()) == {1}
     A = iw.write_clean(None, shp, str(tmp_path / "a"), new_ids=False, lead_in="always", log=lambda m: None)
     assert A["verify"]["readings_without_lead_in"] == 0
     assert abs(A["verify"]["totals_read"]["wet_lb"] / wet - 1) < 1e-7
@@ -389,6 +628,10 @@ def test_isoxml_monitor_records_where_contiguous(tmp_path):
     assert A["verify"]["time_logs"] == 4 and A["verify"]["n_late"] == 0 and A["verify"]["max_duration_s"] <= 1e-9
     with pytest.raises(ValueError, match="lead_in"):
         iw.write_clean(None, shp, str(tmp_path / "x"), lead_in="never", log=lambda m: None)
+    with pytest.raises(ValueError, match="time_logs"):
+        iw.write_clean(None, shp, str(tmp_path / "x"), time_logs="two", log=lambda m: None)
+    with pytest.raises(ValueError, match="needs time_logs='several'"):
+        iw.write_clean(None, shp, str(tmp_path / "x"), time_logs="one", lead_in="always", log=lambda m: None)
 
 
 def test_isoxml_readings_with_no_grain_are_not_blamed_on_the_distance_rule(tmp_path):

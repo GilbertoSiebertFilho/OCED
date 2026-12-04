@@ -88,12 +88,16 @@ def test_the_motion_is_read_from_the_jdl_logs(card):
 
 
 def test_the_readings_are_the_same_with_the_motion(card):
-    """The motion is a layer of the view: the readings of the payload (every combine's columns) are those without it."""
+    """The motion is a layer of the view: the readings of the payload (every combine's columns) are those without it.
+    Only the estimated paths (0.4.6) of the combines it draws are taken out (the player draws their logged positions)."""
     P0 = rp.replay_payload(card["shp"], kind="import")
     P1 = rp.replay_payload(card["shp"], kind="import")
     rp.add_motion(P1, card["root"], **QUIET)
     assert "motion" in P1 and "motion" not in P0
-    assert json.dumps(P0["combines"], sort_keys=True) == json.dumps(P1["combines"], sort_keys=True)
+    drawn = {u["num"] for u in P1["motion"]["units"] if u["kind"] == "combine"}
+    assert drawn and not any(c.get("est") for c in P1["combines"] if c["num"] in drawn)
+    no_est = [{k: v for k, v in c.items() if k != "est" or c["num"] not in drawn} for c in P0["combines"]]
+    assert json.dumps(no_est, sort_keys=True) == json.dumps(P1["combines"], sort_keys=True)
     for k in ("n", "n_file", "thin", "t0", "center", "bbox", "basis", "units", "src_fmt", "kind"):
         assert json.dumps(P0.get(k), sort_keys=True) == json.dumps(P1.get(k), sort_keys=True), k
     assert P1["t_end"] >= P0["t_end"]

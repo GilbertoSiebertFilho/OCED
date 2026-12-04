@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.5 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.6 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -75,6 +75,36 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.6
+   - Passo 6, ISOXML: a colheita limpa gravada em ISOXML tem um só time log por colheitadeira, cada leitura na sua
+     hora e no seu lugar, uma depois da outra como o monitor registra (na 0.4.5 o SMS juntou os time logs de uma
+     colheitadeira num dataset só e as estatísticas do mapa desenharam as faixas duas vezes). O SMS ainda não leu um
+     conjunto da 0.4.6: importe-o primeiro num projeto de teste.
+   - Num time log só, o SMS mede a distância de cada leitura a partir da posição anterior; por isso a largura é que
+     leva a área: a largura de cada leitura é ajustada, em seções inteiras de uma plataforma alargada, para dar a área
+     do arquivo limpo. As larguras que o SMS mostra ficam diferentes das do arquivo limpo; as áreas, o grão e as
+     produtividades não. Uma leitura a menos de 0.9 s da anterior é gravada 0.9 s depois dela. A opção avançada
+     "several per combine" mantém o jeito da 0.4.5.
+   - Play the harvest: o movimento das máquinas também de um cartão Case IH / New Holland (.cn1) e de um cartão John
+     Deere GreenStar 3 (plataforma levantada, manobras). Num arquivo sem posição entre duas passadas, as manobras
+     aparecem como curvas estimadas, tracejadas e com o nome de estimadas.
+   - Play the harvest: o relógio é decidido por dataset e por máquina. Um dataset sem hora do dia toca depois dos que
+     têm hora na mesma data, nunca por cima deles, e o player diz quais datasets têm a ordem reconstruída.
+   - Exportações ADAPT: o OCED lê a colheita da pasta adm\ que um gerenciador de dados na nuvem entrega para um
+     cartão convertido (Catalog.adm com os OperationData), importada como a importação genérica de pontos do SMS.
+   - Passo 5 (Plots), muitas parcelas: uma edição à mão mede de novo só a parcela que mudou, e os arquivos são os
+     mesmos, byte por byte, de uma medida de todas as parcelas; um seletor escolhe as parcelas do mapa; com mais de
+     dez parcelas os textos e as listas ficam dobrados; o mínimo do S0, o corte interno, o CV e as áreas das parcelas
+     têm duas casas e as unidades.
+   - Passo 5 (Plots), voltar por valor: uma leitura que a limpeza removeu pode voltar a uma parcela só com alguns
+     valores (produtividade seca, umidade, velocidade, largura), cada um comparado com os limites do 3-sigma. Uma
+     produtividade seca que volta sem a umidade dela é tomada na umidade média da parcela, e o cartão, o CSV, o
+     registro e o relatório dizem isso com os números.
+   - Para quem mexe no código: docs\DEVELOPING.md (arquitetura, testes, a regra de que a limpeza não muda, como
+     acrescentar um formato, como lançar uma versão).
+   - A limpeza dá os mesmos resultados da 0.4.5, e todo arquivo gravado sem voltar por valor é o mesmo; só o
+     conjunto ISOXML é gravado de outro jeito.
 
 Novidades da 0.4.5
    - Passo 5 (Plots): o mapa da pequena área segue o valor mostrado, o que foi usado para medir as parcelas

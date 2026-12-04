@@ -674,11 +674,12 @@ def test_the_app_wires_the_edits_everywhere():
     tree = ast.parse(src)
     fn = {n.name: ast.get_source_segment(src, n) for n in tree.body if isinstance(n, ast.FunctionDef)}
     m = fn["small_area_map"]
-    assert "small_area_map_data(*args, edits=sa_edits_json(SA))" in m
+    assert ("small_area_map_data(*args, edits=sa_edits_json(SA),\n"              # 0.4.6: the plots drawn
+            "                                 plots=SA_PLOTS_DEFAULT if own is None else sa_plots_json(SA, own))") in m
     assert 'sig = hashlib.md5(repr(args).encode("utf-8")).hexdigest()[:12]' in m
     assert 'small_area_card(MD, k, sig, tag=tag if SA.get("method") else None)' in m
     box_ = fn["small_area_box"]
-    assert box_.index("small_area_figures(SA, k)") < box_.index("sa_hand_panel(SA, tag, k)")
+    assert box_.index("small_area_figures(SA, k, R)") < box_.index("sa_hand_panel(SA, tag, k)")
     assert 'A_new["plot_edits"] = A["plot_edits"]' in box_ and "a new plot boundary was" in box_
     assert "sa_edits_json(SR_)" in fn["replay_small_area"]
     assert '"plot_edits": A.get("plot_edits") or None' in fn["small_area_opts"]

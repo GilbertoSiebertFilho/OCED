@@ -46,7 +46,11 @@ file. motion_from gives (format, raw folder, unit ids) of the file; motion_sourc
 field and season of the units decoded. The logs are read once per folder and content (cache_resource, keyed by a
 signature of the .jdl files), the payload with its motion is cached as before. The readings played stay those of the
 file shown (the imported readings, or the cleaning's): the motion is a layer of the view, and nothing of the import or
-the cleaning reads it. Any other format, or logs that cannot be read: the replay of 0.4.1, without a message."""
+the cleaning reads it. Any other format, or logs that cannot be read: the replay of 0.4.1, without a message.
+0.4.6: a Case IH / New Holland card (.cn1) and a John Deere GreenStar 3 card give the combines' motion too (every
+record, the header up included, read aside by the format's reader: engine/replay_motion.load_units_for); a file
+with no position between its readings (any other format, a point export) has its turns between two passes drawn
+as estimated (dashed, the combine faint; engine/replay.estimated_turns), and the caption says so."""
 from __future__ import annotations
 
 import hashlib
@@ -95,15 +99,25 @@ def _record(record) -> dict | None:
 
 
 # ------------------------------------------------------------------------------------------------ the machines' motion
-JDL_FORMAT = "jd_jdl"              # engine/formats/jd_jdl.FORMAT_ID: the only raw format whose motion is read (0.4.2)
+JDL_FORMAT = "jd_jdl"              # engine/formats/jd_jdl.FORMAT_ID (0.4.2)
+CN1_FORMAT = "cnh_cn1"             # engine/formats/cnh_cn1.FORMAT_ID (0.4.6)
+GS3_FORMAT = "jd_gs3_rcd"          # engine/formats/jd_gs3_rcd.FORMAT_ID (0.4.6)
+MOTION_FORMATS = (JDL_FORMAT, CN1_FORMAT, GS3_FORMAT)   # the raw formats whose machines' motion is read
+LOG_EXTS = {CN1_FORMAT: (".tlo", ".tlh", ".tso", ".tsh"), GS3_FORMAT: (".fdl", ".fdd")}   # the files a motion reads
 
 
-def logs_signature(root: str) -> tuple:
-    """(number, total size, newest modification time) of the .jdl files under root: the cache key of the logs read
-    (a file added, removed or changed reads them again)."""
-    from engine.formats import jd_jdl
+def logs_signature(root: str, fmt: str = JDL_FORMAT) -> tuple:
+    """(number, total size, newest modification time) of the log files of a raw format under root (the .jdl files;
+    a .cn1 card's task logs; a GreenStar 3 card's .fdl / .fdd): the cache key of the logs read (a file added, removed
+    or changed reads them again)."""
+    if fmt == JDL_FORMAT:
+        from engine.formats import jd_jdl
+        paths = list(jd_jdl._jdl_files(root))
+    else:
+        ext = LOG_EXTS.get(fmt, ())
+        paths = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs if f.lower().endswith(ext)] if ext else []
     n = size = newest = 0
-    for p in jd_jdl._jdl_files(root):
+    for p in paths:
         try:
             s_ = os.stat(p)
         except OSError:
@@ -113,34 +127,49 @@ def logs_signature(root: str) -> tuple:
 
 
 def motion_source(fmt, root, unit_ids=None) -> tuple | None:
-    """(raw folder, its logs' signature, field, season, scopes) when the raw data of a file is John Deere Gen4 / G5
-    display logs (.jdl) that are at hand, else None (any other format, no folder, no .jdl in it): the replay then has
-    no motion. field / season: those of the most units the file was decoded from (engine.replay_motion.
-    scope_of_units); scopes: every (field, season) pair of them (scopes_of_units), the ones read."""
-    if str(fmt or "") != JDL_FORMAT or not root:
+    """The machines' motion of a file whose raw data is at hand, else None (a point export or any other format, no
+    folder, no log in it): the replay then has no motion (its turns are estimated, engine/replay.estimated_turns).
+    John Deere Gen4 / G5 display logs (.jdl): (raw folder, its logs' signature, field, season, scopes), field /
+    season: those of the most units the file was decoded from (engine.replay_motion.scope_of_units); scopes: every
+    (field, season) pair of them (scopes_of_units), the ones read. 0.4.6, a Case IH / New Holland card (.cn1) or a
+    John Deere GreenStar 3 card: (raw folder, signature, None, None, (), format, unit ids): the combines of the units
+    the file was decoded from (engine.replay_motion.load_units_for)."""
+    fmt = str(fmt or "")
+    if fmt not in MOTION_FORMATS or not root:
         return None
     try:
         if not os.path.isdir(root):
             return None
-        sig = logs_signature(root)
+        sig = logs_signature(root, fmt)
     except OSError:
         return None
     if not sig[0]:
         return None
     from engine import replay_motion as rmo
+    if fmt != JDL_FORMAT:
+        return os.path.abspath(root), sig, None, None, (), fmt, tuple(str(u) for u in (unit_ids or []))
     field, season = rmo.scope_of_units(unit_ids)
     return os.path.abspath(root), sig, field, season, rmo.scopes_of_units(unit_ids)
 
 
 @st.cache_resource(max_entries=2, show_spinner="Reading the machines' logs ...")
-def motion_units(root: str, sig: tuple, field, season, scopes=()) -> list:
+def motion_units(root: str, sig: tuple, field, season, scopes=(), fmt: str = JDL_FORMAT, unit_ids=()) -> list:
     """The machines of the field in a folder of .jdl logs (engine.replay_motion.load_units), read once per folder and
     content and shared by every replay of the work (read only). scopes: every (field, season) pair of the units the
     file was decoded from, each name read exactly (a field 'North' never takes in the machines of 'North East'; a
     combine whose display used another name for the same field, when that name is one of the units', is read too);
-    none: the field and season of the most units."""
+    none: the field and season of the most units. fmt / unit_ids (0.4.6): a .cn1 or a GreenStar 3 card, the combines
+    of those units (engine.replay_motion.load_units_for)."""
     from engine import replay_motion as rmo
+    if fmt != JDL_FORMAT:
+        return rmo.load_units_for(fmt, root, unit_ids, log=lambda s_: None)
     return rmo.load_units(root, field=field, season=season, log=lambda s_: None, exact=True, scopes=scopes or None)
+
+
+def motion_files(P: dict) -> str:
+    """What the motion of a payload is read from, in the caption's words ('raw .jdl logs', 'raw Case IH / New Holland
+    card (.cn1)', 'raw GreenStar 3 card (.fdl / .fdd)')."""
+    return str(((P.get("motion") or {}).get("source") or {}).get("files") or "raw .jdl logs")
 
 
 def with_motion(P: dict, motion) -> dict:
@@ -627,7 +656,8 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
     work's zone map (step 1), on_field_column: a new class column for it. small_area: (flagged zip, polygon file,
     fingerprint, rule[, method, decoded file, interior m]) of the cleaning shown (payload_of). motion_from: (format,
     raw folder, unit ids) of the file's raw data (or a function that gives them, called only when the section is
-    open): John Deere .jdl logs add the machines' motion (motion_source); anything else, none."""
+    open): John Deere .jdl logs, a .cn1 card and a GreenStar 3 card add the machines' motion (motion_source);
+    anything else, none (its turns between passes are drawn estimated)."""
     if not path or not os.path.exists(path):
         return
     refused = st.session_state.pop(msg_key(key), None)
@@ -673,7 +703,10 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
              "The cleaning: the kept readings in colour, the removed ones in grey (colour by 'Kept / removed' for the "
              "step that removed each)")
             + f": {P['n']:,} readings of {len(P['combines'])} combine{'s' if len(P['combines']) != 1 else ''}. "
-            + P["basis"]["note"] + " Space plays and pauses; drag the map, scroll or pinch to zoom; the button at the "
+            # 0.4.6: a clock decided per dataset ("mixed") is said once, in full, in the box under the player
+            + ("Not every dataset has a time of day: the order of some is reconstructed (which ones: under the "
+               "player)." if P["basis"].get("kind") == "mixed" else P["basis"]["note"])
+            + " Space plays and pauses; drag the map, scroll or pinch to zoom; the button at the "
             "top right goes full screen."
             + (" With the management zone map: switch 'Yield map | Zone map'; 'Do the zones agree?' shows the yield of "
                "each zone" + (" (raw readings, not cleaned)." if kind != "clean" else " (the readings the cleaning "
@@ -689,10 +722,14 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
                "reading under the cursor shows its data and its combine's limits.")
             + (" The small area is drawn in yellow: the square button at the right zooms to it (key A)."
                if P.get("small_area") else "")
-            + (" The machines' motion is read from the raw .jdl logs of this work: every logged position, the header "
-               "up or down and, when the logs have them, the tractor taken as the grain cart and the unloadings (the ? "
-               "button of the player says how)."
-               if P.get("motion") else ""))
+            + (f" The machines' motion is read from the {motion_files(P)} of this work: every logged position, the "
+               "header up or down and, when the logs have them, the tractor taken as the grain cart and the unloadings "
+               "(the ? button of the player says how)."
+               if P.get("motion") else
+               (" The file has no position between two passes: the turns drawn dashed, with the combine faint, are "
+                "estimated (never logged, never used by the cleaning), and the header up or down is not known; a gap "
+                "inside a pass is drawn the same way and called an estimated path, not a turn."
+                if (P.get("est_turns") or {}).get("n") else "")))
         if (P.get("zones") or {}).get("coverage_note"):
             st.warning("Management zone map: " + P["zones"]["coverage_note"] + ".", icon=":material/warning:")
         if edit and not (P.get("edit") or {}).get("ok"):
@@ -723,6 +760,12 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
                     on_edits(K)
         else:
             st.iframe(html_of(*args, True, zone, rec, False, False, eds, sa, mot), height=HEIGHT)
+        # 0.4.6: which datasets play in a reconstructed order (no time of day), said under the player
+        order_line = rp.order_text(P.get("basis") or {})
+        if order_line and (P.get("basis") or {}).get("kind") == "mixed":
+            st.info(order_line, icon=":material/schedule:")
+        elif order_line:
+            st.caption(order_line)
         c1, c2 = st.columns([1, 2], vertical_alignment="center")
         with c1:
             name = os.path.splitext(os.path.basename(path))[0] + "_replay.html"

@@ -336,7 +336,7 @@ def test_app_import_minimum_long_paths_saved_work_and_superseded_files(field, tm
     tag = at.session_state["active"]
     assert tag and len(tag) <= 60
     assert not glob.glob(str(deep / "*" / "uploads" / "*.zip"))          # unpacked: the uploaded copy is gone
-    assert "S0 minimum 0.000 bu/ac" in _starts_from(at).value
+    assert "S0 minimum 0.00 bu/ac" in _starts_from(at).value
     assert not [x for x in at.number_input if x.key == "min_yield"]       # the import's minimum, no field of step 3
     at.button(key="clean_one").click().run()
     assert not at.exception, at.exception

@@ -524,7 +524,12 @@ def test_a_written_set_of_any_clean_file_reads_back_reading_by_reading(tmp_path)
     assert np.abs(J.Duration_s - c.Duration_s).max() < 1e-9 and np.abs(J.Moisture__ - c.Moisture__).max() < 1e-4
     wet = lambda d: (d.Yld_Mass_W * d.Distance_f * d.Swth_Wdth_ / 43560.0).to_numpy()  # noqa: E731
     assert np.abs(wet(J) / wet(c) - 1).max() < 1e-6
-    assert np.abs((J.Distance_f * J.Swth_Wdth_) / (c.Distance_f * c.Swth_Wdth_) - 1).max() <= 0.0101
+    a_rel = np.abs((J.Distance_f * J.Swth_Wdth_) / (c.Distance_f * c.Swth_Wdth_) - 1)
+    # one time log per combine: a monitor record's width (whole sections) carries its area over SMS's step
+    assert np.quantile(a_rel, 0.99) <= 0.02 and W["verify"]["time_logs"] == 2
+    assert abs((J.Distance_f * J.Swth_Wdth_).sum() / (c.Distance_f * c.Swth_Wdth_).sum() - 1) < 1e-4
+    S = iw.write_clean(None, shp, str(tmp_path / "several"), new_ids=False, time_logs="several", log=Q)
+    assert S["verify"]["max_area_rel"] <= 0.0101                     # every width and distance kept, in 4 logs
     # a reading shorter than 0.9 s keeps its grain: written with 0.9 s and a lower flow
     import geopandas as gpd
     q = gpd.read_file(shp)

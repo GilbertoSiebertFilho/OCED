@@ -262,15 +262,16 @@ def test_steps_3_4_and_5_name_each_map(field, tmp_path, monkeypatch):
     d.run()
     d.open(3)
     d.click("clean_one")
-    # step 3: the clean map and the map of the removed points (its tab), Map 1 and Map 2 (pydeck draws the second)
+    # step 3: the clean map and the map of the removed points (pydeck draws the second); 0.4.6: the second is in its
+    # own tab, so neither is numbered (a 'Map 2' hidden in a tab)
     try:
         import pydeck  # noqa: F401
         pdk_ok = True
     except ImportError:
         pdk_ok = False
     fl = _flat(d.at)
-    assert _map_titles(fl) == ([(1, "Clean map · after the 3-sigma cleaning"),
-                                (2, "Removed points · the readings each step removed")] if pdk_ok else
+    assert _map_titles(fl) == ([(None, "Clean map · after the 3-sigma cleaning"),
+                                (None, "Removed points · the readings each step removed")] if pdk_ok else
                                [(None, "Clean map · after the 3-sigma cleaning")])
     assert not any(t == "markdown" and v == "**Removed points**" for t, v in fl) or not pdk_ok
     d.open(4)

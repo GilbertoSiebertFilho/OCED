@@ -53,12 +53,15 @@ def test_an_isoxml_set_written_by_oced_carries_that_version(tmp_path):
 
 
 def test_the_documents_say_how_many_time_logs_an_isoxml_set_takes():
-    """The ISOXML writer puts the readings of a combine in as many time logs as they need (up to TIME_LOGS_MAX):
-    the documents do not promise two."""
+    """The ISOXML writer puts the readings of a combine in one time log (time_logs="one", the default since 0.4.6);
+    0.4.5's further time logs are the writer's option: the documents say so and do not promise further logs."""
     from engine.formats import isoxml_write as iw
+    import inspect
     readme = " ".join(_text("README.md").split())
     assert "second time log" not in readme and "second dataset" not in readme
-    assert "as many as are needed" in readme and "SMS shows one dataset per time log" in readme
-    assert {4: "up to four per combine"}[iw.TIME_LOGS_MAX] in readme
+    assert "one time log per combine" in readme and "up to four per combine" not in readme
+    assert "several per combine" in readme and "draw the strips twice" in readme
+    assert inspect.signature(iw.write_clean).parameters["time_logs"].default is None and iw.TIME_LOGS[0] == "one"
     doc = " ".join((iw.__doc__ or "").split())
+    assert "One time log per combine (time_logs=\"one\", the default)" in doc
     assert "in turn in two of them" not in doc and "in turn in two logs" not in doc

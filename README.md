@@ -5,9 +5,33 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.5** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.6** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.6:* the clean harvest written as ISOXML (step 6) has **one time log per combine**: every reading at
+its own time and place, one after the other as a monitor logs them (SMS put the time logs of a combine in an ISOXML
+set of 0.4.5 in one dataset whose map statistics drew the strips twice; SMS has not yet read a set of 0.4.6, see
+*Limitations*). In one log SMS
+measures a reading's distance from the previous position, so the width carries the clean area: each reading's width
+is set, in whole sections of a widened header, to give the area of the clean file, and **the widths SMS shows then
+differ from the clean file's** while the areas, grain and yields do not. A reading closer than 0.9 s to the previous
+one is written 0.9 s after it; the advanced option *several per combine* keeps 0.4.5's layout (step 6,
+*Final files*, below). *Play the harvest* draws the machines' motion of a Case IH / New Holland card (`.cn1`) and a John
+Deere GreenStar 3 card too (header up, turns), and a file with no position between two passes has its turns drawn as
+estimated curves, dashed and labelled as estimated (*Play the harvest in 0.4.6*, below). The replay's clock is
+decided per dataset and machine: a dataset without a time of day plays after the timed ones of its date, never over
+them, and the player says which datasets have a reconstructed order (*Harvest replay*, below). OCED reads the harvest
+of an ADAPT export (the `adm/` folder a cloud data manager hands out for a converted monitor card), imported as SMS's
+generic import of a point file (*ADAPT exports, 0.4.6*, below). Step 5 (Plots): a hand edit measures again only the
+plot it changed, with the files of a measure of every plot byte for byte; a picker chooses the plots on the map; with
+more than ten plots the captions and lists are folded; the S0 minimum, the interior cut, the CV and the plots' areas
+have two decimals and their units (*Step 5 (Plots) on many plots, 0.4.6*, below). A reading the cleaning removed
+can be put back in a plot with some of its values only (dry yield, moisture, speed, swath width, each compared with
+the 3-sigma limits): a dry yield put back without its moisture is taken at the plot's mean moisture, and the card,
+the CSV, the record and the report say so (*Step 5 (Plots), put back by value, 0.4.6*, below). A guide for whoever
+works on the code: [docs/DEVELOPING.md](docs/DEVELOPING.md). The cleaning results are the same as in 0.4.5, and so is
+every file written without a put back by value; only the ISOXML set is written differently.
 
 *Changes in 0.4.5:* the small area's map (step 5, Plots) follows the figure shown, the one the plots were measured
 with (*Figure* in step 1, then *Measure*); before, it drew what grain / ground counts whatever the figure. *As SMS's
@@ -97,7 +121,79 @@ log is shown as *no log* (no record), not as the machine stopped, also where its
 The player, for every format: the numbers carry two decimals and their units (moisture, speed, widths, distances,
 percentages, times; the strips' width and distance are sent to 0.01 ft, so a 40 ft header reads 40.00 ft), the tyres
 turn with the ground they cover and the name tags sit outside the machines. Formats other than `.jdl` have no motion
-layer.
+layer (0.4.6: Case IH / New Holland and GreenStar 3 cards have one, below).
+
+*Play the harvest in 0.4.6:* the machines' motion is also read from a Case IH / New Holland card (`.cn1`) and a John
+Deere GreenStar 3 card. A `.cn1` card logs a record every second also with the logging bit off (the header up, the
+turns at the headlands): the import still leaves those records out, the replay keeps them aside and draws them, header
+up = the logging bit off. A GreenStar 3 card marks the header up with its header status and the sections' recording
+states; it logs about 10 to 12 s more with the header up and then pauses its log until the header goes down, so most
+of a turn there is drawn as an estimated path (dashed, the machine faint, *no log*). Neither card has an unloading
+channel or a tractor: the unloadings are not known. A file with no position between two passes (an ISOXML or point
+export of the harvested points only, a gap of the log) has its turns drawn as estimated curves from the end of one
+pass to the start of the next (the combine faint, labelled *estimated turn*, the path dashed, *Turning (estimated)* in
+the panel, said in the legend). Only a change of the travel direction of 120° or more is a turn: a gap inside a pass,
+or between two passes driven the same way, is drawn the same way but labelled *estimated path (no position)*, *No
+position (estimated path)* in the panel. A file without a clock gets none, and the legend says why: the SMS point
+exports have no time of day, so the harvested-points-only case is helped only when the export has the time of each
+reading (an Operations Center export, or a raw file the app reads). A combine whose logged motion is drawn has no
+estimated paths in the page (its logged positions are drawn instead); they are kept only when its motion cannot be
+read. None of this is ever read
+by the import or the cleaning, whose results do not change.
+
+*ADAPT exports, 0.4.6:* OCED reads the harvest of an ADAPT export, the `adm/` folder a cloud data manager (e.g.
+John Deere Data Manager) hands out for a converted monitor card: `adm/Catalog.adm` with
+`adm/documents/LoggedData-*.adm`, `OperationData-*.adm` and `Meter-*.adm`, zipped or not, also a zip of zipped exports
+(`engine/formats/adapt_adm.py`). Each session (LoggedData) with a harvest operation is a unit, read as one dataset; a
+session that two exports given together both hold is read once. Every value of a record names what it is and its unit
+in the file (wet mass, distance, swath width, area, speed, heading, moisture, recording status), and those are used;
+the time is the display's clock as the export stores it, which names no time zone. Records with the recording off,
+without a time, a position or an area are kept aside and counted in the decode report. The crop, its reference weight
+and standard moisture come from the export's catalog; the field, the machine and the operator are named on every
+reading. What SMS makes of such an export was not compared: the readings are imported as SMS's generic import of a
+point file.
+
+*Step 5 (Plots) on many plots, 0.4.6:* a reading removed from a plot or put back in it by hand (the card's *Remove
+from this plot*, *Put back in this plot*, *Undo*) measures again only the plot whose edits changed: the other plots
+are taken from the last measure of the same readings (the same flagged and decoded files, by their content, the same
+edge rule, polygon and hand edits), and the table, the CSV, the shapefiles, the record and the report are those a
+measure of every plot gives, byte for byte. The files read for it (the flagged file, the decoded file) are read once
+per version of the file, and a report figure whose inputs did not change (the clean map with the plots, the bars of the
+other plots) is kept as drawn, the same file a new drawing writes. An edit is quicker than a measure of every plot,
+not instant: on many plots it still takes some seconds, most of them spent writing the files (the CSV, the shapefiles,
+the record and the report), which stay byte for byte those of a full measure. The map draws the plots chosen in *Plots on the
+map* above it (at first the plots with hand edits and the first plots whose readings on the map, every reading within
+its 10 m margin, fit under its 6,000, so the first view is drawn whole); every plot's line is drawn, and
+every reading edited by hand is drawn wherever it is, never cut by the cap, so its *Undo* is at hand. The card picked
+stays on its reading after an edit (it was kept by its place in the list, and under the cleaned map average or SMS's
+query an edit moves the reading in it). With more than ten plots the captions give their number and range and the
+per-plot lists are folded, and the cleaned map average of each plot is written with two decimals and units. A
+reading of the decoded file that the field boundary's clip left out before the cleaning is drawn and named as such
+(navy), no longer as *left out by the import*; only when the cleaning set readings aside at a field boundary (without
+one, such a reading is still one the import left out). Step 3 writes its differences with
+thousands separators and names step 2's map *Map 2*; the map of the removed points in its tab is no longer numbered
+*Map 2*; the S0 minimum, the interior cut, the CV and the plots' areas have two decimals and their units; the plot
+lines are white (the field boundary stays cyan). Nothing changes in the cleaning or in what the small area measures.
+
+*Step 5 (Plots), put back by value, 0.4.6:* the card of a reading the cleaning removed that can be put back in a plot
+has, above *Put back in this plot*, *Put back these values*: a tick per value (dry yield, moisture, speed, swath
+width), each with its line of the card and the value compared with every 3-sigma limit shown on that line (*below*,
+*above* or *inside the limits of S4*; a step the reading never reached, removed before it, is said so: no limit is
+said tested when it was not; the swath width has no 3-sigma step limits and says so), all ticked; beside the moisture
+tick, the substitute moisture and the dry yield it would give if unticked. Only the values ticked return to the plot's
+figures (the cleaned map average and SMS's query; grain / ground already counts every reading as logged and does not
+change): the dry yield to the yield figures (bushels, dry yield, mean, min, max, SD), the moisture to the moisture
+mean, the speed and the swath width to the reading's area (its distance is its speed over its time: either one left
+out leaves its area out, with its bushels and its weight in the area-weighted dry yield; its yield still counts in
+the mean, min, max and SD). The area counted is only that of readings whose dry yield counts, so the bushels over the
+acres is always the dry yield (in the sums, the CSV and the report). A dry yield put back without its moisture is
+taken at a substitute moisture, the mean moisture of the plot's readings the cleaning kept (one per plot, SMS's query
+takes the same): dry yield x (100 - substitute) / (100 - its own moisture); the card, the table under it, the CSV's
+`hand_ids` (*without its moisture*), the record (the plot's `hand.partial`, the work's edits `leave_out`) and the
+report say it with the numbers. Only that plot is measured again, *Undo* takes the edit away (the files of before,
+byte for byte), the values left out are kept with the work and measured again the same after a reopen, every value
+unticked puts nothing back and says so. With every value ticked, and in a work saved before, a put back is the whole reading, as
+before; without such a put back nothing written changes.
 
 The small area's map (step 5, Plots): a reading the cleaning removed whose strip reaches into a plot is drawn in the
 replay's grey, its whole strip and the part inside; orange is left for one removed outside every plot (removed by
@@ -451,6 +547,9 @@ no reading, values typed in step 2 stay through *None* and back, and a default i
 
 Installation in Portuguese, step by step: [INSTALAR.txt](INSTALAR.txt).
 
+To work on the code (architecture, tests, the rule that cleaning results do not change, adding a format, releases):
+[docs/DEVELOPING.md](docs/DEVELOPING.md).
+
 ## Start the app
 
 Double-click `run_oced.bat`, or from this folder:
@@ -500,7 +599,9 @@ and every step follows the file picked.
    - *Combines, raw:* a Case IH / New Holland AFS Pro 700 card (`.cn1` folder, zipped or not), John Deere Gen4 / G5 /
      X9 logs (the JD-Data folder with `log/*.jdl`), a John Deere GreenStar 3 card (`.fdd` + `.fdl`), ISOXML
      harvest task data (ISO 11783: `TASKDATA.XML` with its `TLG*.XML` / `TLG*.BIN` time logs, any number of
-     TASKDATA sets, also a zip of zipped sets as a telematics portal hands them out). The units
+     TASKDATA sets, also a zip of zipped sets as a telematics portal hands them out), an ADAPT export (the `adm/`
+     folder with `Catalog.adm` and `documents/OperationData-*.adm` that a cloud data manager such as John Deere Data
+     Manager hands out, zipped or not, also a zip of zipped exports). The units
      (tasks, machines, loads) are listed; the chosen ones are extracted as **one point shapefile per field, season and
      crop**, so a card of many fields gives many files at once.
    - *Point exports:* yield points from SMS or Operations Center (shapefile, or `.kml` / `.kmz`), the **as-applied
@@ -528,6 +629,11 @@ and every step follows the file picked.
        offsets, sideways to the centre of the sections the display logs. Section positions that do not lie side
        by side (a display that logged them while laying its header out) are passed over, with a warning: the
        sections are then taken side by side, centred on the header.
+     - **ADAPT exports** (`engine/formats/adapt_adm.py`): one dataset per session, each record's values read in the
+       units the export names for them; imported as SMS's generic import of a point file (min. yield volume 0, no
+       maximum, the product table's weight to volume and dry moisture by the crop of the export's product), because
+       how SMS itself reads such an export was not compared. The catalog's reference weight and standard moisture are
+       kept in the decode report.
      - **Case IH / New Holland** cards: SMS's product table — Wheat - Spring 60 lb/bu,
        13.5 %, 5–300 bu/ac; Wheat - Durum 60, 13.0 %, 5–300; Barley (Fall or Spring) 48, 14.5 %, 5–200; Canola 50,
        8.5 %, 10–400; Field Peas and Chick Peas 60, 13.0 %, 5–200; Lentils 60, 14.0 %, 5–200; Oats - Spring 32,
@@ -702,10 +808,18 @@ and every step follows the file picked.
    a file of a saved work extracted by an older version of OCED is said to be so when the work is opened, and is
    offered as ISOXML only until its raw data is opened again); **ISOXML TASKDATA** is the
    format offered where no native writer applies (point exports, KML conversions), and the own format of ISOXML
-   task data (a new TASKDATA set of the clean readings, not a copy of the display's set; every reading at its own
-   time: where the readings of a combine cannot follow each other in one time log, because SMS puts records closer
-   than 0.9 s together, they are written in further time logs of the same combine, as many as are needed (up to
-   four per combine), and SMS shows one dataset per time log). *SMS acceptance not yet tested:*
+   task data (a new TASKDATA set of the clean readings, not a copy of the display's set; one time log per combine,
+   every reading at its own time and place, one after the other as a monitor logs them: SMS measures a reading's
+   distance from the previous position, so its width is set, in whole sections of a widened header, to give the
+   clean area; the widths SMS shows then differ from the clean file's, the areas, grain and yields do not. The
+   header is split in up to 224 sections, more than the 64 of the sets SMS has read: the advanced option
+   *sections per header* takes 112 (every section's offsets logged as in the sets SMS read) or 64 at a cost in
+   per-reading area that the notes of the write give per combine. With one time log per combine, a reading closer
+   than 0.9 s to the previous one is written 0.9 s after it, a few tenths of a second late, and a combine whose
+   readings one log would write more than 1.8 s late is written in several time logs where that is less late, with a
+   warning. The writers' advanced option *several per combine* keeps 0.4.5's layout: every width and distance kept,
+   the readings of a combine in further time logs where one log has no room for a lead-in record, which SMS puts in
+   one dataset whose map statistics draw the strips twice). *SMS acceptance not yet tested:*
    SMS has not yet read these files back; import them into a test project first. They are written in
    `native/<file>/<cn1|gs3|jdl|isoxml>...` of the work folder (a Gen4 or ISOXML set may carry a time stamp in its
    name), one set per format: writing a format again replaces its earlier set once the new one is written (a write
@@ -790,7 +904,7 @@ cleaning (kept, removed %, L), *4 · Clean map* the edits by hand, *5 · Plots* 
 |---|---|
 | `app/oced.py` | the app (the six steps) |
 | `app/brand.py` | name, version, Olds College palette, logos and the page's CSS |
-| `engine/formats/` | the decoders of the raw monitor formats (`cnh_cn1`, `jd_jdl`, `jd_gs3_rcd`, `isoxml`), their writers of the clean harvest (`*_write.py`, ISOXML `isoxml_write.py`), KML points, Operations Center section exports, and `detect.py` (what an input holds) |
+| `engine/formats/` | the decoders of the raw monitor formats (`cnh_cn1`, `jd_jdl`, `jd_gs3_rcd`, `isoxml`, `adapt_adm`), their writers of the clean harvest (`*_write.py`, ISOXML `isoxml_write.py`), KML points, Operations Center section exports, and `detect.py` (what an input holds) |
 | `engine/clean/yield_clean.py`, `sms3sigma.py`, `sms_swath.py` | the cleaning of harvest files: the SMS 3-sigma sequence and Optimize Swath Widths |
 | `engine/clean/aoi.py` | the field boundary: read any polygon file, choose the field, inside / outside |
 | `engine/clean/sessions.py`, `machines.py`, `references.py` | moisture basis and harvest sessions, machines, the literature cited by the report |
@@ -802,6 +916,7 @@ cleaning (kept, removed %, L), *4 · Clean map* the edits by hand, *5 · Plots* 
 | `engine/replay.py`, `engine/replay_player.html`, `app/replay_view.py` | the harvest replay: the readings played back on the satellite map combine by combine (each machine drawn in the colours of its make), one self-contained HTML player; in the app *Play the harvest* under step 2, under the clean map of step 4 and in step 5 (the plots); `python -m engine.replay <shp or zip> --out replay.html` |
 | `engine/zones.py` | management zones in the harvest replay: a zone map made elsewhere (zip, shp, geojson, kml, kmz, gpkg) read with the boundary reader, the zone of each reading and whether it is on a border, the yield of each zone and whether the zones agree with it; `zone_yield.csv` |
 | `engine/run.py` | the API from the files to the clean shapefile (`open_input`, `list_units`, `decode`, `import_as_sms`, `clean`) and a command line (`python -m engine.run --help`, below) |
+| `docs/DEVELOPING.md` | for developers: how the code is built, run, tested and released |
 | `tests/` | end-to-end tests on synthetic fields (`python -m pytest -q tests`, run on the code of the same version: a clone or the GitHub zip); no real data in the repository |
 | `workspace/` | the work folders (not in the repository) |
 
@@ -819,7 +934,10 @@ file by `engine/clean/applied3s.py` (`--attributes A,B` chooses the attributes),
 
 **Harvest replay.** *Play the harvest* (step 2: the readings in use; step 4: the cleaning, kept and removed; step 5: the cleaning
 with the plots) plays the harvest on the map: every combine on the readings' own clock (two combines working at the same time move at the
-same time; a file without a time of day plays in the file order and says so), the ground each reading covered painted
+same time; a file without a time of day plays in the file order and says so; 0.4.6: the clock is decided per dataset
+and machine, so a dataset without a time of day or a start time in its name is played after the end of the timed ones
+that start on its date, never while a timed one plays, instead of sending the whole file to the file order, and the
+player and the line under it say which datasets have a reconstructed order), the ground each reading covered painted
 as the combine passes (the app's strips), coloured by yield, moisture, speed, combine or kept / removed, idle time
 skipped, zoom to single passes, follow a combine, full screen, and the same player as a file to keep or send. Each
 combine is drawn in the colours of its make (John Deere logs, the model text of a Case IH / New Holland card, ISOXML
@@ -880,11 +998,19 @@ code and the documents in.
   know and other makers' harvest task data are read by the same rules but were not compared with SMS. Task data
   of planters and sprayers is named, not read (as the planter and sprayer records of the cards): open its point
   export.
+- ADAPT exports are read along the layout found in the exports of one combine display converted by a cloud service
+  (the protocol buffers of the ADAPT classes, no schema shipped with them), checked record by record against an
+  independent decode of the same files, not against SMS: their import is SMS's generic import of a point file. Another
+  converter, another display, a sowing or spraying operation (named, not read), values without the representation
+  names seen, and the time zone of the display's clock (the export names none) are not established. A clean file read
+  from an ADAPT export is not written back as ADAPT: step 6 offers ISOXML.
 - A damaged zip among the zips of an input (a zip inside a zip, a zip in a folder given; any format) is left out
   and the others are read: what was in it is not in the data. It is named, with the reason, in a warning of step 1,
   in the decode report, in the cleaning record and report, and in the saved work, which says it again when it is
   opened. A zip given by itself that is damaged is refused.
-- The clean harvest in the monitor's raw format and in ISOXML has not yet been read back by SMS (step 6).
+- The clean harvest in the monitor's raw format has not yet been read back by SMS (step 6). An ISOXML set of 0.4.5
+  was: SMS read every point as OCED reads it back, but put the time logs of a combine in one dataset whose map
+  statistics drew the strips twice; the one time log per combine written since 0.4.6 has not been read by SMS yet.
 - An Operations Center export in metric units is flagged, not converted: export it again in imperial units.
 - The as-applied cleaning has no overlap step: Optimize Swath Widths is a harvest step of SMS.
 - The grower's data (validation and adjustment) apply to harvest files.
