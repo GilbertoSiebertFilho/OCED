@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.6 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.7 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -75,6 +75,14 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.7
+   - Optimize Swath Widths com colheitadeiras de plataformas diferentes: quando várias colheitadeiras são limpas
+     juntas (uma operação, como todas as do trial num instance do SMS), o passo de largura usa a plataforma cheia
+     de cada colheitadeira (a maior largura que ela registrou), não a maior da operação. Antes, as leituras de largura
+     cheia de uma plataforma menor (39 ft junto com 40 ft) eram tratadas como seções desligadas e ficavam sem estreitar
+     onde o SMS estreita. Muda o resultado só dos campos com plataformas diferentes na mesma operação; os outros
+     ficam iguais.
 
 Novidades da 0.4.6
    - Passo 6, ISOXML: a colheita limpa gravada em ISOXML tem um só time log por colheitadeira, cada leitura na sua

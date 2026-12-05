@@ -5,9 +5,19 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.6** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.7** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.7:* **Optimize Swath Widths with combines of different headers.** When
+several combines cut a field and are cleaned together (one operation, as all the combines of a trial in one SMS
+instance), the swath step now takes the full header of each reading from **its own combine** (the widest width that
+combine logged). Before, it took the widest header of the whole operation, so every full-width reading of a combine
+with a narrower header was treated as a reading with sections off: those readings get a larger dead band (5 ft) and
+were left at their full width where SMS narrows them, which counted the overlapped strip twice (a little more area
+and a little less dry yield than SMS). A field cut by one combine, or by combines with the same header, is cleaned
+as before, except when a combine's readings fall in far-apart blocks: the header is now that combine's widest width
+over all its blocks, where before each block took its own. This changes the cleaning results of fields cut by combines of different headers.
 
 *Changes in 0.4.6:* the clean harvest written as ISOXML (step 6) has **one time log per combine**: every reading at
 its own time and place, one after the other as a monitor logs them (SMS put the time logs of a combine in an ISOXML
@@ -1013,5 +1023,11 @@ code and the documents in.
   statistics drew the strips twice; the one time log per combine written since 0.4.6 has not been read by SMS yet.
 - An Operations Center export in metric units is flagged, not converted: export it again in imperial units.
 - The as-applied cleaning has no overlap step: Optimize Swath Widths is a harvest step of SMS.
+- Optimize Swath Widths follows SMS closely at field level, but not reading by reading on every reading: SMS keeps or
+  removes some very thin or very short strips (whose per-area yield is scaled to extreme values) by its own coverage
+  grid, which OCED does not reproduce one for one, and SMS shortens the distance of some readings that run into
+  ground already cut where OCED keeps their full length. A few such readings can set the first dry-yield SD of a
+  combine and, near the 25 % rule, the number of yield passes. GreenStar 3 readings with sections off are cut by SMS
+  as readily as full-width ones; OCED still gives them the larger dead band.
 - The grower's data (validation and adjustment) apply to harvest files.
 - The satellite image under the maps needs the internet; the points and strips are drawn without it.

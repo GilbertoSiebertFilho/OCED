@@ -1053,7 +1053,7 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                                                     params=P.get("swath_params"))
             else:
                 res = sms_swath.optimize_swath(xs, ys, hdg, d_new, w_new, order_sw, active=act.copy(),
-                                               params=P.get("swath_params"))
+                                               params=P.get("swath_params"), labels=mkey)
             rem = np.asarray(res["removed"], bool) & act
             # a reading the module did not process (width 0 or missing: NaN new width) keeps its logged values
             kept_p = act & ~rem & np.isfinite(np.asarray(res["width_ft_new"], float))

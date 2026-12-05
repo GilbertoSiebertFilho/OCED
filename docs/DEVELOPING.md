@@ -216,10 +216,18 @@ settings `method = "sms3sigma"`, the app's and the command line's default). The 
 |---|---|
 | S1 Clip To Field Boundary | Keeps a reading only when its logged point is inside the boundary (edge tolerance 0, as SMS; `clip_tolerance_m` widens it). Shown first. |
 | S0 import check | No position, no yield, a negative dry yield, a dry yield below the import's minimum. After an import as SMS it normally finds nothing. |
-| S2 Optimize Swath Widths | SMS's option *individual swath rectangles* with *Scale Per Area attribute values* on: overlapping strips removed or narrowed, in harvest time order (or a point file's row order), `swath_passes` 1 to 3. |
+| S2 Optimize Swath Widths | SMS's option *individual swath rectangles* with *Scale Per Area attribute values* on: overlapping strips removed or narrowed, in harvest time order (or a point file's row order), `swath_passes` 1 to 3. The combine of every reading goes with it (`labels`): a reading narrower than its own combine's widest width (`full_headers`) has sections off and gets the larger dead band (rule R7). |
 | SM edits by hand | Only with an edits file (section 8). |
 | S3 moisture, S4 speed | Mean ± 3 SD of the readings still alive; a negative lower limit is typed as 0 (0.00, as SMS shows it). `filter_order` can put speed first, the older order. |
 | S5 dry yield | Mean ± 3 SD, repeated while the SD falls by more than 25 %. |
+
+How to change the swath step: `engine/clean/sms_swath.py` documents every rule (R1 to R10) with the SMS behaviour it
+reproduces. A change there is measured against SMS reading by reading (SMS raw and swath-only exports of the same
+instance, all the combines of a trial in one instance, joined in record order on attributes the step does not change,
+never on `Obj__Id`), on John Deere and GreenStar 3 trials together, by its effect on the first dry-yield pass of every
+combine (SD, limits, number of passes) and on the field's area and yield; then the frozen harness shows which trials
+change. Tests: `tests/test_sms3sigma.py`, `tests/test_swath_full_header.py`, `tests/test_app_swath_passes.py`
+(synthetic data only).
 
 The mean and SD are recomputed before every step on the readings still alive, one group per combine by default
 (`group`: per combine, task or field). Limits are rounded to two decimals as they are typed in SMS; a limit never
@@ -357,3 +365,4 @@ before it are not in the published history); the README's *Changes in* notes giv
 | 0.4.4 | Step 2's two maps (every reading, ready for the cleaning); plot edits by hand in step 5; light hover cards. |
 | 0.4.5 | The small-area map follows the figure shown; step 1's yield data never folded. |
 | 0.4.6 | ISOXML writer with one time log per combine; replay motion of `.cn1` and GreenStar 3 cards and estimated turns; replay clock per dataset and machine; ADAPT exports read; step 5 on many plots and put back by value; this page. |
+| 0.4.7 | Optimize Swath Widths takes the full header of each combine, not of the whole operation (combines of different headers cleaned together). |

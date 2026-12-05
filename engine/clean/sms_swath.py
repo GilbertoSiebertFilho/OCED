@@ -52,7 +52,10 @@ ACROSS-TRACK RULE
       (see KNOWN LIMITS).
   R7  Dead band: a covered run from an edge shorter than dead_band_ft is not cut (aligned cuts are never 1 or 2 ft).
       Readings narrower than the full header (sections off, John Deere) use partial_dead_ft: the monitor has already
-      shut the overlapping sections and SMS seldom cuts the remaining angled overlaps.
+      shut the overlapping sections and SMS seldom cuts the remaining angled overlaps. The full header is that of the
+      reading's OWN combine (labels): the widest width that combine logged among the readings given. With several
+      combines of different headers in one instance (one operation), a full-width reading of the narrower header is
+      a full-width reading, not one with sections off: SMS narrows these readings as it narrows any full-width one.
   R8  The cut is whole feet measured from the rectangle EDGE (not a whole new width): round(run) >= min_cut_ft (on
       headings along N/E/S/W the cuts are whole feet, the new widths often not). SMS works on a north-aligned 1-ft
       grid, so oblique cuts are grid
@@ -366,8 +369,9 @@ def _merge_runs(runs):
     return out, stats, st
 
 
-def _by_block(lab, seq, args, params):
-    """optimize_swath of each far-apart block of readings on its own raster, merged into one result."""
+def _by_block(lab, seq, args, params, labels=None, hdr=None):
+    """optimize_swath of each far-apart block of readings on its own raster, merged into one result (the full header
+    of each combine, hdr, is the one of all its readings, not of the block)."""
     x_m, y_m, heading_deg, dist_ft, width_ft, order = args
     n = np.asarray(x_m).size
     runs = []
@@ -375,11 +379,34 @@ def _by_block(lab, seq, args, params):
         act_b = np.zeros(n, bool)
         act_b[seq[lab == b]] = True
         runs.append((act_b, optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=act_b,
-                                           params=params, _split=False)))
+                                           params=params, _split=False, labels=labels, _hdr=hdr)))
     out, stats, st = _merge_runs(runs)
     st.update(n_blocks=len(stats), block_sizes=[int(s.get("n_active", 0)) for s in stats])
     out["stats"] = st
     return out
+
+
+def full_headers(width_ft, active, labels=None):
+    """Per reading: the full header width (ft) of its combine, the widest width the combine logged among the active
+    readings with a width (R7). labels = the combine of every reading; None = all readings one combine. NaN for a
+    reading whose combine has no active reading."""
+    W = np.asarray(width_ft, float)
+    act = np.asarray(active, bool) & np.isfinite(W) & (W > 0)
+    n = W.size
+    hdr = np.full(n, np.nan)
+    if not act.any():
+        return hdr
+    if labels is None:
+        hdr[:] = float(np.max(W[act]))
+        return hdr
+    lab = np.asarray(labels, dtype=object)
+    if lab.size != n:
+        raise ValueError(f"labels: {lab.size} values for {n} readings")
+    _u, inv = np.unique(lab.astype(str), return_inverse=True)
+    inv = np.asarray(inv).reshape(-1)
+    mx = np.full(_u.size, np.nan)
+    np.fmax.at(mx, inv[act], W[act])
+    return mx[inv]
 
 
 def optimize_swath_each(labels, x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None, params=None):
@@ -392,7 +419,8 @@ def optimize_swath_each(labels, x_m, y_m, heading_deg, dist_ft, width_ft, order,
     runs = []
     for lab in dict.fromkeys(labels.tolist()):
         m = act & (labels == lab)
-        runs.append((m, optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=m, params=params)))
+        runs.append((m, optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=m, params=params,
+                                       labels=labels)))
     out, stats, st = _merge_runs(runs)
     st.update(n_blocks=int(sum(s.get("n_blocks", 1) for s in stats)), n_scopes=len(stats),
               scope_sizes=[int(s.get("n_active", 0)) for s in stats])
@@ -400,7 +428,8 @@ def optimize_swath_each(labels, x_m, y_m, heading_deg, dist_ft, width_ft, order,
     return out
 
 
-def optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None, params=None, _split=True):
+def optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None, params=None, _split=True,
+                   labels=None, _hdr=None):
     """SMS "Optimize Swath Widths" (option 2, scale ON) for one instance / task.
 
     x_m, y_m      projected coordinates (m) of each reading in a TRUE-NORTH plane, after the Y_Offset move (see the
@@ -410,6 +439,9 @@ def optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None,
     active        bool mask; only active readings take part (inactive: neither tested nor burnt). None = all.
                   A reading without a finite position, heading or width (> 0) is inactive as well.
     params        overrides of DEFAULTS.
+    labels        the combine of every reading (any hashable values, one per reading): the full header of R7 is the
+                  widest width of the reading's own combine. None = all readings are one combine (the widest width
+                  of all the readings given).
 
     Returns a dict of arrays of length n:
       removed       active and removed as fully overlapped
@@ -474,7 +506,8 @@ def optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None,
         # readings far apart in one file (another field, the yard): one raster per block of readings (see MEMORY)
         lab = reading_blocks(x_m[seq], y_m[seq], max(BLOCK_GAP_M, 2.5 * pad_m))
         if int(lab.max()) > 0:
-            return _by_block(lab, seq, (x_m, y_m, heading_deg, dist_ft, width_ft, order), params)
+            return _by_block(lab, seq, (x_m, y_m, heading_deg, dist_ft, width_ft, order), params, labels,
+                             full_headers(W, act, labels) if _hdr is None else _hdr)
     if float(nx_) * float(ny_) > MAX_RASTER_CELLS:
         raise ValueError(f"Optimize Swath Widths: the readings span {_span_text(x_m[seq], y_m[seq])} in one block "
                          f"({float(nx_) * float(ny_) / 1e9:.1f} billion coverage cells of {cs:g} ft, more than this "
@@ -482,7 +515,7 @@ def optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None,
                          "file")
     g = _Grid(x_m[seq], y_m[seq], pad_m, cs * FT)
     cov = g.cov
-    wfull = float(np.nanmax(W[seq]))              # full header width (partial widths = sections off)
+    hdr = full_headers(W, act, labels) if _hdr is None else np.asarray(_hdr, float)   # R7: per combine
 
     # kept strip of every processed reading, in its own frame (ft): u in [kb, kf] along, v in [kl, kr] across
     kb = np.zeros(n); kf = np.zeros(n); kl = np.zeros(n); kr = np.zeros(n)
@@ -580,7 +613,7 @@ def optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None,
                     if nl >= ncol:
                         remove(i, REM_COLUMNS)
                         continue
-                    dd = dead if w >= wfull - 0.5 else pdead
+                    dd = dead if w >= hdr[i] - 0.5 else pdead
                     L = nl * colw if nl * colw >= dd else 0.0
                     R = nr * colw if nr * colw >= dd else 0.0
                     if rnd:
