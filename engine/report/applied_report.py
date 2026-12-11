@@ -3,21 +3,22 @@
 steps with their criteria, the limits of every 3-sigma step, the statistics of each attribute before and after, the
 warnings, and the figures (the map of the main attribute before and after, the points each step removed, the
 histogram with the limits). The look of engine/report/clean_report.py (Olds College palette, masthead, footer).
+It expects a record as engine/clean/applied3s.run writes it: some keys (n_kept, boundary.file, among others) are read
+directly, so a hand-edited record may not render; clean the file again to make a new record.
 
     python -m engine.report.applied_report <tag>_3s_cleaning.json <out.pdf>
 """
 from __future__ import annotations
 
-import datetime
 import json
 import os
 
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import inch
-from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 from engine.report.clean_report import (BODY, BRAND, BUL, CAP, GREY, H1, H2, MARGIN, ORG, PAGE_W, RULE, SUB, TEXT_W,
-                                        WARN, _e, _image, _masthead, _n, _table)
+                                        WARN, _canvas_font, _dates_text, _e, _keep_heads, _image, _masthead, _n, _table)
 
 
 def _f(v, d=2) -> str:
@@ -30,7 +31,7 @@ def make_report(R: dict, path: str) -> str:
     story = [_masthead(), Spacer(1, 10),
              Paragraph("Point data cleaning report &middot; 3-sigma", H1),
              Paragraph(f"{_e(os.path.basename(R.get('input', '')))} &nbsp;&middot;&nbsp; {_e(R.get('operation_label'))}"
-                       f" &nbsp;&middot;&nbsp; {datetime.date.today().isoformat()}", SUB)]
+                       f" &nbsp;&middot;&nbsp; {_dates_text(R)}", SUB)]
     C = R.get("columns") or {}
     B = R.get("boundary")
     n_read, n_kept = R.get("n_read"), R.get("n_kept")
@@ -92,28 +93,41 @@ def make_report(R: dict, path: str) -> str:
         w = TEXT_W / 100
         # 'Removed' gets 11 % of the width (from 'Attribute'): at 9 % its header wrapped as 'Remove / d'
         story.append(_table(t, [7 * w, 12 * w, 15 * w, 9 * w, 10 * w, 9 * w, 9 * w, 9 * w, 11 * w, 9 * w], small=True))
+        P = R.get("settings") or {}
+        k, dec = P.get("k_sd"), P.get("round_decimals", 2)
+        try:
+            k_txt = f"{float(k):g}" if k is not None else "k"
+        except (TypeError, ValueError):
+            k_txt = "k"
+        rnd = (f"rounded half up to {int(dec)} decimals" if isinstance(dec, (int, float)) and not isinstance(dec, bool)
+               else "at full precision")
         story.append(Paragraph("Mean and SD of the points still alive before each step; the limits as typed in SMS "
-                               "Filter Data (mean &plusmn; k SD, rounded to 2 decimals, inclusive).", CAP))
+                               f"Filter Data (mean &plusmn; {k_txt} SD, {rnd}, inclusive).", CAP))
 
     S = R.get("stats") or {}
     if S:
         story.append(Paragraph("4. The attributes before and after", H2))
         t = [["Attribute", "", "Points", "Mean", "SD", "CV", "Min", "Median", "Max"]]
+        pairs = []
         for a, d in S.items():
+            pairs.append(len(t))                          # the 'before' row of the attribute's pair
             for when in ("before", "after"):
                 s = d.get(when) or {}
                 t.append([_e(a) if when == "before" else "", when, _n(s.get("n")), _f(s.get("mean")), _f(s.get("sd")),
                           ("-" if s.get("cv_pct") is None else f"{s['cv_pct']:.2f} %"), _f(s.get("min")),
                           _f(s.get("median")), _f(s.get("max"))])
         w = TEXT_W / 100
-        story.append(_table(t, [18 * w, 9 * w, 10 * w, 10 * w, 10 * w, 9 * w, 11 * w, 11 * w, 12 * w], small=True))
+        tb = _table(t, [18 * w, 9 * w, 10 * w, 10 * w, 10 * w, 9 * w, 11 * w, 11 * w, 12 * w], small=True)
+        # an attribute's 'before' and 'after' rows stay on one page (the 'after' row has no name of its own)
+        tb.setStyle(TableStyle([("NOSPLIT", (0, r), (-1, r + 1)) for r in pairs]))
+        story.append(tb)
 
     figs = (R.get("files") or {}).get("figures") or {}
     caps = {"map": f"{_e(R.get('main'))} of every reading before (left) and of the kept readings after the cleaning "
-                   "(right); the colours span the 2nd to 98th percentile of the kept values; the blue line is the "
-                   "field boundary. Nothing is interpolated or smoothed.",
-            "removed": "The kept readings (green, faint) and the readings each step removed, in the colour of the "
-                       "step.",
+                   "(right), from light (low) to navy (high); the colours span the 2nd to 98th percentile of the kept "
+                   "values; the light blue line is the field boundary. Nothing is interpolated or smoothed.",
+            "removed": "The kept readings (light blue, faint) and the readings each step removed, in the colour of "
+                       "the step.",
             "hist": "The values of the main attribute before the cleaning (light) and kept (navy), with the lower and "
                     "upper limit of each 3-sigma pass (red)."}
     head = [Paragraph("5. Figures", H2)]
@@ -131,12 +145,14 @@ def make_report(R: dict, path: str) -> str:
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(GREY)
         canvas.drawString(MARGIN, 0.5 * inch, f"{BRAND} · {ORG}")
-        canvas.drawRightString(PAGE_W - MARGIN, 0.5 * inch, f"{R.get('tag', '')} · page {doc.page}")
+        right = f"{R.get('tag', '')} · page {doc.page}"
+        canvas.setFont(*_canvas_font(right, 8))          # a tag with letters Helvetica lacks: the Unicode font
+        canvas.drawRightString(PAGE_W - MARGIN, 0.5 * inch, right)
         canvas.restoreState()
 
     doc = SimpleDocTemplate(path, pagesize=letter, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN,
                             bottomMargin=0.8 * inch, title=f"OCED cleaning report - {R.get('tag', '')}", author=BRAND)
-    doc.build(story, onFirstPage=_foot, onLaterPages=_foot)
+    doc.build(_keep_heads(story), onFirstPage=_foot, onLaterPages=_foot)
     return path
 
 

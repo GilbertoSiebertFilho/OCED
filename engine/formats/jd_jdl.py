@@ -240,9 +240,30 @@ def _zz(b) -> np.ndarray:
 
 
 # ================================================================================================ file level
+LONG_PATH = 259     # the longest path Windows opens without the long-path setting
+
+
+def _open_log(path):
+    """open(path, 'rb'), with the reason when Windows cannot open a path longer than LONG_PATH characters: a card
+    unpacked or read deep in folders (audit 0.4.8, T8) would otherwise stop with a bare 'No such file'."""
+    try:
+        return open(path, "rb")
+    except FileNotFoundError:
+        n = len(os.path.abspath(str(path)))
+        if os.name == "nt" and n > LONG_PATH:
+            from .detect import _long
+            if not os.path.isfile(_long(str(path))):     # really missing: the plain error
+                raise
+            raise FileNotFoundError(
+                f"{os.path.basename(str(path))}: its path is {n} characters long, more than the {LONG_PATH} Windows "
+                f"opens, so the log cannot be read ({path}). Move the card (or the zip it came in) to a folder with "
+                "a shorter path, for example C:\\OCED_in, and open it from there") from None
+        raise
+
+
 def _read_frames(path, max_bytes=None):
     """Frame payloads of a .jdl file. Returns (payloads, warning or None). A truncated last frame is dropped."""
-    with open(path, "rb") as fh:
+    with _open_log(path) as fh:
         data = fh.read() if max_bytes is None else fh.read(max_bytes)
     out, i, n = [], 0, len(data)
     while i + 5 <= n:
@@ -380,7 +401,7 @@ def _parse_definitions(pay, path) -> FileMeta | None:
 
 def read_meta(path) -> FileMeta | None:
     """Definitions of one .jdl without decoding its data (reads only the first frames)."""
-    with open(path, "rb") as fh:
+    with _open_log(path) as fh:
         head = fh.read(5)
         if len(head) < 5 or head[0] != 0x0D:
             return None
@@ -627,11 +648,14 @@ def _jdl_files(root):
 def _scan(root):
     """Definitions of every .jdl under root, de-duplicated by file GUID and size. -> (list[FileMeta], warnings)"""
     metas, warns, seen = [], [], set()
-    bad = dup = 0
+    bad = dup = novin = 0
     for p in _jdl_files(root):
         m = read_meta(p)
-        if m is None or not m.vin:
+        if m is None:
             bad += 1
+            continue
+        if not m.vin:
+            novin += 1
             continue
         key = (m.guid or os.path.basename(p).lower(), m.size)
         if key in seen:
@@ -641,6 +665,10 @@ def _scan(root):
         metas.append(m)
     if bad:
         warns.append(f"{bad} .jdl file(s) without a readable definition frame were ignored")
+    if novin:
+        warns.append(f"{novin} .jdl file(s) name no machine serial (VIN) in their definition frame and were ignored: "
+                     "OCED reads the logs machine by machine (if they hold harvest data, the export lost the machine's "
+                     "serial: export the logs again from the display or the Operations Center)")
     if dup:
         warns.append(f"{dup} duplicate .jdl file(s) (same GUID and size, e.g. a zip unpacked twice) were ignored")
     return metas, warns
@@ -663,6 +691,11 @@ def _crop_id(path):
 
 
 def _crop_key(name):
+    """Monitor crop name -> key of common.CROPS, durum first ('Wheat (Durum)' -> 'durum'); None when unknown. The
+    GreenStar 3 reader and common.crop_key_of give 'Wheat (Durum)' 'wheat' (the crop SMS reads John Deere's durum as,
+    common.JD_SMS_CROPS); the rules are kept as they are, as one rule for all would change the files decoded and
+    imported from such logs. A crop chosen in the options that differs from this key is said in a warning with the
+    values used and SMS's."""
     s = (name or "").lower()
     for k in ("durum", "wheat", "barley", "canola", "oats", "flax", "peas", "lentils", "rye", "corn", "soybeans"):
         if k in s or (k.endswith("s") and k[:-1] in s):
@@ -1524,7 +1557,7 @@ def decode_detailed(root: str, unit_ids=None, opts: C.DecodeOptions | None = Non
         raise JdlError(f"points must be one of {POINTS}, not {points!r}")
     metas, warns = _scan(root)
     if not metas:
-        raise JdlError(f"no John Deere .jdl logs under {root}")
+        raise JdlError(f"no John Deere .jdl logs under {root}" + (": " + "; ".join(warns) if warns else ""))
     groups = {}
     for m in metas:
         groups.setdefault(_unit_key(m), []).append(m)
@@ -1582,11 +1615,17 @@ def decode_detailed(root: str, unit_ids=None, opts: C.DecodeOptions | None = Non
         # moisture belong to the monitor's crop and are not used (as jd_gs3_rcd)
         override = bool(opts.crop) and ck is not None and opts.crop.strip().lower() != ck
         if override:
-            report["warnings"].append(f"{m0.vin}: monitor crop {m0.crop!r} replaced by {opts.crop!r}; the monitor's "
-                                      f"test weight ({mon_tw}) and standard moisture ({m0.std_moisture}) are not used")
-            mon_tw = None
             sm_src = "option" if opts.std_moisture_pct is not None else "common.CROPS table (crop chosen by the user)"
             crop, tw, sm = opts.resolve(None, None, None)
+            sms = C.JD_SMS_CROPS.get((m0.crop or "").strip().lower())
+            report["warnings"].append(
+                f"{m0.vin}: monitor crop {m0.crop!r} (crop {ck}) replaced by {opts.crop!r}; the monitor's test weight "
+                f"({mon_tw}) and standard moisture ({m0.std_moisture}) are not used: {tw:.2f} lb/bu and {sm:g} % are"
+                + (" (given in the options)" if (opts.test_weight_lb_bu or opts.std_moisture_pct is not None)
+                   else f" (the crop table's values for {crop})")
+                + (f"; SMS reads {m0.crop!r} logs as {sms[0]} at {sms[1]:.2f} lb/bu and {sms[2]:.2f} %"
+                   if sms and (abs(sms[1] - tw) > 1e-6 or abs(sms[2] - sm) > 1e-6) else ""))
+            mon_tw = None
         else:
             sm_src = ("option" if opts.std_moisture_pct is not None else
                       "Ops Center standard for this crop (OPS_CENTER_STD_MOISTURE)" if ck in OPS_CENTER_STD_MOISTURE
@@ -1603,6 +1642,19 @@ def decode_detailed(root: str, unit_ids=None, opts: C.DecodeOptions | None = Non
             report["warnings"].append(f"{m0.vin}: test weight / standard moisture differ between units "
                                       f"({resolved[1]:.2f}/{resolved[2]:.2f} vs {tw:.2f}/{sm:.2f})")
         resolved = (crop, tw, sm)
+        # the files of one unit can name different products (a variety changed between loads), test weights or
+        # standard moistures: one product is read per unit (the first file's name; one weight and moisture)
+        per_file = list(dict.fromkeys((m.variety or m.crop or "", round(m.tw_kg_bu * C.LB_PER_KG, 2) if m.tw_kg_bu
+                                       else None, m.std_moisture) for m in ms))
+        if len(per_file) > 1:
+            txt = ", ".join(f"{v or '(no name)'} {'?' if w is None else format(w, '.2f')} lb/bu "
+                            f"{'?' if s_ is None else format(s_, 'g')} %" for v, w, s_ in per_file[:4])
+            report["warnings"].append(
+                f"{m0.vin}: the {len(ms)} log files of this unit ({m0.field or 'no field'}, {m0.crop or 'no crop'}) name "
+                f"{len(per_file)} different products / test weights / standard moistures ({txt}"
+                f"{' ...' if len(per_file) > 4 else ''}): OCED reads one product per unit, so every reading carries "
+                f"the first file's Product and the unit's one weight to volume ({tw:.2f} lb/bu) and dry moisture "
+                f"({sm:g} %)")
         # garbage positions far from the machine's track, after the vendor filters
         keep = d.reason.values == ""
         if keep.any():

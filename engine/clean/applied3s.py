@@ -26,8 +26,11 @@ Steps (on every reading of the file, in this order):
       once per step. The main attribute (`repeat`, default the first rate) is filtered again (S<n>b,
       c ...) in every group whose previous pass cut its SD by more than sd_drop_pct (25 %) and removed something, as
       SMS's yield passes: each group stops on its own (passes_by_group); at most max_passes.
-Mean and SD per group: auto = per machine when the file has a machine column with more than one machine, else the
-whole field; or "dataset", "machine", "none".
+Mean and SD per group: auto = per product when the file has a product column (Product, Variety, Hybrid ...) naming
+more than one product (seed and fertilizer logged in one rate column are two populations: their mean +/- k SD
+together would keep the errors of both), and within each product per machine when there are several machines; per
+machine when there is one product (or no product column) and more than one machine; else the whole field. Or
+"product", "dataset", "machine", "none". A reading with no product value is a group of its own ("(no product)").
 
 There is no Optimize Swath Widths here: it is the harvest step of SMS (overlapping grain strips). Outputs in out_dir:
 <tag>_3s_clean.shp/.zip (the kept readings with every attribute of the file, in the file's coordinate system),
@@ -57,11 +60,13 @@ DEFAULTS = {
     "round_decimals": 2,
     "max_passes": 5,
     "sd_drop_pct": 25.0,
-    "group_by": "auto",         # auto | dataset | machine | none
+    "group_by": "auto",         # auto (per product with several, else per machine with several) | product | dataset |
+                                # machine | none
     "clip": True,               # S1 (needs a boundary)
     "clip_tolerance_m": _SMS_DEFAULTS["clip_tolerance_m"],   # S1 edge tolerance: the harvest cleaning's (0, as SMS)
 }
-GROUP_MODES = ("auto", "dataset", "machine", "none")
+GROUP_MODES = ("auto", "product", "dataset", "machine", "none")
+NO_PRODUCT = "(no product)"     # the group of the readings with no product value (group_by product)
 TAG_SUFFIX = "_3s"
 REPORT_SUFFIX = TAG_SUFFIX + "_cleaning_report.pdf"     # <tag> + this: the report, the longest name run() writes
 PASS_LETTERS = "abcdefghij"
@@ -191,20 +196,33 @@ def _write(gdf, path) -> str:
 def _groups(df: pd.DataFrame, op: dict, mode: str) -> tuple:
     """(key per reading, {"mode", "rule", "groups"})."""
     n = len(df)
-    mcol, dcol = op.get("machine"), op.get("dataset")
+    mcol, dcol, pcol = op.get("machine"), op.get("dataset"), op.get("product")
+    prod = None
+    if pcol and pcol in df:
+        prod = df[pcol].astype(str).str.strip().replace({"": NO_PRODUCT, "nan": NO_PRODUCT, "None": NO_PRODUCT})
+        prod = prod.where(df[pcol].notna(), NO_PRODUCT)
+    several_machines = bool(mcol and df[mcol].astype(str).nunique() > 1)
     if mode == "auto":
-        if mcol and df[mcol].astype(str).nunique() > 1:
+        if prod is not None and prod[prod != NO_PRODUCT].nunique() > 1:
+            mode = "product_machine" if several_machines else "product"
+        elif several_machines:
             mode = "machine"
         else:
             mode = "none"
-    if mode == "machine" and mcol:
+    if mode == "product_machine":
+        key = (prod + " / " + df[mcol].astype(str)).to_numpy(dtype=object)
+        rule = f"per product ({pcol}) and machine ({mcol})"
+    elif mode == "product" and prod is not None:
+        key = prod.to_numpy(dtype=object)
+        rule = f"per product ({pcol})"
+    elif mode == "machine" and mcol:
         key = df[mcol].astype(str).to_numpy()
         rule = f"per machine ({mcol})"
     elif mode == "dataset" and dcol:
         key = df[dcol].astype(str).to_numpy()
         rule = f"per dataset ({dcol})"
     else:
-        if mode in ("machine", "dataset"):
+        if mode in ("machine", "dataset", "product"):
             rule = f"one group for the field (no {mode} column)"
         else:
             rule = "one group for the field"
@@ -225,14 +243,20 @@ def run(shp: str, out_dir: str, settings: dict | None = None, boundary: str | No
     tag3 = tag + TAG_SUFFIX
     os.makedirs(out_dir, exist_ok=True)
     g0 = pyogrio.read_dataframe(shp)
-    if g0.crs is None:
-        raise ValueError(f"{os.path.basename(shp)} has no coordinate system (.prj): the clip and the maps need one")
+    no_crs = g0.crs is None
+    if no_crs:
+        # degrees are WGS 84 (as a yield file or a field boundary without one); other coordinates are refused
+        from engine.clean import yield_clean as yc
+        g0 = yc.points_without_crs(g0, (g0.geometry.isna() | g0.geometry.is_empty).to_numpy(), shp)
     n = len(g0)
     if n < 3:
         raise ValueError(f"{os.path.basename(shp)} holds {n} point(s): nothing to clean")
     df = pd.DataFrame(g0.drop(columns="geometry"))
     op = detect_operation(list(df.columns), df)
     warnings, notes = [], []
+    if no_crs:
+        warnings.append(f"{os.path.basename(shp)} has no coordinate system (no .prj): its positions are degrees, taken "
+                        "as WGS 84 longitude / latitude (EPSG:4326); the clean and flagged files carry that .prj")
     left_out = []
     for w in inputs_left_out or []:
         if str(w) not in left_out:
@@ -308,6 +332,12 @@ def run(shp: str, out_dir: str, settings: dict | None = None, boundary: str | No
 
     # ---- the 3-sigma steps
     gkey, ginfo = _groups(df, op, S["group_by"])
+    if ginfo["mode"] in ("product", "product_machine") and S["group_by"] == "auto":
+        prods = [str(p).strip() for p in pd.unique(df[op["product"]].dropna())]
+        prods = [p for p in prods if p not in ("", "nan", "None")]
+        notes.append(f"the file holds {len(prods)} products in {op['product']} ({', '.join(prods[:5])}"
+                     + (", ..." if len(prods) > 5 else "") + "): each product is cleaned as its own population "
+                     f"({ginfo['rule']}), as their rates are not one distribution")
     num = 2
 
     # the lower limit is floored at 0 only for an attribute with no negative value (rates and speeds)
@@ -435,9 +465,8 @@ def run(shp: str, out_dir: str, settings: dict | None = None, boundary: str | No
     F["report_pdf"] = os.path.join(out_dir, tag + REPORT_SUFFIX)
     R["files"] = F
     from engine.report.applied_report import make_report
-    make_report(R, F["report_pdf"])
-    with open(F["json"], "w", encoding="utf-8") as fh:
-        json.dump(R, fh, indent=1, default=_json_default)
+    from engine.report.clean_report import report_and_record
+    report_and_record(make_report, R, F, _json_default)     # the record is written even when the PDF cannot be
     log(f"-> {F['clean_zip']}")
     return R
 
@@ -492,8 +521,12 @@ def figures(g0, vals, alive, why, R, out_dir, tag3, boundary_geom=None) -> dict:
     fin = np.isfinite(v)
     lo, hi = (np.nanpercentile(v[alive & fin], [2, 98]) if (alive & fin).any() else (0, 1))
     fig, axs = plt.subplots(1, 2, figsize=(10, 4.6), sharex=True, sharey=True)
+    # an applied rate in the Olds College blues, light (low) to navy (high): no red-to-green ramp, which reads as
+    # bad / good and belongs to the yield maps only
+    from matplotlib.colors import LinearSegmentedColormap
+    rate_cmap = LinearSegmentedColormap.from_list("oc_blues", ["#A9DDF3", "#009CDE", "#00358E"])
     for ax, sel, title in ((axs[0], fin, "before"), (axs[1], alive & fin, "after the cleaning")):
-        sc = ax.scatter(x[sel], y[sel], c=v[sel], s=2.5, cmap="RdYlGn", vmin=lo, vmax=hi, linewidths=0)
+        sc = ax.scatter(x[sel], y[sel], c=v[sel], s=2.5, cmap=rate_cmap, vmin=lo, vmax=hi, linewidths=0)
         for bx, by in ring:
             ax.plot(bx, by, color="#009CDE", lw=1.2)
         ax.set_title(f"{main} {title}", fontsize=10, color="#00358E")
@@ -506,9 +539,10 @@ def figures(g0, vals, alive, why, R, out_dir, tag3, boundary_geom=None) -> dict:
     plt.close(fig)
 
     colors_ = {"S0": "#90A4AE", "S1": "#B0BEC5"}
-    pal = ["#00B4D8", "#1565C0", "#FF5252", "#FF8F00", "#B388FF", "#76FF03"]
+    # the steps in warm colours, apart from the kept readings in the light blue of the app's maps (never green)
+    pal = ["#FF5252", "#FF8F00", "#8E24AA", "#6D4C41", "#F5A623", "#C2185B"]
     fig, ax = plt.subplots(figsize=(10, 4.6))
-    ax.scatter(x[alive], y[alive], s=1.5, color="#00B373", alpha=0.25, linewidths=0, label=f"kept ({int(alive.sum()):,})")
+    ax.scatter(x[alive], y[alive], s=1.5, color="#009CDE", alpha=0.25, linewidths=0, label=f"kept ({int(alive.sum()):,})")
     ids = [r["filter"] for r in R["cascade"] if r["removed"]]
     for i, fid in enumerate(ids):
         sel = why == fid

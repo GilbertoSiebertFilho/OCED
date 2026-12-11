@@ -92,7 +92,8 @@ need more than MAX_RASTER_CELLS cells raises a ValueError that says so (give the
 SCOPE: optimize_swath tests a reading against the ground cut by EVERY earlier reading it is given: all the combines
 of the operation, as SMS does when they are datasets of one instance. When the SMS cleaning was made with one
 instance per combine, a reading is only tested against its own combine's ground: optimize_swath_each(labels, ...).
-That scope is not established against SMS.
+That scope is not established against SMS. Both pass the combines (labels) on, so the full header of R7 is the
+reading's own combine's widest width in either scope.
 """
 import time
 import numpy as np
@@ -410,9 +411,10 @@ def full_headers(width_ft, active, labels=None):
 
 
 def optimize_swath_each(labels, x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None, params=None):
-    """Optimize Swath Widths of each set of readings ALONE (labels: one value per reading, e.g. the combine): what
-    SMS does when every combine is its own instance, where a reading is only tested against the ground its own
-    combine cut. Same arguments and result as optimize_swath; stats gain n_scopes and scope_sizes."""
+    """Optimize Swath Widths of each set of readings ALONE (labels: one value per reading, e.g. the combine): meant
+    for an SMS cleaning made with every combine its own instance, where a reading is only tested against the ground
+    its own combine cut (not established against SMS). The labels are also the combines of R7's full header. Same
+    arguments and result as optimize_swath; stats gain n_scopes and scope_sizes."""
     labels = np.asarray(labels, dtype=object)
     n = labels.size
     act = np.ones(n, bool) if active is None else np.asarray(active, bool)

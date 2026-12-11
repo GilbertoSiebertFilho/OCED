@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.7 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.8 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -13,16 +13,21 @@ limpa no formato do próprio monitor e os relatórios.
    Evite Documentos, Downloads e Desktop: nos computadores da Olds College eles ficam na rede, e o ambiente
    Python e o app ficariam lentos. Não rode direto de dentro do zip.
 
-2. Python 3.12 ou mais novo (testado com 3.13 e 3.14). Se o computador não tem:
-   - https://www.python.org/downloads/  ->  instalar marcando "Add python.exe to PATH"; ou
+2. Python 3.14 (a 3.12 e a 3.13 também servem; testado com 3.13 e 3.14). Se o computador não tem:
+   - https://www.python.org/downloads/  ->  escolha a 3.14 e instale marcando "Add python.exe to PATH"; ou
    - num terminal:  winget install Python.Python.3.14
+   A 3.15 ainda não serve: os pacotes do OCED (numpy, pandas, shapely e outros) ainda não saíram para ela. Se o
+   computador tem a 3.15, instale a 3.14 ao lado (as duas convivem): install_oced.bat e run_oced.bat escolhem a
+   3.14, depois a 3.13 e a 3.12. Com só a 3.15, eles avisam isso (e não culpam a internet).
 
 3. Dê dois cliques em install_oced.bat. Ele cria um ambiente próprio (.venv) dentro da pasta e instala os pacotes
    de requirements.txt nas versões testadas de constraints.txt (precisa de internet, uns 600 MB, alguns minutos).
    Termina com "packages OK" e "Done".
 
 4. Dê dois cliques em run_oced.bat. O app abre no navegador em http://localhost:8502
-   (a janela preta precisa ficar aberta enquanto você usa o app; fechar a janela fecha o app).
+   (a janela preta precisa ficar aberta enquanto você usa o app; fechar a janela fecha o app). Sem .venv, ele usa
+   o primeiro Python (python, py -3.14, py -3.13, py -3.12) que tem os pacotes; sem nenhum, diz por quê e o que
+   fazer. A pergunta do Streamlit por um e-mail na primeira vez está desligada: o app abre direto.
 
 SE O APP PARAR DE ABRIR DEPOIS DE MEXEREM NO PYTHON
    O ambiente .venv usa o Python com que foi feito. Se esse Python foi desinstalado ou trocado (por exemplo
@@ -34,7 +39,8 @@ ATUALIZAR uma instalação que já existe
    Feche o app e dê dois cliques em atualizar_oced.bat. Ele baixa a versão mais nova do GitHub (versão main),
    guarda a versão atual em _backup\<data-hora>, põe a nova no lugar e confere o código; se algo falhar, volta a
    versão anterior sozinho. A pasta de trabalho (workspace) e o ambiente Python (.venv) não são mexidos. Se os
-   pacotes do Python mudarem, ele avisa para rodar install_oced.bat uma vez.
+   pacotes do Python mudarem, ele avisa para rodar install_oced.bat uma vez (ele compara as listas de pacotes
+   linha por linha: uma cópia com fins de linha do Windows, como a do pendrive, não conta como mudança).
    Quem atualiza a partir da versão 0.2.0: o atualizar_oced.bat dessa versão atualiza o app, mas não copia a pasta
    tests nem se substitui. Depois dessa atualização, baixe uma vez o atualizar_oced.bat novo do GitHub, ponha-o no
    lugar do antigo e rode-o de novo: a partir daí ele traz também a pasta tests.
@@ -75,6 +81,18 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.8
+   - Correções de uma revisão completa da 0.4.7. Os arquivos limpos, marcados e de DIFM saem iguais aos da 0.4.7.
+   - O app só aceita conexões deste computador (localhost).
+   - Start over e um Open novo voltam as configurações do passo 3 para as do SMS.
+   - A limpeza de pastas sem uso só remove pastas de trabalho do OCED, mostra quais são e pergunta de novo.
+   - O replay conta os totais da própria limpeza e mantém separadas as falhas de registro.
+   - Dados brutos danificados ou incompletos recebem uma mensagem clara.
+   - A linha de comando não converte mais várias culturas com uma cultura escolhida por ela.
+   - Textos dos relatórios, casos de borda dos arquivos gravados e figuras das áreas pequenas corrigidos.
+   - Os instaladores funcionam no Python 3.15. O 3-sigma do as-applied separa as leituras por produto.
+   - O app usa os azuis do Olds College, sem verde.
 
 Novidades da 0.4.7
    - Optimize Swath Widths com colheitadeiras de plataformas diferentes: quando várias colheitadeiras são limpas

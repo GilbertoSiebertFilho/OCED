@@ -25,6 +25,12 @@ What it plays (replay_payload):
   Distance back along the travel); an SMS 3-sigma output (Swath_Scl in the file) is drawn as SMS draws it
   (swath_quads: a rectangle Distance back along the logged heading, centred on the point). The player rebuilds each
   strip from the reading's position, direction, width, offset, distance and a link bit, by the same rule.
+- the figures counted (acres, bushels, bu/ac, the yield of each management zone) are those of the file played. The
+  flagged file of an SMS 3-sigma cleaning (0.4.8) counts every kept reading as the clean file has it: its area
+  Wdth_Opt x Dist_Opt and its yield x Swath_Scl (counted_values), so the replay of a cleaning ends on the cleaning's
+  own bushels, acres and bu/ac. The payload then carries 'dc' (the distance counted, where it differs from the one
+  drawn) and the card's 'yf' (the yield counted); the drawing and the colours stay those of the logged values. The
+  player's running totals end exactly on each combine's area_ac and bu (a thinned replay included).
 
 Time (reading_times): the readings' own clock (the Time column with a time of day), John Deere decoders' UTC and times
 that carry their zone (an Operations Center IsoTime) shown in this computer's clock time; the combines are synchronised on that clock. A file without a time of day: each
@@ -480,6 +486,19 @@ def reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray,
 
 HOW_CLOCK, HOW_NAME, HOW_PLACED, HOW_ORDER = 0, 1, 2, 3
 RECON_GAP_S = 60.0         # a dataset with no time at all starts this long after the readings it is placed after
+STAMP_DAY_TOL = 1          # a dataset name's start time this many days or less from its Time column's date is used
+
+
+def off_date_text(off: list) -> str:
+    """The sentence of the note for the datasets whose name's start time is on another date than their readings'
+    Time column ((label, name's date, Time column's date) each): the Time column wins, they are placed as datasets
+    with no time."""
+    one = len(off) == 1
+    what = "; ".join(f"'{a}' (name {b}, Time column {c})" for a, b, c in off[:6]) + (
+        f" and {len(off) - 6} more" if len(off) > 6 else "")
+    return (f"The start time in the name of {_n_ds(len(off))} is on another date than the Time column of "
+            f"{'its' if one else 'their'} readings: {what}. The Time column wins: {'it is' if one else 'they are'} "
+            f"played as {'a dataset' if one else 'datasets'} with no time of day, on the Time column's date.")
 
 
 def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray, dict, np.ndarray]:
@@ -501,6 +520,9 @@ def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray
     other in that order (date, then file order), RECON_GAP_S apart, each in file order with the durations, and never
     over a timed group: one that would overlap any (one that starts on a later date included, which a chain of placed
     groups can run into) starts RECON_GAP_S after that group's end, until it overlaps none.
+    A dataset name's start time more than STAMP_DAY_TOL days from the date its readings carry in the Time column is
+    not used (0.4.8: the Time column wins): that group is placed as one with no time, and basis["name_date_off"] and
+    the note say so.
     basis["datasets"] lists every group ({"name", "how": "clock" | "name" | "placed", "n", "date"}), and the note says
     which have a reconstructed order. The per-reading array never goes to the payload."""
     n = len(g)
@@ -533,8 +555,27 @@ def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray
         secs, zone, note, _w = _clock_secs(g, tcol, t, src_fmt, np.ones(n, bool))
         _fill_gaps(secs, dur, np.arange(n))
         return secs, {"kind": "clock", "zone": zone, "note": note, "column": tcol}, np.full(n, HOW_CLOCK, np.int8)
+    # the date of each group's readings (the Time column, date only or not): where a group with no time is placed, and
+    # the check of a dataset name's start time (0.4.8): a start time more than STAMP_DAY_TOL days from the date its
+    # readings carry in the Time column is not used (the Time column wins): that dataset is placed as one with no time
+    day = [None] * len(labels)
+    if t is not None:
+        tt = t.to_numpy("datetime64[ns]")
+        good = t.notna().to_numpy()
+        for k, idx in enumerate(members):
+            v = tt[idx][good[idx]]
+            if len(v):
+                day[k] = int(v.astype("datetime64[D]").astype("int64").min())
+    stamps = [(_stamp_of(nm) if nm else None) for nm in gnames]
+    off_date, off_names = [], set()               # (label, the name's date, the Time column's date): not used
+    for k, s0 in enumerate(stamps):
+        if s0 is not None and day[k] is not None and abs(math.floor(s0 / 86400.0) - day[k]) > STAMP_DAY_TOL:
+            off_date.append((labels[k], str(np.datetime64(math.floor(s0 / 86400.0), "D")),
+                             str(np.datetime64(day[k], "D"))))
+            off_names.add(gnames[k])
+            stamps[k] = None
     dcol = det.get("dataset")
-    if not any(gclock) and dcol and dcol in g:                    # no clock: every dataset name with its start time
+    if not any(gclock) and dcol and dcol in g and not off_names:  # no clock: every dataset name with its start time
         names = _text(g[dcol])
         starts = {}
         for nm in pd.unique(names):
@@ -552,8 +593,8 @@ def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray
                           "note": "No time of day in the file: each dataset starts at the time in its name, then its "
                                   "readings follow one another by their durations (file order)."}, \
                 np.full(n, HOW_NAME, np.int8)
-    stamps = [(_stamp_of(nm) if nm else None) for nm in gnames]
-    if not any(gclock) and not any(s is not None for s in stamps):   # no clock, no start time: the file order
+    if not any(gclock) and not any(s is not None for s in stamps) and not off_date:   # no clock, no start time:
+        # the file order
         return np.r_[0.0, np.cumsum(dur)[:-1]], order_basis, np.full(n, HOW_ORDER, np.int8)
     # mixed: each dataset (and machine) with what it has
     secs = np.full(n, np.nan)
@@ -573,15 +614,6 @@ def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray
         if not gclock[k] and stamps[k] is not None:
             secs[idx] = stamps[k] + np.r_[0.0, np.cumsum(dur[idx])[:-1]]
             how[idx] = HOW_NAME
-    # the date of each group's readings (the Time column, date only or not): where a group with no time is placed
-    day = [None] * len(labels)
-    if t is not None:
-        tt = t.to_numpy("datetime64[ns]")
-        good = t.notna().to_numpy()
-        for k, idx in enumerate(members):
-            v = tt[idx][good[idx]]
-            if len(v):
-                day[k] = int(v.astype("datetime64[D]").astype("int64").min())
     # each timed group (its own clock or its name's start time) taken whole: the date it starts on and its end. A
     # group without a time is placed after the END of the timed groups that start on or before its date, never inside
     # one: a group that starts late in the evening and runs past midnight is not cut at midnight (taking the date of
@@ -599,8 +631,10 @@ def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray
         if day[k] is not None:                    # its date: after the timed groups that start on or before it,
             base = max([day[k] * 86400.0] +       # not before the midnight that starts it
                        [e + RECON_GAP_S for d0, _s0, e in tgroups if d0 <= day[k]])
-        else:                                     # no date: after every timed group
-            base = max(e for _d0, _s0, e in tgroups) + RECON_GAP_S
+        else:                                     # no date: after every timed group (none: after the last placed)
+            ends = [e for _d0, _s0, e in tgroups]
+            base = (max(ends) + RECON_GAP_S if ends else
+                    last_end + RECON_GAP_S if last_end > -math.inf else 0.0)
         start = max(base, last_end + RECON_GAP_S)
         rel = np.r_[0.0, np.cumsum(dur[idx])[:-1]]
         span = float(rel[-1] + dur[idx][-1])
@@ -632,8 +666,12 @@ def _reading_times(g, det: dict, src_fmt: str | None = None) -> tuple[np.ndarray
                      f"after the timed datasets that start on the same date (from the midnight of that date when "
                      f"none does, at the end when no date is known), in file order, never while a timed one plays: "
                      f"{_n_ds(len(by['placed']))}, {_quoted(by['placed'])}; their clock times are not logged.")
+    if off_date:
+        parts.append(off_date_text(off_date))
     basis = {"kind": "mixed", "zone": zone + " (order partly reconstructed)", "note": " ".join(parts),
              "datasets": ds}
+    if off_date:
+        basis["name_date_off"] = [{"name": a, "name_date": b, "time_date": c} for a, b, c in off_date]
     if tcol:
         basis["column"] = tcol
     return secs, basis, how
@@ -659,6 +697,9 @@ def order_text(basis: dict) -> str:
         clk = [d["name"] for d in ds if d.get("how") == "clock"]
         if clk:
             out += f" On the readings' own times: {_quoted(clk, 12)}."
+        off = basis.get("name_date_off") or []
+        if off:
+            out += " " + off_date_text([(d["name"], d["name_date"], d["time_date"]) for d in off])
         return out
     if kind == "dataset":
         return ("Reconstructed order in every dataset: each starts at the time in its name, its readings follow one "
@@ -817,6 +858,27 @@ def _est_bytes(E: dict) -> int:
     return sum(len(E[k]) for k in ("t", "k", "u", "lon", "lat"))
 
 
+def counted_values(g, kind: str, det: dict, ycol, yld, dist_m) -> tuple:
+    """(yield, distance in m) each reading counts for in the replay's acres, bushels and zone yields. A flagged file of
+    an SMS 3-sigma cleaning (kind 'clean' with Swath_Scl): the clean file's own values (yield_clean.write_all), the
+    yield x Swath_Scl where the clean file scales that column (the detected dry yield, wet yield, wet mass and the
+    other per-area columns, sms3sigma.PER_AREA_COLUMNS) and the distance Dist_Opt (a reading SMS shortened at the
+    back; the logged distance where Dist_Opt is missing). Anything else: the values as given (yld and dist_m
+    themselves, the same objects). The width is the caller's (Wdth_Opt in a cleaning)."""
+    if kind != "clean":
+        return yld, dist_m
+    y_cnt, d_cnt = yld, dist_m
+    if "Swath_Scl" in g and ycol:
+        per_area = {str(c).upper() for c in yield_clean.sms_mod.PER_AREA_COLUMNS}
+        scaled = {det.get(k) for k in ("yield", "yield_wet", "wet_mass_lbac")} - {None}
+        if ycol in scaled or str(ycol).upper() in per_area:
+            y_cnt = yld * np.nan_to_num(_num(g, "Swath_Scl"), nan=1.0)
+    if "Dist_Opt" in g:
+        d_opt = _num(g, "Dist_Opt") * FT
+        d_cnt = np.where(np.isfinite(d_opt), d_opt, dist_m)
+    return y_cnt, d_cnt
+
+
 def replay_payload(path: str, kind: str = "auto", outline=None, title: str | None = None, makes: dict | None = None,
                    hints: dict | None = None, steps: dict | None = None, max_bytes: int = MAX_BYTES,
                    yield_col: str | None = None, g=None, rows: bool = False, zones=None,
@@ -882,10 +944,12 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
         keep[hit] = 0
         remby = remby.copy()
         remby[hit] = me.STEP
+    # what each reading counts for (acres, bushels, zone yields): the clean file's own values in a cleaning
+    y_cnt, d_cnt = counted_values(g, kind, det, ycol, yld, dist_m)
     card = {}                                   # a cleaning: the values its filters compared, where they differ
     if kind == "clean":
         if "Swath_Scl" in g and ycol == det.get("yield"):
-            card["yf"] = (yld * np.nan_to_num(_num(g, "Swath_Scl"), nan=1.0), Y_Q)        # S5: Yld_Vol_Dr x scale
+            card["yf"] = (y_cnt, Y_Q)                                                    # S5: Yld_Vol_Dr x scale
         if "Dist_Opt" in g and dcol:
             d_log, d_opt = _num(g, dcol), _num(g, "Dist_Opt")
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -895,6 +959,16 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
         base = {"yf": yld, "sf": spd, "wl": wid_m}
         card = {k: v for k, v in card.items()
                 if not np.allclose(np.nan_to_num(v[0], nan=-1.0), np.nan_to_num(base[k], nan=-1.0), atol=1e-9)}
+
+    def _differs(a, b) -> bool:
+        return a is not b and not np.allclose(np.nan_to_num(a, nan=-1.0), np.nan_to_num(b, nan=-1.0), atol=1e-9)
+    # the counted values the player needs where they are not the drawn ones: 'dc' the distance counted (m), 'yc' the
+    # yield counted when the card's 'yf' (the same values) is not sent
+    cnt_cols = {}
+    if _differs(d_cnt, dist_m):
+        cnt_cols["dc"] = (d_cnt, WD_Q)
+    if "yf" not in card and _differs(y_cnt, yld):
+        cnt_cols["yc"] = (y_cnt, Y_Q)
     man = _text(g["Man_Edit"]) if kind == "clean" and "Man_Edit" in g else None
     rauto = _text(g["Rem_Auto"]) if man is not None and "Rem_Auto" in g else None
     if imp_ed:                                    # removed by hand: mark R; the automatic fate of every reading: kept
@@ -987,7 +1061,10 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
                 for a, b in zip(bounds[:-1], bounds[1:]) if b > a]
         code = np.array([code_idx.get(c, 0) if not k else 0 for c, k in zip(remby[idx], keep[idx])], np.int64)
         flags = link.astype(np.int64) | (np.where(keep[idx] == 1, 0, 1) << 1) | (code << 2)
-        area_ac = np.where(np.isfinite(w) & np.isfinite(d) & (w > 0) & (d > 0), w * d / 4046.8564224, 0.0)
+        # the acres each reading counts for (a cleaning: the clean file's strip, Wdth_Opt x Dist_Opt: counted_values)
+        dk = d_cnt[idx]
+        yk = y_cnt[idx]
+        area_ac = np.where(np.isfinite(w) & np.isfinite(dk) & (w > 0) & (dk > 0), w * dk / 4046.8564224, 0.0)
         cols = {
             "t": _q(t_m - t_lo, 0.1, missing=0),                     # deciseconds since the first reading
             "lon": _q(lon[idx] - lon0, 1e-7, missing=0), "lat": _q(lat[idx] - lat0, 1e-7, missing=0),
@@ -999,6 +1076,8 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
         }
         for k_, (v_, sc_) in card.items():
             cols[k_] = _q(v_[idx], sc_, lo=0)
+        for k_, (v_, sc_) in cnt_cols.items():
+            cols[k_] = _q(v_[idx], sc_, missing=0, lo=0) if k_ == "dc" else _q(v_[idx], sc_, lo=0)
         if man is not None:
             st_ = np.array([EDIT_STATES.get(x, 0) for x in man[idx]], np.int64)
             ra_ = rauto[idx] if rauto is not None else remby[idx]
@@ -1013,7 +1092,7 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
             zst["zi"].append(zi_all[idx])
             zst["bd"].append(bd_all[idx])
             zst["a"].append(area_ac)
-            zst["y"].append(yld[idx])
+            zst["y"].append(yk)
             zst["use"].append(keep[idx] == 1 if fated else np.ones(len(idx), bool))
             zst["c"].append(np.full(len(idx), ci, np.int64))
         all_y.append(yld[idx][keep[idx] == 1] if fated else yld[idx])
@@ -1026,14 +1105,14 @@ def replay_payload(path: str, kind: str = "auto", outline=None, title: str | Non
             mk, why = mk_given, "set by hand"
         else:
             mk, why = make_of(None, src_fmt, m, hint)
-        y_ok = np.isfinite(yld[idx]) & (keep[idx] == 1)
+        y_ok = np.isfinite(yk) & (keep[idx] == 1)
         out_c.append({
             "id": m or "Combine", "name": _short_name(m) if m else "Combine", "num": ci + 1,
             "color": PALETTE_CAT[ci % len(PALETTE_CAT)], "make": mk, "make_why": why, "model": model,
             "n": int(len(idx)), "runs": runs, "cols": cols,
             # the acres of the readings counted (a cleaning: the kept ones), as the bushels and the panel's numbers
             "area_ac": float(area_ac[keep[idx] == 1].sum()) if fated else float(area_ac.sum()),
-            "bu": float(np.nansum(np.where(y_ok, yld[idx], 0.0) * area_ac)),
+            "bu": float(np.nansum(np.where(y_ok, yk, 0.0) * area_ac)),
             "t0": float(t_m[0]) if len(idx) else None, "t1": float(t_m[-1]) if len(idx) else None,
         })
         if rows:
@@ -1841,7 +1920,8 @@ def payload_quads(P: dict) -> dict:
 
 def _encode_cols(cols: dict, thin: int) -> dict:
     """The base64 varint columns, every thin-th reading (thin > 1: the distance of the readings skipped is added to
-    the one kept, and the link bit stays only where the step to the previous kept reading is still a link)."""
+    the one kept, the distance drawn 'd' and the distance counted 'dc' alike, and the link bit stays only where the
+    step to the previous kept reading is still a link)."""
     if thin <= 1:
         return {k: _varint(v) for k, v in cols.items()}
     n = len(cols["t"])
@@ -1849,7 +1929,7 @@ def _encode_cols(cols: dict, thin: int) -> dict:
     out = {}
     for k, v in cols.items():
         v = np.asarray(v)
-        if k == "d":
+        if k in ("d", "dc"):
             cs = np.cumsum(np.maximum(v, 0))
             prev = np.r_[0, cs[keep[:-1]]] if len(keep) else np.zeros(0)
             vv = cs[keep] - prev

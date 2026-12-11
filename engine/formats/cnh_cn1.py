@@ -492,6 +492,45 @@ def _one_per_task(rows):
     return out
 
 
+def damaged_tasks(root) -> list[str]:
+    """The tasks whose log (.tlo) holds records but which catalogue() leaves out because their .tso cannot be read (cut
+    short before its count of logged records, or not decodable): one line per task, a task that another copy of the
+    card holds readable not included. (A task whose .tso counts no record logged with the area counting on is no
+    harvest and is left out without a word, as before.) Reads the .tso files only."""
+    good, bad = set(), {}
+    for card, _ in find_cards(root):
+        for tso in _walk_files(card, ".tso", ".fld"):
+            base = tso[:-4]
+            task = os.path.basename(base).upper()
+            tlo = task_file(base, ".tlo")
+            try:
+                n_tlo = os.path.getsize(tlo) if tlo else 0
+            except OSError:
+                n_tlo = 0
+            if n_tlo <= 0:
+                continue
+            why = None
+            try:
+                size = os.path.getsize(tso)
+                _task_meta(tso)
+                if size < 200:
+                    why = f"cut short ({size} bytes, its count of logged records missing)"
+            except (OSError, struct.error, ValueError, IndexError) as e:
+                why = f"not readable ({type(e).__name__}: {e})"
+            if why is None:
+                good.add(task)
+            else:
+                bad.setdefault(task, f"{os.path.basename(base)} ({os.path.basename(os.path.dirname(base))}): its .tso "
+                                     f"is {why}, its .tlo holds {n_tlo:,} bytes")
+    return [v for k, v in sorted(bad.items()) if k not in good]
+
+
+def _damaged_note(lines: list[str]) -> str:
+    return (f"{len(lines)} task(s) whose log is on the card are left out, as their task file (.tso) cannot be read: "
+            + "; ".join(lines[:5]) + (f"; ... {len(lines) - 5} more" if len(lines) > 5 else "")
+            + " (copy the card again from the display, or ask for a new copy)")
+
+
 def probe(root):
     """Cheap recognition (folder walk + a few file headers, no log decoding). A task id found on more than one copy of
     the card is counted once and reported (see _one_per_task)."""
@@ -520,6 +559,9 @@ def probe(root):
     if repeated:
         warns.append(f"{len(repeated)} task log(s) are on more than one copy of the card in this upload (same task id): "
                      "each task is listed and decoded once, from the copy with the most records")
+    damaged = damaged_tasks(root)
+    if damaged:
+        warns.append(_damaged_note(damaged))
     rec_root = cards[0][0] if len(cards) == 1 else root
     count = {}
     for c, _ in cards:
@@ -849,6 +891,11 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
     unit_ids += [u for u in extra if u not in unit_ids]
     warnings, pre, frames, units_rep, cal_units, summary = [], {}, [], [], [], []
     n_read, longer_seen, tag_seen, copies_seen, partial_seen = 0, set(), set(), [], set()
+    damaged = damaged_tasks(root)
+    if damaged:
+        warnings.append(_damaged_note(damaged))
+    no_tsh = []                                     # tasks left out: their .tsh missing or not readable
+    clock_by_vehicle = {}                           # display clock - GNSS UTC (h) of each vehicle's tasks
     bump = lambda k, n: pre.__setitem__(k, pre.get(k, 0) + int(n))   # noqa: E731
     tz_offsets = []
     for uid in unit_ids:
@@ -880,7 +927,16 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
             raise ValueError(f"{r['task']} ({r['field']} {r['year']}): crop number {r['crop']} has no test weight / "
                              f"standard moisture on this card (crop table .ycs missing or unknown crop): choose the "
                              f"crop or give test_weight_lb_bu and std_moisture_pct ({e})") from None
-        sh = _task_sh(task_file(r["base"], ".tsh") or r["base"] + ".tsh")
+        tsh = task_file(r["base"], ".tsh")
+        try:
+            sh = _task_sh(tsh or r["base"] + ".tsh")
+        except (OSError, struct.error, IndexError) as e:
+            why = "missing" if not tsh else f"cut short or damaged ({type(e).__name__}: {e})"
+            no_tsh.append(r["task"])
+            warnings.append(f"{r['task']} ({r['field']} {r['year']}): its .tsh (the task's calibration curve and "
+                            f"totals) is {why}: the task is left out (its flow counts cannot be turned into grain "
+                            "without it)")
+            continue
         latest = None
         if r["tables"] is not None and r["crop"] in r["tables"]["ycc"]:
             ycc_t, ycc_p = r["tables"]["ycc"][r["crop"]]
@@ -935,6 +991,7 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
         off = _utc_offset_h(df)
         if off is not None:
             tz_offsets.append(off)
+            clock_by_vehicle.setdefault(r["vehicle"] or "?", set()).add(off)
 
         # ---- readings the vendor software exports, everything else counted by reason
         keep, counts = select_readings(df)
@@ -973,6 +1030,10 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
         lat = np.where(mid_ok, (g.latL.values + g.latR.values) / 2, g.lat0.values)
         lon = np.where(mid_ok, (g.lonL.values + g.lonR.values) / 2, g.lon0.values)
         tloc = g.disp_time
+        n_nat = int(tloc.isna().sum())
+        if n_nat:
+            warnings.append(f"{r['task']}: {n_nat:,} reading(s) carry a display time that is not a valid date (a "
+                            "damaged record: e.g. month 0): their Time cell is empty")
         if opts.tz_offset_h is not None:
             if off is None:
                 warnings.append(f"{r['task']}: no GNSS time to measure the display clock offset; Time left on the "
@@ -1030,6 +1091,12 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
                 f"{r['task']}: its readings carry {100 * (over - 1):.1f} % more time than one logging period each "
                 f"(interval byte above {period:g} s on {int((g.dt_byte.values > period + 1e-9).sum()):,} readings): as "
                 "in SMS, their mass and area add up to more than the display counted for the task (the summary)")
+        if crop == "canola" and not override and opts.std_moisture_pct is None and "canola dry" not in partial_seen:
+            partial_seen.add("canola dry")
+            warnings.append(f"{r['task']}: canola at dry moisture {sm:g} % (the card's crop table; SMS's product table "
+                            "gives Canola 8.5 % too), while ISOXML task data of canola is read at SMS's 10.0 %: files of "
+                            "the two sources are not on the same dry basis; set the dry moisture in the import settings "
+                            "to put them on one")
         log(f"  {r['task']} {r['field']} {r['year']}: {len(df):,} records -> {len(g):,} readings "
             f"({units_rep[-1]['product']}, {tw:g} lb/bu, std {sm:g} %)")
 
@@ -1044,7 +1111,9 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
                 + (f", {tot['wet_lb']:,.0f} lb)" if tot["wet_lb"] else ")")
                 + "; select a task that has its log, or leave these out")
         raise ValueError("no readings decoded from the selected units"
-                         + (f" (pre-step: {pre})" if pre else ""))
+                         + (f" (pre-step: {pre})" if pre else "")
+                         + (f" ({len(no_tsh)} task(s) left out, their .tsh missing or damaged: {', '.join(no_tsh[:5])})"
+                            if no_tsh else ""))
     out = pd.concat(frames, ignore_index=True)
     probs = check_standard(out)
     if probs:
@@ -1052,6 +1121,12 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
     machines, totals = summarize(out)
     tb = "local" if (opts.tz_offset_h is not None or tz_offsets) else "unknown"
     off_txt = sorted(set(tz_offsets))
+    if opts.tz_offset_h is None and len(off_txt) > 1:
+        warnings.append("the display clocks of the tasks decoded together are set to different offsets from GNSS UTC ("
+                        + "; ".join(f"{v}: {', '.join(f'{o:+.2f}' for o in sorted(h))} h"
+                                    for v, h in sorted(clock_by_vehicle.items()))
+                        + "): each reading's Time is its own display's clock, so the Time column does not run on one "
+                          "clock; give a time zone (tz_offset_h) to put every reading on it")
     names = sorted({by_id[u]["product"] for u in unit_ids})
     report = {
         "format": FORMAT_ID, "label": LABEL, "units": units_rep, "n_records_read": int(n_read), "n_readings": int(len(out)),

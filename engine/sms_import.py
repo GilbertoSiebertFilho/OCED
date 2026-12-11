@@ -194,6 +194,7 @@ BUSHEL_TOL = 0.005                    # the file's own mass / volume and the wei
 KG_HA_PER_LB_AC = 1.12085             # a mass per area in kg/ha read as lb/ac is this much too large
 MOISTURE_FRACTION_MAX = 1.0           # a moisture column whose 99th percentile is at most 1 holds fractions, not %
 WIDTH_FT_RANGE = (3.0, 80.0)          # a combine's logged width (ft): a median outside this is in another unit
+BUSHEL_LB_RANGE = (10.0, 100.0)       # a file's own mass / volume (lb/bu) outside this is no bushel weight: other units
 
 
 def sms_product(text) -> str | None:
@@ -526,7 +527,9 @@ def describe(R: dict, rep: dict | None = None) -> str:
     swath, moisture, delays and flow shift) is given as it is used, with all its decimals (value_text: 62.345 lb/bu,
     not 62.35); the source's values with 2 decimals (a card's 60.0098 lb/bu reads 60.01, the rule of the app and the
     report). With rep (apply's result or an import record) a setting the user asked for that the import could not
-    apply reads 'requested, NOT applied' (not_applied), so the line never presents it as a setting in force."""
+    apply reads 'requested, NOT applied' (not_applied), so the line never presents it as a setting in force; the
+    product's weight to volume and dry moisture that converted nothing (a file with no wet mass or wet volume column,
+    whose own yields are kept) read '(not applied: <why>)'."""
     src = R.get("sources") or {}
 
     def f(v, d=2, key=None):
@@ -535,9 +538,14 @@ def describe(R: dict, rep: dict | None = None) -> str:
         return value_text(v, d) if (key is None or src.get(key) == SRC_YOU) else f"{float(v):,.{d}f}"
     na = not_applied(R, rep)
     mn = R["min_yield"] if R["min_yield"] != AUTO else None
+    ap = (rep or {}).get("applied")
+    why_wm = (_why_not((rep or {}).get("notes"), "weight_and_moisture")
+              if (isinstance(ap, dict) and ap and not ap.get("weight_and_moisture")
+                  and "weight_and_moisture" not in na) else "")
     s = (f"product {R.get('product') or 'unknown'}; weight to volume {f(R['test_weight_lb_bu'], key='test_weight_lb_bu')}"
          f" lb/bu; dry moisture {f(R['dry_moisture_pct'], key='dry_moisture_pct')} %"
          + (" (typed, NOT applied)" if "weight_and_moisture" in na else "")
+         + (f" (not applied: {why_wm})" if why_wm else "")
          + f"; expand dry moisture {'on' if R['expand_dry_moisture'] else 'off'}")
     if R["use_manual_swath"]:
         s += f"; manual swath {f(R['manual_swath_ft'])} ft" + (" requested, NOT applied" if "manual_swath" in na else "")
@@ -714,17 +722,43 @@ def file_bushel(g, Y: dict) -> tuple:
     return None, None
 
 
+def deere_unit_warnings(shp: str) -> list:
+    """The warning of an Operations Center export whose metadata ('<stem>-Deere-Metadata.json' beside it) declares a
+    column OCED reads in another unit than the imperial one it reads it in (engine.formats.detect.DEERE_UNITS: a
+    metric export): its distances, widths, masses or yields are taken as feet, lb/ac, bu/ac, mph and are wrong. []
+    without such a metadata file or such a column. No value of the import changes."""
+    from engine.formats import detect
+    try:
+        meta = detect._deere_metadata(shp) or {}
+    except Exception:                       # a metadata file that cannot be read gives no warning, never an error
+        return []
+    units = meta.get("units") or {}
+    if not units:
+        return []
+    return ["the Operations Center metadata of this export gives " + ", ".join(f"{k} in {u}" for k, u in units.items())
+            + "; OCED reads these columns as " + ", ".join(f"{k} in {detect.DEERE_UNITS[k]}" for k in units)
+            + ": the distances, widths and yields of this file are wrong (a metric export): export it again from the "
+              "Operations Center in imperial units before cleaning it"]
+
+
 def unit_checks(g, C: dict, Y: dict, tw=None, converts: bool = False) -> list:
     """Warnings about the units of a harvest point file, each naming what it measured; no value of the import changes:
     - converts (the import computes the volumes again from the wet mass with tw): the file's own bushel (file_bushel)
       differs from tw by more than BUSHEL_TOL, so the bushels the import writes differ from the file's own by that
-      ratio (a ratio of 1.1209 is a mass column in kg/ha read as lb/ac);
+      ratio (a ratio of 1.1209 is a mass column in kg/ha read as lb/ac); a file's own mass / volume outside
+      BUSHEL_LB_RANGE is said as no bushel weight at all (columns in other units, a metric export), never as a
+      bushel of '0.00 lb/bu';
     - moisture given as a fraction (its 99th percentile at most MOISTURE_FRACTION_MAX, some reading above 0);
     - a logged width whose median is outside WIDTH_FT_RANGE ft (inches, or another unit)."""
     out = []
     if converts and tw:
         fb, pair = file_bushel(g, Y)
-        if fb is not None:
+        if fb is not None and not BUSHEL_LB_RANGE[0] <= fb <= BUSHEL_LB_RANGE[1]:
+            out.append(f"the file's own {pair} is {fb:.4g} (median), not a bushel weight in lb/bu "
+                       f"({BUSHEL_LB_RANGE[0]:g}-{BUSHEL_LB_RANGE[1]:g}): these columns are in other units than lb/ac "
+                       f"and bu/ac (a metric export?), so the yields the import computes from the mass column with "
+                       f"{float(tw):.2f} lb/bu are wrong; export the file in lb/ac and bu/ac")
+        elif fb is not None:
             r = fb / float(tw)
             if abs(r - 1) > BUSHEL_TOL:
                 if abs(r / KG_HA_PER_LB_AC - 1) <= BUSHEL_TOL:
@@ -830,9 +864,14 @@ def _import_values(g, C, R: dict, rep: dict) -> dict:
     xy = None
     if R["start_delay_s"] or R["stop_delay_s"]:
         try:
-            if g.crs is not None:
-                utm = g.estimate_utm_crs()
-                pts = g.geometry.to_crs(utm)
+            gc = g
+            if g.crs is None:
+                # no .prj: degrees are WGS 84, as the cleaning takes them (yield_clean.points_without_crs)
+                from engine.clean import yield_clean as yc
+                gc = yc.points_without_crs(g, (g.geometry.isna() | g.geometry.is_empty).to_numpy(), "")
+            if gc.crs is not None:
+                utm = gc.estimate_utm_crs()
+                pts = gc.geometry.to_crs(utm)
                 xy = np.c_[pts.x.to_numpy(float), pts.y.to_numpy(float)]
         except Exception:                            # no usable geometry: passes from the heading only
             xy = None
@@ -859,6 +898,13 @@ def _import_values(g, C, R: dict, rep: dict) -> dict:
             f = common.shrink_factor(moist, float(ms), "symmetric" if R["expand_dry_moisture"] else "one_sided")
             f = np.where(np.isfinite(f), f, 1.0)
             calc.update({"dry_mass": wet * f, "dry_vol": wet * f / float(tw)})
+            # a reading with grain but no moisture value is not dried: said (its value is unchanged)
+            with np.errstate(invalid="ignore"):
+                n_nm = int((~np.isfinite(moist) & np.isfinite(wet) & (wet > 0)).sum())
+            if n_nm:
+                rep["warnings"].append(f"{n_nm:,} reading(s) with grain have no moisture value: their dry yield is "
+                                       f"their wet yield, as if they were at the dry moisture of {value_text(ms)} % "
+                                       "(not shrunk); a manual moisture computes every reading from one moisture")
         else:
             # nothing to dry the wet mass with: each reading keeps the dry / wet ratio the file gives it
             w0 = _num(g, Y["wet_mass"]) if Y["wet_mass"] else None
@@ -926,6 +972,15 @@ def _import_values(g, C, R: dict, rep: dict) -> dict:
                             "applied")
     if dv is not None:
         drop("no yield", ~np.isfinite(dv))
+        if applied["manual_swath"] and "no yield" in masks:
+            # the readings logged with no width have no yield once scaled to the manual width: said, not only 'no yield'
+            w0 = _num(g, wcol)
+            with np.errstate(invalid="ignore"):
+                n_nw = int((masks["no yield"] & ~(np.isfinite(w0) & (w0 > 0))).sum())
+            if n_nw:
+                rep["notes"].append(f"manual swath: {n_nw:,} of the readings left out with no yield were logged with no "
+                                    "width (0 or empty), so their yield cannot be scaled to the manual width (logged / "
+                                    "manual)")
         if R["min_yield"] is not None:
             drop("below the min. yield volume", dv < float(R["min_yield"]))
         if R["max_yield"] is not None:
@@ -969,6 +1024,7 @@ def apply(shp: str, out_shp: str, R: dict, log=lambda m: None, labels: dict | No
     if n == 0:
         return rep
     X = _import_values(g, C, R, rep)
+    rep["warnings"] += deere_unit_warnings(shp)
     new, keep = X["new"], X["keep"]
     # the cells that really change at the field's own decimals
     dbf = yc._read_dbf(base + ".dbf")

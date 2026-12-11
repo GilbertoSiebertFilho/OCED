@@ -3,7 +3,7 @@
 3-sigma cleaning (with the clip to the field boundary; for a harvest also the grower's data) -> clean point shapefiles
 and reports.
 
-    python -m streamlit run app/oced.py --server.port 8502      (or double-click run_oced.bat)
+    python -m streamlit run app/oced.py --server.port 8502 --server.address localhost   (or double-click run_oced.bat)
 
 Six steps, as tabs across the top of the page (only the open one is drawn):
 
@@ -259,10 +259,13 @@ FIRST = ["Yld_Vol_Dr", "Yld_Vol_We", "Moisture__", "Speed_mph_", "Swth_Wdth_", "
 DET_FIRST = ["yield", "yield_wet", "moisture", "speed_mph", "width_ft", "distance_ft", "heading", "time", "duration_s",
              "wet_mass_lbac", "machine", "dataset"]          # the same order for the columns of a vendor export
 HIDDEN = {"Src_Fmt", "X_log", "Y_log"}          # never offered as a button (still in the attribute table)
-STEP_COLORS = {"kept": "#00B373", "S0": "#90A4AE", "S1": "#B0BEC5", "S2": "#B388FF", "S3": "#1565C0",
-               "S4": "#00B4D8", "S5": "#FF5252"}
+# the map of the removed points: the kept readings in the Olds College light blue (brand.KEPT, never green), so the
+# step drawn in cyan before is amber now and the moisture step, a dark blue before, magenta (no second blue next
+# to the kept readings)
+STEP_COLORS = {"kept": brand.KEPT, "S0": "#90A4AE", "S1": "#B0BEC5", "S2": "#B388FF", "S3": "#E040FB",
+               "S4": "#FFC20E", "S5": "#FF5252"}
 # the moisture and speed filters keep their colour whatever their place (S3 / S4 follow the order of the filters)
-ATTR_COLORS = {"moisture": "#1565C0", "speed": "#00B4D8", "dry yield": "#FF5252"}
+ATTR_COLORS = {"moisture": "#E040FB", "speed": "#FFC20E", "dry yield": "#FF5252"}
 
 st.set_page_config(page_title=NAME, page_icon=brand.page_icon(), layout="wide")
 if os.path.exists(brand.LOGO_H):
@@ -352,6 +355,11 @@ SOURCE_LABEL = {"you": "you", "file": "from the file", "SMS product table": "SMS
 WORK_PER_FILE_KEYS = ("cand_idx", "units_", "attr_", "draw_", "bnd_", "gw_", "a3_", "cf_", "fi_", "cnh_tot_", "cal_",
                       "tb_", "fd_", "md_", "al_", "pts_", "isl_", "extract_", "src_collapse_", "set_box_", "gw_box_",
                       "src_box_", "map_box_", "sa_")
+# the widgets of step 3's SMS 3-sigma settings (k, mean and SD per, passes, S0 minimum, S1-S5 switches, the order of
+# the filters, the swath options) and step 3's own S0 minimum kept for the runs that do not draw it: a new work (Start
+# over, Open) starts from SMS's defaults, a saved work opened from its own settings (_forget_work, restore_work)
+SMS_WIDGET_KEYS = ("k_sd", "group_by", "max_passes", "min_yield", "t_clip", "t_swath", "t_speed", "t_moist", "t_yield",
+                   "filter_order", "swath_scope", "swath_bias", "swath_passes", "min_yield_v")
 PATH_LIMIT = 250                 # the longest path written in a work folder (Windows opens a file up to 259)
 LONGEST_OUTPUT = "_sms3s_cleaning_report.pdf"     # the longest name the cleaning writes after the tag
 TAG_FLOOR = 12                   # the fewest characters tag_budget gives a tag, however deep the work folder
@@ -509,8 +517,9 @@ def same_harvest_warning(cands):
 
 
 def _forget_work(clear_inputs: bool = False):
-    """The session forgets the work on screen: its files, cleanings, boundaries, grower's data and settings, and the
-    widgets of its files; the next work gets new widget keys (work_nonce)."""
+    """The session forgets the work on screen: its files, cleanings, boundaries, grower's data and settings (step 3's
+    SMS 3-sigma settings included: the next work starts from SMS's defaults), and the widgets of its files; the next
+    work gets new widget keys (work_nonce)."""
     for k in ("cands", "open_error", "open_exc", "open_request", "active", "last_cand"):
         ss[k] = None
     ss.open_log, ss.units, ss.datasets, ss.cleaned, ss.boundary, ss.grower, ss.a3set = [], {}, {}, {}, {}, {}, {}
@@ -521,6 +530,11 @@ def _forget_work(clear_inputs: bool = False):
     ss.asis_make = {}                # step 2's files without cleaning asked for (or edits made) in this session
     ss.plot_area = {}                # step 1's plot boundary per harvest file, measured by step 5's Measure
     ss.imp_pending = {}              # step 1's import values typed and not applied, per file (step 3 says so)
+    # step 3's SMS 3-sigma settings (k, mean and SD per, passes, S0 minimum, the switches, the swath options) belong to
+    # the work too: a new work starts from SMS's defaults (sset_for), a saved work opened takes its own (restore_work)
+    ss.smsset = None
+    for k in SMS_WIDGET_KEYS:
+        ss.pop(k, None)
     for k in ("_ff_variants", "ff_change_b", "ff_change_z"):
         ss.pop(k, None)
     ss.left_out = []                 # the inputs left out when this work's data was opened (a damaged zip)
@@ -613,6 +627,50 @@ WORK_FOLDER_CHARS = 20           # of the input's name in a new work folder's na
                                  # files written below it; the work's name on screen comes from its files)
 
 
+NOTHING_TO_OPEN = ("Nothing to open: upload files or type a file or folder on this computer in 1 Yield data, then "
+                   "Open.")
+NOT_DATA_EXTS = (".geojson", ".json", ".gpkg")     # read as boundaries and zone maps, never as the yield data
+NOT_DATA_SCAN = 2000                                # the most files looked at for not_data_files
+
+
+def not_data_files(roots: list) -> list:
+    """Why an input in which nothing was recognised holds no data, for its .geojson / .json / .gpkg files (OCED reads
+    them as a field boundary, zone map or plot boundary, never as the logged points of a machine): one line per file,
+    naming a polygon file as such (a boundary given as the yield data). Empty when there is none. A file is named once
+    (the lines carry its name only): the input given by its path and its copy in the work folder are one file."""
+    out, seen, n = [], set(), 0
+    for r in roots:
+        r = str(r or "")
+        if os.path.isfile(r):
+            walk = [(os.path.dirname(r), [os.path.basename(r)])]
+        elif os.path.isdir(r):
+            walk = ((dp, fn) for dp, _dn, fn in os.walk(r))
+        else:
+            continue
+        for dp, fn in walk:
+            for f in fn:
+                n += 1
+                if n > NOT_DATA_SCAN:
+                    return out
+                p = os.path.join(dp, f)
+                if not f.lower().endswith(NOT_DATA_EXTS) or f.lower() in seen:
+                    continue
+                seen.add(f.lower())
+                try:
+                    import pyogrio
+                    gt = str(pyogrio.read_info(p).get("geometry_type") or "")
+                except Exception:
+                    gt = ""
+                if "polygon" in gt.lower():
+                    out.append(f"{f}: a polygon file ({gt}), not the logged points of a machine; give it in step 1 as "
+                               "the field boundary, zone map or plot boundary")
+                else:
+                    out.append(f"{f}: OCED does not read a {os.path.splitext(f)[1].lower()} file as the data of a "
+                               "machine (a point shapefile, a .kml / .kmz or the raw files of the monitor); a polygon "
+                               "file is given in step 1 as the field boundary, zone map or plot boundary")
+    return out
+
+
 def do_open(source) -> bool:
     """source: ('upload', [UploadedFile]) or ('path', str). Opens the input into a new work folder and detects what
     it holds (engine.run.open_input). The work on screen is replaced only when something usable was found: a path
@@ -663,6 +721,8 @@ def do_open(source) -> bool:
         why += notes[:max(0, 5 - len(why))]
         said = head.startswith("ISOXML task data was found")    # the message names what was found and why already
         if not why and not said:
+            why = not_data_files(list(paths) + ([wd] if wd else []))[:5]   # a boundary or zone map given as data
+        if not why and not said:
             why = ["the input holds no file OCED reads (an empty zip or folder?)"]
         more = len(notes) + len(arch) - len(why)
         err = (head + (" Why: " + "; ".join(why) if why else "")
@@ -701,6 +761,23 @@ def read_points(path: str, mt: float) -> pd.DataFrame:
     df = pd.DataFrame(g.drop(columns="geometry"))
     df["lon"], df["lat"] = g.geometry.x.to_numpy(float), g.geometry.y.to_numpy(float)
     return df
+
+
+NO_PRJ_LINE = ("This file has no coordinate system (no .prj next to its .shp): the cleaning takes its positions as "
+               "WGS 84 longitude / latitude when they are degrees, and refuses it in any other coordinates (it cannot "
+               "measure distances without them). Put the file's .prj next to it and open it again to be sure.")
+
+
+@st.cache_data(max_entries=64, show_spinner=False)
+def has_crs(path: str, mt: float) -> bool | None:
+    """True when the point shapefile `path` has a coordinate system (its .prj), False when it has none (the cleaning
+    takes such a file as WGS 84 when its positions are degrees and refuses it otherwise: engine/clean/yield_clean.py
+    points_without_crs), None when it cannot be read here."""
+    try:
+        import pyogrio
+        return pyogrio.read_info(path).get("crs") is not None
+    except Exception:
+        return None
 
 
 @st.cache_data(max_entries=12, show_spinner="Building the strips the header swept ...")
@@ -6636,9 +6713,12 @@ def a3_panel(tag: str, op: dict, df: pd.DataFrame) -> dict:
             mp = st.number_input("Passes (max)", 1, 10, int(P["max_passes"]), 1, key=f"a3_mp_{TKa}")
             gm = list(a3.GROUP_MODES)
             gb = st.selectbox("Mean and SD per", gm, index=gm.index(P.get("group_by", "auto")), key=f"a3_gb_{TKa}",
-                              format_func={"auto": "auto", "dataset": "dataset", "machine": "machine",
-                                           "none": "the field"}.get,
-                              help="auto: per machine when the file holds several machines, else the field.")
+                              format_func={"auto": "auto", "product": "product", "dataset": "dataset",
+                                           "machine": "machine", "none": "the field"}.get,
+                              help="auto: per product when the file names several products (seed and fertilizer "
+                                   "in one rate column are cleaned apart), and per machine within each when there "
+                                   "are several machines; else per machine when the file holds several machines, "
+                                   "else the field.")
         with st.container(horizontal=True, vertical_alignment="bottom"):
             use_min = st.toggle("S0 import minimum", value=P.get("min_value") is not None, key=f"a3_um_{TKa}",
                                 help="Remove the readings whose main attribute is at or below the minimum (0 = no "
@@ -6730,8 +6810,7 @@ def record_without_level(R: dict, dropped: list) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ saved works
-SMS_WIDGET_KEYS = ("k_sd", "group_by", "max_passes", "min_yield", "t_clip", "t_swath", "t_speed", "t_moist", "t_yield",
-                   "filter_order", "swath_scope", "swath_bias", "swath_passes", "min_yield_v")
+# (SMS_WIDGET_KEYS, the widgets of step 3's SMS 3-sigma settings, is defined with WORK_PER_FILE_KEYS: _forget_work)
 # the SMS 3-sigma settings of the harvest panel (sset): what one cleaning of a yield file runs with
 SMS_SET_KEYS = ("k_sd", "group_by", "max_yield_passes", "min_yield", "clip", "swath", "speed", "moisture", "yield",
                 "filter_order", "swath_scope", "swath_bias", "swath_passes")
@@ -7124,6 +7203,12 @@ def restore_work(wd: str):
             ss.cleaned[t]["clean_again"] = why
             probs.append(f"{t}: {why}")
             resolved_by_clean.append(probs[-1])
+        gone = [os.path.basename(str(C[k])) for k in ("flagged_shp", "flagged_zip")
+                if C.get(k) and not os.path.exists(str(C[k]))]
+        if gone:                                         # step 6 then has no 'Flagged points' to give: said once here
+            probs.append(f"{t}: its flagged points are no longer in the work folder ({', '.join(gone)}): step 6 "
+                         "cannot give them; clean it again to write them")
+            resolved_by_clean.append(probs[-1])
     for t, C in ss.cleaned.items():
         # a small area measured by 0.3.6 (its record only; the polygon file in the cleaning's small_area_input/):
         # kept with the file from now on (copied into small_area/<tag>/ before its next cleaning: keep_small_area_file)
@@ -7243,15 +7328,24 @@ def work_msg_line(tag: str, line: str):
 
 
 def shapefile_counts(shp: str) -> tuple[int, int]:
-    """(points in the .shp as GDAL reads it, records in the .dbf header) of a shapefile; -1 where unreadable."""
+    """(points in the .shp as GDAL reads it, records in the .dbf) of a shapefile; -1 where unreadable. The .dbf's count
+    is the one of its header, or fewer when the file is cut short (a copy that did not finish): the whole records its
+    size holds after the header."""
     try:
         import pyogrio
         n_shp = int(pyogrio.read_info(shp)["features"])
     except Exception:
         n_shp = -1
     try:
-        with open(os.path.splitext(shp)[0] + ".dbf", "rb") as fh:
-            n_dbf = int.from_bytes(fh.read(8)[4:8], "little")
+        p = os.path.splitext(shp)[0] + ".dbf"
+        with open(p, "rb") as fh:
+            head = fh.read(12)
+        n_dbf = int.from_bytes(head[4:8], "little")
+        h_len, r_len = int.from_bytes(head[8:10], "little"), int.from_bytes(head[10:12], "little")
+        if len(head) < 12:
+            n_dbf = -1
+        elif r_len > 0 and h_len > 0:
+            n_dbf = min(n_dbf, max(0, (os.path.getsize(p) - h_len) // r_len))
     except OSError:
         n_dbf = -1
     return n_shp, n_dbf
@@ -7261,13 +7355,42 @@ def open_picked():
     restore_work(ss.get("work_pick"))
 
 
-def workspace_usage() -> dict:
-    """The disk the workspace takes: {total, n, unused: [(work folder, bytes)]} where unused are the folders that no
-    saved work, extraction or cleaning lists (inputs opened and left, failed opens of older versions) and that are
-    not the work on screen."""
-    out = {"total": 0, "n": 0, "unused": []}
+# the name engine.run.new_workdir gives the folder of an Open: <YYYYmmdd-HHMMSS>_<tag>[_N] (the tag sanitised), and the
+# sub-folders it makes in it at once (an upload adds uploads/)
+WORK_DIR_NAME = re.compile(r"^\d{8}-\d{6}_[A-Za-z0-9_-]+$")
+WORK_DIR_SUBS = ("input", "decoded", "output", "uploads")
+UNUSED_NAMES_SHOWN = 30          # the names listed before the clean-up of the workspace (the others counted)
+
+
+def looks_like_work_folder(wd: str) -> bool:
+    """True for a folder OCED made for an Open (engine.run.new_workdir): its name is <YYYYmmdd-HHMMSS>_<tag> and it
+    holds at least one of the sub-folders made with it. The clean-up of the workspace removes only such folders: a
+    folder of the user's own under the workspace (OCED_WORKSPACE may point at a shared folder) is never removed."""
     try:
-        entries = [e.path for e in os.scandir(WORKSPACE) if e.is_dir()]
+        if not WORK_DIR_NAME.match(os.path.basename(os.path.normpath(wd))) or not os.path.isdir(wd):
+            return False
+        return any(os.path.isdir(os.path.join(wd, s)) for s in WORK_DIR_SUBS)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def nothing_to_open(wd: str) -> bool:
+    """True when a folder of the workspace holds no work OCED can open (no saved work, nothing extracted, imported or
+    cleaned: ew.load_work is None); False as well when that cannot be told (an error reading it)."""
+    try:
+        return ew.load_work(wd) is None
+    except Exception:
+        return False
+
+
+def workspace_usage() -> dict:
+    """The disk the workspace takes: {total, n, unused: [(work folder, bytes)], other: [folder]} where unused are the
+    work folders OCED made (looks_like_work_folder) that no saved work, extraction or cleaning lists (inputs opened
+    and left, failed opens of older versions) and that are not the work on screen; other are the folders of the
+    workspace OCED did not make, never removed by the clean-up (named so that the user knows they are there)."""
+    out = {"total": 0, "n": 0, "unused": [], "other": []}
+    try:
+        entries = sorted(e.path for e in os.scandir(WORKSPACE) if e.is_dir())
     except OSError:
         return out
     cur = os.path.normcase(os.path.abspath(ss.workdir)) if ss.get("workdir") else None
@@ -7281,13 +7404,19 @@ def workspace_usage() -> dict:
                     pass
         out["total"] += size
         out["n"] += 1
-        try:
-            unused = ew.load_work(wd) is None
-        except Exception:
-            unused = False
-        if unused and os.path.normcase(os.path.abspath(wd)) != cur:
+        unused = nothing_to_open(wd)
+        if unused and not looks_like_work_folder(wd):
+            out["other"].append(wd)
+        elif unused and os.path.normcase(os.path.abspath(wd)) != cur:
             out["unused"].append((wd, size))
     return out
+
+
+def names_line(paths: list, limit: int = UNUSED_NAMES_SHOWN) -> str:
+    """The folder names of `paths` in one line, the first `limit` of them and how many more."""
+    names = [os.path.basename(os.path.normpath(p)) for p in paths]
+    more = len(names) - limit
+    return ", ".join(names[:limit]) + (f" ... and {more:,} more" if more > 0 else "")
 
 
 def remove_work_folder(wd: str) -> bool:
@@ -7308,18 +7437,27 @@ def workspace_block(works: list):
         st.caption(f"Work folders in {WORKSPACE}. Every Open makes one (with its copy of the input).")
         if st.button("Measure the disk use", key="ws_measure", icon=":material/data_usage:"):
             ss.ws_usage = workspace_usage()
+            ss.pop("ws_rm_ok", None)         # a new list is asked about again: its box comes back unticked
         U = ss.get("ws_usage")
         if U:
             un_b = sum(b for _, b in U["unused"])
-            st.caption(f"{U['n']} work folder(s), {U['total'] / 2 ** 30:,.2f} GB; {len(U['unused'])} without a saved "
-                       f"work, extraction or cleaning ({un_b / 2 ** 30:,.2f} GB): inputs opened and left.")
+            other = list(U.get("other") or [])
+            st.caption(f"{U['n']} folder(s), {U['total'] / 2 ** 30:,.2f} GB; {len(U['unused'])} without a saved work, "
+                       f"extraction or cleaning ({un_b / 2 ** 30:,.2f} GB): work folders of inputs opened and left.")
+            if other:
+                st.caption(f":material/folder_off: {len(other)} folder(s) not made by OCED, never removed here: "
+                           + names_line(other))
             if U["unused"]:
-                ok = st.checkbox("Remove them for good (the copies of the inputs in them; the original files stay "
-                                 "where they are)", key="ws_rm_ok")
+                st.caption("Would be removed: " + names_line([wd for wd, _ in U["unused"]]))
+                ok = st.checkbox(f"Remove these {len(U['unused'])} folder(s) for good (the copies of the inputs in "
+                                 "them; the original files stay where they are)", key="ws_rm_ok")
                 if st.button(f"Remove {len(U['unused'])} unused folder(s)", key="ws_rm", disabled=not ok,
                              icon=":material/delete_sweep:"):
+                    # checked again now: still a work folder OCED made, still with nothing in it to open, and not one
+                    # another tab is opening (made or changed in the last 10 minutes)
                     n = sum(remove_work_folder(wd) for wd, _ in U["unused"]
-                            if dt.datetime.now().timestamp() - mtime(wd) > 600)   # not one another tab is opening
+                            if looks_like_work_folder(wd) and nothing_to_open(wd)
+                            and dt.datetime.now().timestamp() - mtime(wd) > 600)
                     ss.ws_usage = None
                     ss.pop("ws_rm_ok", None)
                     st.toast(f"{n} unused folder(s) removed", icon=":material/delete_sweep:")
@@ -7650,7 +7788,7 @@ def factor_outcome_box(R: dict):
         txt = ("The combine factor of the last cleaning was applied: "
                + ", ".join(f"{m} x {f:.4f}" for m, f in FO["applied"].items())
                + f" (the reference {FO['reference']} x 1). The corrected yield is one pill away on the clean map.")
-        tone = ("#E8F7F0", "#00784D")
+        tone = ("#F3F7FC", "#00358E")
     else:
         tone = ("#FFF5E5", "#9A5B00")
         txt = "The combine factor was switched on but NOT applied in the last cleaning"
@@ -7721,7 +7859,7 @@ def seams_panel(C: dict | None):
     elif not sc["stretches"] or final is None or sc.get("median_pct") is None:
         tone, txt = ("#F3F7FC", "#00358E"), "No two passes of the same combine are neighbours: nothing to compare with."
     elif float(final) <= float(sc["median_pct"]):
-        tone = ("#E8F7F0", "#00784D")
+        tone = ("#F3F7FC", "#00358E")
         txt = (f"Between the combines {float(final):.2f} % ≤ the same combine's own {float(sc['median_pct']):.2f} %: the "
                "difference between the combines is no larger than the field's own pass-to-pass difference, so it is not "
                "a difference between the machines and a factor would not remove it.")
@@ -7790,8 +7928,8 @@ def step_short(fid: str, row: dict | None = None, R: dict | None = None) -> str:
 
 
 def step_color(fid: str, row: dict | None = None, R: dict | None = None) -> str:
-    """The colour of a step on the map of the removed points: by what it filtered (moisture blue, speed cyan), so that
-    a cleaning made speed first keeps the colours of its filters."""
+    """The colour of a step on the map of the removed points: by what it filtered (moisture magenta, speed amber), so
+    that a cleaning made speed first keeps the colours of its filters."""
     a = step_attr(fid, row, R)
     return ATTR_COLORS.get(a) or STEP_COLORS.get(str(fid)[:2], "#FF8F00")
 
@@ -9913,6 +10051,10 @@ def small_area_figures(SA: dict, k: str, R: dict | None = None):
             st.warning(f"{p_['name']}: {G['transient_ground_pct']:.0f} % of the ground is the first or last "
                        f"{sarea.TRANSIENT_M:g} m of a pass (the elevator filling or emptying reads low): consider the "
                        "interior cut.", icon=":material/warning:")
+        if G.get("removed_warning"):
+            st.warning(sarea.removed_warning_text(p_) + ".", icon=":material/warning:")
+        if G.get("above_max_left_out"):
+            st.caption(sarea.above_max_text(p_) + ".")
     for n_ in SA.get("notes") or []:
         st.caption(n_)
     if SA.get("pairs"):
@@ -10347,8 +10489,8 @@ def yield_path_box(tag: str, C: dict):
                         + " (the scale weighed all "
                         f"the grain): the grower's bu/ac is that total over {X['area_y']:,.2f} ac ({X['area_src']}). "
                         "The final mean and average are over the kept readings only, so they differ from it"
-                        + (f"; the adjusted column of every processed reading sums to {gap:+.2f} % of the weight "
-                           "compared" if gap is not None and abs(float(gap)) > 0.05 else "") + ".")
+                        + (f"; the adjusted column of every processed reading sums to {yc.vs_weight(gap)}"
+                           if gap is not None and abs(float(gap)) > 0.05 else "") + ".")
 
 
 def all_clean_zip() -> str | None:
@@ -12422,7 +12564,8 @@ with st.container(key="app_header"):
     with h3:
         PROGRESS_PH = st.empty()             # 'n of 6 steps done', drawn at the end of the run (end_of_page)
         if st.button("Start over", icon=":material/restart_alt:", key="start_over",
-                     help="Clears the screen. The files already written stay in the work folder."):
+                     help="Clears the screen; step 3's cleaning settings go back to SMS's defaults (a saved work "
+                          "opened keeps its own). The files already written stay in the work folder."):
             start_over()
             st.rerun()
 
@@ -13222,6 +13365,9 @@ def open_files_line():
         st.markdown(f":material/check: **{_md_text(cand_line(str(name)))}** · open · {n_f:,} file"
                     + ("s" if n_f != 1 else "") + (f" · {n_r:,} readings" if n_r is not None else ""),
                     help="Upload files or give a path below and Open to start a new work.")
+        for t, D in ss.datasets.items():                # said at once, not first when Clean refuses it (step 3)
+            if D.get("shp") and os.path.exists(D["shp"]) and has_crs(D["shp"], mtime(D["shp"])) is False:
+                st.warning(f"{t}: {NO_PRJ_LINE}", icon=":material/warning:")
 
 
 def step1_files():
@@ -13263,8 +13409,8 @@ def step1_files():
                                 request_open(("upload", ups))
                             elif p_in:
                                 request_open(("path", p_in))
-                            else:
-                                st.toast("Upload files or type a path first", icon=":material/info:")
+                            else:                            # said under the panel, as an input that cannot open
+                                ss.open_error, ss.open_exc, ss.open_fail_log = NOTHING_TO_OPEN, None, []
                 if ups:
                     st.caption("These files wait for Open: opening another step first empties this field (a path typed "
                                "is kept). The field boundary, zone map and plot boundary below are kept.")
@@ -14261,6 +14407,8 @@ def step3_cleaning():
             st.caption(f":material/edit: Edits by hand for this file: {len(EDS.get('remove') or []):,} reading(s) removed "
                        f"and {len(EDS.get('keep') or []):,} kept by hand (step 4, Clean map): every cleaning of this "
                        "file applies them.")
+        if has_crs(D["shp"], mtime(D["shp"])) is False:  # said before Clean, which would refuse it
+            st.warning(NO_PRJ_LINE, icon=":material/warning:")
         many = False
         with st.container(horizontal=True, key="run_go_box"):
             with st.container(key="run_go_2"):
@@ -14451,8 +14599,8 @@ def step3_cleaning():
             with tabs_["Removed points"]:
                 fl = C.get("flagged_shp")
                 if fl and os.path.exists(fl):
-                    rp_help = ("Every reading of the file: kept in green (faint), the removed ones in the colour of "
-                               "the step that removed them."
+                    rp_help = ("Every reading of the file: kept in light blue (faint), the removed ones in the colour "
+                               "of the step that removed them."
                                + (" The readings outside the boundary (S1) are not drawn; the cyan line is the "
                                   "boundary." if C.get("boundary") else ""))
                     if pdk is not None:                  # its navy title right before the map (0.4.3); 0.4.6: in
@@ -14526,7 +14674,7 @@ def step3_cleaning():
                                        "grower": f"{L['ticket_lb']:,.2f}", "monitor vs grower": pct(lb_mon, L["ticket_lb"])})
                     st.dataframe(pd.DataFrame(rows_v), hide_index=True)
                     band = CL.get("band", "")
-                    tone = ("#E8F7F0", "#00784D") if band in ("<= 1 %", "1-3 %") else (
+                    tone = ("#F3F7FC", "#00358E") if band in ("<= 1 %", "1-3 %") else (
                         ("#FFF5E5", "#9A5B00") if band == "3-10 %" else ("#FDECEC", "#B42318"))
                     st.html(f'<div class="oced-verdict" style="background:{tone[0]};border-color:{tone[1]};color:#1F2937">'
                             f'<b style="color:{tone[1]}">L = {html.escape(er.level_factor_text(L))} · band '
@@ -14571,12 +14719,12 @@ def step3_cleaning():
                         if rest is not None and abs(float(rest)) > 0.05:
                             why_.append("a wet weight without its moisture is compared with the wet yield, while the dry "
                                         "yield is leveled")
-                        facts.append(f"{lcol} of every processed reading sums to {float(gap):+.2f} % of the weight "
-                                     "compared" + (f" ({'; '.join(why_)})" if why_ else "") + ".")
+                        facts.append(f"{lcol} of every processed reading sums to {yc.vs_weight(gap)}"
+                                     + (f" ({'; '.join(why_)})" if why_ else "") + ".")
                     if (C.get("adjusted") and L.get("clean_file_level_vs_ticket_pct") is not None
                             and L.get("clean_file_level_column") == lcol):
                         facts.append(f"The clean file's {lcol} sums to {float(L['clean_file_level_sum_bu']):,.2f} bu, "
-                                     f"{float(L['clean_file_level_vs_ticket_pct']):+.2f} % of the weight compared (read "
+                                     f"{yc.vs_weight(L['clean_file_level_vs_ticket_pct'])} (read "
                                      "back from the file): the readings the cleaning removed carry "
                                      f"{float(L.get('removed_share_of_leveled_pct') or 0):.2f} % of the leveled grain.")
                     LOg = L.get("import_left_out")
@@ -14922,6 +15070,11 @@ def step6_final():
                          primary=True, icon=":material/folder_zip:")
             for t, c in ss.cleaned.items():
                 st.markdown(f"**{t}**")
+                # as steps 3 to 5 say it for the file on screen; step 6 lists every cleaned file, so it names its file
+                if t in ss.datasets and c.get("config") != file_config(t, sset_for(t)):
+                    st.warning(f"{t}: the settings, the boundary or the grower's data changed since it was cleaned: "
+                               "these files are of the cleaning before the change; clean it again in step 3 to apply "
+                               "them.", icon=":material/sync_problem:")
                 if edits_line(c.get("R")):
                     st.caption(":material/edit: These files include edits by hand: " + edits_line(c.get("R")))
                 row4 = st.container(horizontal=True)             # the downloads, filled once the yield is chosen

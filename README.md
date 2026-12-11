@@ -5,9 +5,11 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.7** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.8** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.8:* **Fixes from a full review of 0.4.7; the clean, flagged and DIFM files are the same as in 0.4.7.** The app listens on this computer only (localhost). Start over and a new Open reset step 3's settings to SMS's defaults. Removing unused folders removes only OCED work folders, names them first and asks again. The replay counts a cleaning's own totals and keeps logging gaps apart. Damaged or partial raw data gets a clear message. The command line never converts several crops with one crop it chose. Report texts, writer edge cases and small-area figures are corrected. The installers work on Python 3.15. The as-applied 3-sigma groups readings per product. The app uses the Olds College blues, no green.
 
 *Changes in 0.4.7:* **Optimize Swath Widths with combines of different headers.** When
 several combines cut a field and are cleaned together (one operation, as all the combines of a trial in one SMS
@@ -565,13 +567,26 @@ To work on the code (architecture, tests, the rule that cleaning results do not 
 Double-click `run_oced.bat`, or from this folder:
 
 ```
-python -m streamlit run app\oced.py --server.port 8502
+python -m streamlit run app\oced.py --server.port 8502 --server.address localhost
 ```
 
-The app opens in the browser at http://localhost:8502. Install the packages once with `install_oced.bat` (a private
+The app opens in the browser at http://localhost:8502. It listens on this computer only (`address = "localhost"` in
+`.streamlit/config.toml`, and `--server.address localhost` in `run_oced.bat`): the app has no login and reads, writes
+and deletes files of this computer, so no other computer of the network may open it.
+
+Install the packages once with `install_oced.bat` (a private
 environment `.venv` in this folder, the tested versions of `constraints.txt`), or by hand with
-`python -m pip install -r requirements.txt` (Python 3.12 or newer). `atualizar_oced.bat` updates an installed folder
-to the newest version of this repository (branch `main`), keeping a backup and rolling back on any failure.
+`python -m pip install -r requirements.txt` (Python 3.12, 3.13 or 3.14). `atualizar_oced.bat` updates an installed
+folder to the newest version of this repository (branch `main`), keeping a backup and rolling back on any failure; it
+compares the package lists line by line, so a copy with Windows line ends is not taken for a change of packages.
+
+Python 3.15 is not yet usable: the tested packages (numpy, pandas, shapely and others) are not published for it.
+`install_oced.bat` takes the first of `py -3.14`, `py -3.13`, `py -3.12` and `python` that is 3.12 to 3.14 (so a
+computer with 3.15 beside 3.14 uses 3.14); with only 3.15 or newer it says that the packages are not yet published
+for it instead of blaming the internet, and a `.venv` made with 3.15 is made again once a tested Python is found.
+Without `.venv`, `run_oced.bat` starts the app with the first of `python`, `py -3.14`, `py -3.13` and `py -3.12` that
+holds the packages; with none it says why (no Python, a Python too new, or no packages). Streamlit's first-start
+question for an e-mail address is off (`showEmailPrompt = false`), so a new computer opens the app at once.
 
 `.venv` uses the Python it was made with. When that Python is removed or replaced (for example Python 3.14
 uninstalled), or the packages of `.venv` are missing (an install that was interrupted), `run_oced.bat` says so
@@ -727,7 +742,9 @@ and every step follows the file picked.
      Widths (overlapping strips removed or narrowed, per-area values scaled; a reading logged with a swath width of
      0 removed; the readings in time order, or in the file's own row order for a point file without a time per
      reading), **S3 moisture, S4 speed** and S5 dry
-     yield within mean ± 3 SD of the points still alive, another yield pass while the SD falls by more than 25 %.
+     yield within mean ± 3 SD of the points still alive, another yield pass while the SD falls by more than 25 %
+     (a pass whose SD drop is within 1 point of 25 % is warned about as a near tie: the rule decides on the exact
+     SDs, and SMS may run one yield pass more or less there).
      The mean and SD (the setting *Mean and SD per*) are taken **per combine** over all its tasks and days, one
      group for the field when one combine cut it; "task" and "field" are explicit choices, and the earlier order
      speed-then-moisture is a setting (filter_order). *Optimize Swath Widths passes* (swath_passes, 1 to 3, default
@@ -759,8 +776,12 @@ and every step follows the file picked.
    - *Planters, sprayers and other points:* the same 3-sigma rule on the attributes chosen (by default the applied
      rate and the speed): S0 import check (no position; the main attribute missing or at or below the minimum: 0 =
      no product applied for a rate, no minimum for other point data), S1 Clip To Field Boundary, one 3-sigma step
-     per attribute (the speed first), the main attribute repeated, per machine, while that machine's SD falls by
-     more than 25 %. Limits rounded to 2 decimals as typed in SMS; the lower limit is floored at 0 only for an
+     per attribute (the speed first), the main attribute repeated, per group, while that group's SD falls by more
+     than 25 %. The groups (*Mean and SD per*, auto): per product when the file's product column names more than one
+     product (seed and fertilizer logged in one rate column are two populations, cleaned apart; a reading with no
+     product is a group of its own), per product and machine when there are also several machines, per machine when
+     there is one product and several machines, else the field; "product", "dataset", "machine" and "the field" can
+     be chosen. Limits rounded to 2 decimals as typed in SMS; the lower limit is floored at 0 only for an
      attribute with no negative value. A reading with no value of an attribute is not removed by that attribute's
      step (counted and warned about, as the harvest steps do; not yet confirmed on an SMS cleaning). The counts
      "inside the boundary" and "removed %" are those of the boundary (a reading outside it that S0 removed first is
@@ -941,6 +962,13 @@ values, and S0 then takes the import's minimum), then cleaned with the SMS 3-sig
 sms3sigma`; `--sms-order`, `--sms-group`). `--aoi FILE` is the field boundary: for the SMS method the S1 clip (edge
 tolerance 0, as SMS), as in the app. A planter, sprayer or other point export (no yield column) is cleaned as an as-applied
 file by `engine/clean/applied3s.py` (`--attributes A,B` chooses the attributes), never by the yield cleaning.
+With the import on, the command line never converts several crops with a crop it chose itself: a point export whose
+Crop / Product column names more than one crop, and raw units of several crops read together (`--allow-mixed`), stop
+with the crops and their readings unless `--product` names the crop (or `--no-sms-import` cleans the file as it is).
+For raw data, `--crop`, `--test-weight` and `--std-moisture` (or `--standard-moisture`) are the import's product,
+weight to volume and dry moisture too, unless `--product`, `--weight-to-volume` or `--dry-moisture` are given.
+A point file without a `.prj` is read as WGS 84 when its positions are degrees, as a boundary is (with a warning);
+in any other coordinates it is refused with their range.
 
 **Harvest replay.** *Play the harvest* (step 2: the readings in use; step 4: the cleaning, kept and removed; step 5: the cleaning
 with the plots) plays the harvest on the map: every combine on the readings' own clock (two combines working at the same time move at the
@@ -1021,13 +1049,35 @@ code and the documents in.
 - The clean harvest in the monitor's raw format has not yet been read back by SMS (step 6). An ISOXML set of 0.4.5
   was: SMS read every point as OCED reads it back, but put the time logs of a combine in one dataset whose map
   statistics drew the strips twice; the one time log per combine written since 0.4.6 has not been read by SMS yet.
-- An Operations Center export in metric units is flagged, not converted: export it again in imperial units.
+- An Operations Center export in metric units is flagged, not converted: export it again in imperial units. Its
+  metadata file names the units; step 1 says so when the file is found, and the import's warnings say it again.
+- John Deere GreenStar 3 cards: a reading taken with part of the header recording is placed at the centre of the
+  recording sections by the decoder, sideways from the header point the card logs. SMS keeps it at the header point
+  and moves it in Optimize Swath Widths, so these readings sit where SMS has them only after the swath step; a decoded
+  file, and a cleaning with the swath step off, has them beside SMS's points.
+- John Deere Gen4 logs: OCED reads one product per machine, field, crop and season. When the log files of one unit
+  name different varieties, test weights or standard moistures, every reading carries the first file's product and
+  the unit's one weight to volume and dry moisture; the decode report warns.
+- John Deere crop names: a Gen4 log of 'Wheat (Durum)' is read as durum, a GreenStar 3 card's as wheat (SMS reads
+  John Deere durum as wheat at 60 lb/bu and 13.5 %). A crop chosen in the import settings that differs from the
+  monitor's replaces its weight and moisture; the decode report says with which values.
+- ISOXML task data: a record logged after the terminal's clock steps back (a clock set back during the harvest, time
+  logs of a task in the wrong order) is left out, as are the records after it until the clock is back past its
+  earlier time; the decode report says how many and in which log. What SMS makes of them is not known.
+- Canola: a Case IH / New Holland card is imported at the card's crop table and SMS's product table (8.5 % dry
+  moisture), ISOXML task data at the 10.0 % SMS gives canola there: files of the two sources are not on the same dry
+  basis unless the dry moisture is set in the import settings (the decode report of the card says so).
+- Durum: a John Deere file of durum imported with no product chosen takes 13.5 % dry moisture (SMS's value for the
+  John Deere crop); with the product 'Wheat - Durum' chosen, SMS's product table gives 13.0 %. Which of the two SMS
+  uses for such a file with that product chosen has not been measured; the import's settings line names the value
+  used and where it came from.
 - The as-applied cleaning has no overlap step: Optimize Swath Widths is a harvest step of SMS.
 - Optimize Swath Widths follows SMS closely at field level, but not reading by reading on every reading: SMS keeps or
   removes some very thin or very short strips (whose per-area yield is scaled to extreme values) by its own coverage
   grid, which OCED does not reproduce one for one, and SMS shortens the distance of some readings that run into
   ground already cut where OCED keeps their full length. A few such readings can set the first dry-yield SD of a
-  combine and, near the 25 % rule, the number of yield passes. GreenStar 3 readings with sections off are cut by SMS
-  as readily as full-width ones; OCED still gives them the larger dead band.
+  combine and, near the 25 % rule, the number of yield passes (a drop within 1 point of 25 % is warned about).
+  GreenStar 3 readings with sections off are cut by SMS as readily as full-width ones; OCED still gives them the
+  larger dead band.
 - The grower's data (validation and adjustment) apply to harvest files.
 - The satellite image under the maps needs the internet; the points and strips are drawn without it.

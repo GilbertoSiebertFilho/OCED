@@ -5,7 +5,7 @@
     make_report(result, "out/field_cleaning_report.pdf")
 
 `result` is the dict returned by yield_clean.run (also saved as <tag>_cleaning.json; figure paths are absolute).
-Content, 4-8 US-letter pages: (1) summary - input file and its source (an export as given, or the raw monitor dataset
+Content, about 5-12 US-letter pages (more with several combines and sessions): (1) summary - input file and its source (an export as given, or the raw monitor dataset
 it was decoded from, with the decoder, units, crop, test weight, standard moisture, shrink and calibration), points
 in / kept / removed, the field of interest, the moisture basis, how the F8 overlap threshold was chosen, the flow-delay
 decision, machines and harmonisation, the level factor when a scale ticket was given, the column to map as yield,
@@ -21,8 +21,11 @@ their validation); (6) "Level: the grower's weight" (R['level']: the ticket in i
 unit, its conversion to bushels, L, the closure with the monitor total, the combines' ticket closure test and the
 yield column to map); (7) the settings and the column mapping; (8) the figures; (9) "References": the full
 citation (authors, year, title, venue, DOI) of every work cited by the steps that ran, from engine/clean/references.py.
-Sections (3)-(6) are written only when their key is in `result`, so a JSON of an older run still renders. Every
-number is read from `result`; nothing is recomputed here.
+Sections (3)-(6) are written only when their key is in `result`. Every number is read from `result`; nothing is
+recomputed here. The report expects a record as the engine writes it: most keys are read with .get(), but some
+(level.factor, level.inside_boundary_area_ac, the mean / sd / hi of a 3-sigma step, files.figures, among others) are
+read directly, so a hand-edited record, or one much older than its engine, may not render; clean the file again to
+make a new record.
 
 v2.4: the F8 line names the footprint (R['f8']['footprint']: the swept strip or the v2.3 chord rectangle, with
 R['f8']['y_offset']), the reference of the dose-response (R['f8']['reference_mode']: the local edge-matched controls of
@@ -33,7 +36,7 @@ or a measured yield drop); the flow-delay line names the axis of the scan (R['la
 or the v2.3 E-W-first rule) and where the delay was measured and applied (R['lag']['stage']: 'output', the default,
 moves the output geometry only; only 'before_f7', the option, says that F7 and F8 used the shifted positions and how
 many records went with F7, R['lag']['n_orphans']); the map caption says the strips are the swept strips. Every one of
-these keys is read with .get(), so a JSON written before v2.4 renders with the v2.3 wording.
+these v2.4 keys is read with .get(), so a record without them gets the v2.3 wording.
 """
 from __future__ import annotations
 
@@ -48,8 +51,8 @@ from reportlab.lib.enums import TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch, mm
-from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
-                                TableStyle)
+from reportlab.platypus import (CondPageBreak, Flowable, Image, KeepTogether, PageBreak, Paragraph,
+                                SimpleDocTemplate, Spacer, Table, TableStyle)
 
 from engine.clean import references as refs
 from engine.clean.sms3sigma import edge_rule_text as sms_edge_rule
@@ -75,6 +78,8 @@ MARGIN = 0.75 * inch
 TEXT_W = PAGE_W - 2 * MARGIN
 
 H1 = ParagraphStyle("H1", fontName="Helvetica-Bold", fontSize=16, leading=20, textColor=NAVY, spaceAfter=4)
+# a section heading is never left alone at the foot of a page: _keep_heads puts a conditional page break before it
+# (reportlab's keepWithNext would carry a whole long table over with the heading and leave a page nearly empty)
 H2 = ParagraphStyle("H2", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=NAVY, spaceBefore=10,
                     spaceAfter=5)
 BRANDP = ParagraphStyle("BRANDP", fontName="Helvetica-Bold", fontSize=10, leading=12, textColor=NAVY,
@@ -82,6 +87,37 @@ BRANDP = ParagraphStyle("BRANDP", fontName="Helvetica-Bold", fontSize=10, leadin
 BRANDS = ParagraphStyle("BRANDS", fontName="Helvetica", fontSize=8, leading=10, textColor=GREY, alignment=TA_RIGHT)
 BODY = ParagraphStyle("BODY", fontName="Helvetica", fontSize=10, leading=13.5, alignment=TA_LEFT, spaceAfter=5)
 SUB = ParagraphStyle("SUB", parent=BODY, textColor=GREY, fontSize=9.5)
+# the paragraph that introduces a table (its bold title or its legend): kept on the page of the table's first rows
+# (_keep_heads), as BODY / SUB otherwise
+BODYK = ParagraphStyle("BODYK", parent=BODY)
+SUBK = ParagraphStyle("SUBK", parent=SUB)
+HEAD_STYLES = ("H2", "BODYK", "SUBK")
+FOLLOW_MIN = 1.1 * 72          # the room a heading needs below it on its page: about the first rows of what follows
+HEAD_KEEP_MAX = 2.0 * 72       # of a long run of headings and intros, only its first 2 in must fit (a paragraph splits)
+
+
+def _keep_heads(story: list) -> list:
+    """The story with a conditional page break before every run of headings (H2) and table-introducing paragraphs
+    (BODYK, SUBK): the run goes to the next page when the page has no room for it and about the first rows of what
+    follows (FOLLOW_MIN); what follows still breaks across pages as usual (a long table is never carried whole), and
+    of a long intro only its first HEAD_KEEP_MAX must fit (the paragraph splits across the pages)."""
+    out, i = [], 0
+    while i < len(story):
+        f = story[i]
+        if isinstance(f, Paragraph) and getattr(f.style, "name", "") in HEAD_STYLES:
+            j, h = i, 0.0
+            while (j < len(story) and isinstance(story[j], Paragraph)
+                   and getattr(story[j].style, "name", "") in HEAD_STYLES):
+                _, ph = story[j].wrap(TEXT_W, PAGE_H)
+                h += ph + story[j].style.spaceBefore + story[j].style.spaceAfter
+                j += 1
+            out.append(CondPageBreak(min(h, HEAD_KEEP_MAX) + FOLLOW_MIN))
+            out.extend(story[i:j])
+            i = j
+        else:
+            out.append(f)
+            i += 1
+    return out
 BUL = ParagraphStyle("BUL", parent=BODY, leftIndent=14, bulletIndent=4, spaceAfter=3)
 WARN = ParagraphStyle("WARN", parent=BUL, textColor=AMBER)
 CAP = ParagraphStyle("CAP", fontName="Helvetica", fontSize=8.5, leading=11, textColor=GREY, spaceAfter=8)
@@ -94,22 +130,39 @@ CELLH = ParagraphStyle("CELLH", parent=CELL, fontName="Helvetica-Bold", textColo
 
 def _unicode_font() -> str:
     """Name of a registered TrueType font with the Latin Extended glyphs (Ř, ů, ã ...) that the base-14 Helvetica
-    lacks; the references are set in it. DejaVu Sans ships with matplotlib; Arial is the Windows fallback; Helvetica
-    when neither is found (accented names then print as squares)."""
+    lacks; the references are set in it, and every letter of the body Helvetica cannot print (_e). DejaVu Sans ships
+    with matplotlib (registered with its bold, oblique and bold oblique faces as one family, so a letter inside <b>
+    stays bold); Arial is the Windows fallback; Helvetica when neither is found (such letters then print as squares)."""
+    from reportlab.lib.fonts import addMapping
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     candidates = []
     try:
         import matplotlib
-        candidates.append(("DejaVuSans", os.path.join(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSans.ttf")))
+        d = os.path.join(matplotlib.get_data_path(), "fonts", "ttf")
+        candidates.append(("DejaVuSans", os.path.join(d, "DejaVuSans.ttf"),
+                           {"bold": os.path.join(d, "DejaVuSans-Bold.ttf"),
+                            "italic": os.path.join(d, "DejaVuSans-Oblique.ttf"),
+                            "boldItalic": os.path.join(d, "DejaVuSans-BoldOblique.ttf")}))
     except Exception:                                   # matplotlib absent: try the system font only
         pass
-    candidates.append(("ArialUnicode", os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", "arial.ttf")))
-    for name, path in candidates:
+    windir = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts")
+    candidates.append(("ArialUnicode", os.path.join(windir, "arial.ttf"),
+                       {"bold": os.path.join(windir, "arialbd.ttf"), "italic": os.path.join(windir, "ariali.ttf"),
+                        "boldItalic": os.path.join(windir, "arialbi.ttf")}))
+    for name, path, faces in candidates:
         if os.path.exists(path):
             try:
                 if name not in pdfmetrics.getRegisteredFontNames():
                     pdfmetrics.registerFont(TTFont(name, path))
+                    # the other faces of the family where they are there (else the regular face stands for them)
+                    for (bold, italic), key in (((1, 0), "bold"), ((0, 1), "italic"), ((1, 1), "boldItalic")):
+                        face = name
+                        if os.path.exists(faces[key]):
+                            face = f"{name}-{key}"
+                            pdfmetrics.registerFont(TTFont(face, faces[key]))
+                        addMapping(name, bold, italic, face)
+                    addMapping(name, 0, 0, name)
                 return name
             except Exception:
                 continue
@@ -121,8 +174,52 @@ REF = ParagraphStyle("REF", fontName=REF_FONT, fontSize=6.9 if REF_FONT != "Helv
                      leftIndent=10, firstLineIndent=-10, spaceAfter=0.8)
 
 
+def _helvetica_prints(ch: str) -> bool:
+    """True when the base-14 Helvetica of the body prints the character: the Windows-1252 letters of its encoding."""
+    try:
+        ch.encode("cp1252")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _glyph_safe(s: str) -> str:
+    """Markup text with every run of characters Helvetica cannot print (Ł, ř, ő, ≥, → ...) set in the Unicode font
+    (REF_FONT), so a name, a warning or a file name prints its own letters, never black squares. Plain Latin-1 /
+    Windows-1252 text is returned as it is (no markup added)."""
+    if REF_FONT == "Helvetica" or all(_helvetica_prints(c) for c in s):
+        return s
+    out, run = [], []
+    for c in s:
+        if _helvetica_prints(c):
+            if run:
+                out.append(f'<font name="{REF_FONT}">{"".join(run)}</font>')
+                run = []
+            out.append(c)
+        else:
+            run.append(c)
+    if run:
+        out.append(f'<font name="{REF_FONT}">{"".join(run)}</font>')
+    return "".join(out)
+
+
 def _e(v) -> str:
-    return escape(str(v))
+    """The value as escaped markup text for a Paragraph, its letters outside Helvetica's set in the Unicode font."""
+    return _glyph_safe(escape(str(v)))
+
+
+def _canvas_font(text: str, size: float = 8) -> tuple:
+    """(font name, size) to draw `text` directly on the canvas (the footer): Helvetica, or the Unicode font when the
+    text holds a letter Helvetica cannot print."""
+    return ((REF_FONT if REF_FONT != "Helvetica" and not all(_helvetica_prints(c) for c in str(text)) else "Helvetica"),
+            size)
+
+
+def _cap(s) -> str:
+    """A sentence of the engine (a note, a recommendation) that follows a full stop, with its first letter in
+    upper case ('the mapped dry yield ...' -> 'The mapped dry yield ...'); a column name or a number stays as it is."""
+    s = "" if s is None else str(s)
+    return s[:1].upper() + s[1:] if s[:1].islower() else s
 
 
 def _n(v, d=0) -> str:
@@ -436,11 +533,22 @@ def _harmonised_differs(L) -> bool:
 
 
 def _spct(x) -> str:
-    """A signed percentage ('+5.00 %', '-0.10 %') for the closure rows; '-' when missing."""
+    """A signed percentage ('+5.00 %', '-0.10 %') for the closure rows; '0.00 %' for a value that rounds to zero
+    (never '-0.00 %'); '-' when missing."""
     try:
-        return f"{float(x):+.2f} %"
+        x = float(x)
     except (TypeError, ValueError):
         return "-"
+    return "0.00 %" if round(x, 2) == 0 else f"{x:+.2f} %"
+
+
+def _vs_weight(gap) -> str:
+    """A signed gap to the grower's weight (%) said in words: '0.07 % below the weight compared', '1.20 % above the
+    weight compared', 'equal to the weight compared' (within 0.005 %)."""
+    g = float(gap)
+    if round(g, 2) == 0:
+        return "equal to the weight compared"
+    return f"{abs(g):.2f} % {'below' if g < 0 else 'above'} the weight compared"
 
 
 def _tw_source(L) -> str:
@@ -482,7 +590,7 @@ def _difm_column(R) -> tuple[str, str]:
         cf = ""
         if L.get("clean_file_level_vs_ticket_pct") is not None and L.get("clean_file_level_column") == col:
             cf = (f"; the clean file's {col} sums to {float(L['clean_file_level_sum_bu']):,.2f} bu, "
-                  f"{float(L['clean_file_level_vs_ticket_pct']):+.2f} % of the weight compared"
+                  f"{_vs_weight(L['clean_file_level_vs_ticket_pct'])}"
                   + (f" (the readings the cleaning removed carry {float(L['removed_share_of_leveled_pct']):.2f} % of "
                      "the leveled grain)" if L.get("removed_share_of_leveled_pct") is not None else ""))
         if gap is not None and abs(float(gap)) <= 0.05:
@@ -495,14 +603,13 @@ def _difm_column(R) -> tuple[str, str]:
             lo_why = ("the readings Import as SMS left out below its minimum, in the monitor total L is built on, "
                       "carry the rest")
             if abs(float(gap) - float(pp)) <= 0.05:
-                return col, (why + f"; {what}: over every processed reading it sums to {float(gap):+.2f} % of the "
-                             f"weight compared: {lo_why}" + cf)
-            return col, (why + f"; {what}: over every processed reading it sums to {float(gap):+.2f} % of the weight "
-                         f"compared ({L.get('integral_column')} x L {float(pp):+.2f} %: {lo_why}; the rest is the gap "
+                return col, (why + f"; {what}: over every processed reading it sums to {_vs_weight(gap)}: {lo_why}"
+                             + cf)
+            return col, (why + f"; {what}: over every processed reading it sums to {_vs_weight(gap)} "
+                         f"({L.get('integral_column')} x L: {_vs_weight(pp)}; {lo_why}; the rest is the gap "
                          f"between this column and the comparison column)" + cf)
-        return col, (why + f"; {what}: over every processed reading it sums to {float(gap):+.2f} % of the weight "
-                     f"compared, the gap between this column and the comparison column ({L.get('integral_column')})"
-                     + cf)
+        return col, (why + f"; {what}: over every processed reading it sums to {_vs_weight(gap)}, the gap between "
+                     f"this column and the comparison column ({L.get('integral_column')})" + cf)
     fa = ((R.get("machines") or {}).get("factor_applied") or {}).values()
     if str(col).startswith("Yld_Harm") and not any(f is not None and abs(float(f) - 1) > 1e-12 for f in fa):
         col = (R.get("columns") or {}).get("yield") or "Yld_Vol_Dr"
@@ -582,7 +689,7 @@ def _level_text(R) -> str | None:
     tick, mon = _ticket_bu(L), _monitor_bu(L)
     s = f"grower's weight <b>{_ticket_label(L)}</b> ({_e(L.get('ticket_basis', L.get('basis', 'wet')))} basis"
     if L.get("ticket_moisture_pct") is not None:
-        s += f", {float(L['ticket_moisture_pct']):g} % moisture"
+        s += f", {float(L['ticket_moisture_pct']):.2f} % moisture"
     s += ")"
     tick_as_given = L.get("ticket_bu", L.get("scale_ticket_bu"))
     own = bool(L.get("grower_bushels_applied") and L.get("ticket_bu_grower") and L.get("test_weight_grower"))
@@ -672,11 +779,26 @@ def _aoi_zone_text(R) -> str:
     if bm is None:
         return "outside the field"
     bm = float(bm)
-    if _is_sms(R):
-        tol = ((R.get("sms3sigma") or {}).get("clip") or {}).get("edge_tolerance_m")
-        if (bm == float(tol)) if tol is not None else (bm < 1):
-            return f"outside the field (S1 edge tolerance {100 * bm:g} cm)"
-    return f"outside the field + {bm:g} m buffer"
+    if _sms_clip_pre(R):
+        return f"outside the field (S1 edge tolerance {100 * bm:.2f} cm)"
+    return f"outside the field + {bm:.2f} m buffer"
+
+
+def _sms_clip_pre(R) -> bool:
+    """An SMS 3-sigma run whose field-of-interest pre-step IS the clip (S1): it cut at the S1 edge tolerance
+    (aoi.buffer_m equal to the record's sms3sigma.clip.edge_tolerance_m; for a record without it, a cut under 1 m).
+    False for an SMS run whose pre-step kept a wider processing buffer (the engine's own 50 m): S1 then clipped inside
+    the cascade and its readings are in the flagged file."""
+    if not _is_sms(R):
+        return False
+    bm = (R.get("aoi") or {}).get("buffer_m")
+    if bm is None:
+        return False
+    tol = ((R.get("sms3sigma") or {}).get("clip") or {}).get("edge_tolerance_m")
+    try:
+        return (float(bm) == float(tol)) if tol is not None else (float(bm) < 1)
+    except (TypeError, ValueError):
+        return False
 
 
 def _aoi_text(R) -> str | None:
@@ -698,12 +820,22 @@ def _aoi_text(R) -> str | None:
     return s + "."
 
 
+def _where_added(R, *cols) -> str:
+    """Where the columns the cleaning added are: 'in both outputs', or 'in the flagged file only' when the record's
+    list of the clean file's added columns (difm_ready_added_columns) lacks one of them (a plain run: no boundary, no
+    crop, no weight). A record without that list says 'in both outputs', as before."""
+    added = R.get("difm_ready_added_columns")
+    if added is None or all(c in added for c in cols):
+        return "in both outputs"
+    return "in the flagged file only"
+
+
 def _moisture_text(R) -> str | None:
     Mo = R.get("moisture")
     if not Mo:
         return None
     ms = Mo.get("standard_pct")
-    s = (f"standard moisture <b>{ms:g} %</b>" if isinstance(ms, (int, float)) else "standard moisture unknown")
+    s = (f"standard moisture <b>{ms:.2f} %</b>" if isinstance(ms, (int, float)) else "standard moisture unknown")
     if Mo.get("source"):
         s += f" ({_e(Mo['source'])})"
     sh = Mo.get("shrink")
@@ -717,7 +849,9 @@ def _moisture_text(R) -> str | None:
         s += (f"; {_pct(Mo['share_below_standard'])} of the readings ({_n(Mo.get('n_below_standard'))}) are below "
               "the standard")
     if R.get("dry_symmetric_column") or Mo.get("column"):
-        s += f". Column <b>{_e(R.get('dry_symmetric_column') or Mo.get('column'))}</b> holds the symmetric dry yield"
+        c = R.get("dry_symmetric_column") or Mo.get("column")
+        s += (f". Column <b>{_e(c)}</b> holds the symmetric dry yield"
+              + (" (in the flagged file only)" if _where_added(R, c) != "in both outputs" else ""))
     return s + "."
 
 
@@ -745,6 +879,12 @@ def _sessions_said(R, rec: str) -> str:
     if lead in str(rec) and col not in sym_cols:
         return str(rec).replace(lead, "the sessions diagnostic would recommend Yld_Dry_Sy (with Harv_Day as a block); "
                                       "the clean file maps " + col + ": ")
+    lvl_sym = {R.get("level_sym_column_for_difm"), R.get("level_symmetric_column_for_difm"), "Yld_Lvl_Sy"} - {None}
+    if lead in str(rec) and col in lvl_sym:
+        # the symmetric basis leveled to the grower's weight: the column to map is its leveled form, named once
+        return str(rec).replace(lead, "the sessions recommend the symmetric dry-matter basis Yld_Dry_Sy (with Harv_Day "
+                                      "as a block); leveled to the grower's weight, the clean file maps it as " + col
+                                      + ": ")
     return str(rec)
 
 
@@ -765,8 +905,13 @@ def _sessions_brief(R) -> str | None:
     if rec and _is_sms(R):
         rec = _sms_sessions_note(R, rec)
     if rec:
-        s += f". {_e(_sessions_said(R, rec))}"
+        s += f". {_e(_cap(_sessions_said(R, rec)))}"
     return s + "."
+
+
+def _dash(v):
+    """A setting's value as the settings table shows it: '-' for none (never Python's 'None')."""
+    return "-" if v is None else v
 
 
 def _settings_rows(S):
@@ -779,7 +924,7 @@ def _settings_rows(S):
     off = []
     for k, fid in enumerate(FILTER_ORDER):
         p = S["filters"][fid]
-        params = ", ".join(f"{a} = {v}" for a, v in p.items() if a != "on") or "-"
+        params = ", ".join(f"{a} = {_dash(v)}" for a, v in p.items() if a != "on") or "-"
         rows.append([f"{fid} {_e(FILTER_INFO[fid]['name'])}", "yes" if p["on"] else "no", _e(params)])
         if not p["on"]:
             off.append(k)
@@ -805,10 +950,10 @@ def _settings_rows(S):
     for k in ("scale_ticket", "pass_break", "aoi", "moisture", "machines"):
         v = S.get(k)
         if isinstance(v, dict) and k not in skip and not (k == "scale_ticket" and v.get("value") is None):
-            gen.append([k, _e(", ".join(f"{a} = {b}" for a, b in v.items()))])
+            gen.append([k, _e(", ".join(f"{a} = {_dash(b)}" for a, b in v.items()))])
     imp = S.get("sms_import")
     if isinstance(imp, dict):
-        gen.append(["sms_import", _e(", ".join(f"{a} = {b}" for a, b in (imp.get("resolved") or imp).items()
+        gen.append(["sms_import", _e(", ".join(f"{a} = {_dash(b)}" for a, b in (imp.get("resolved") or imp).items()
                                                if not isinstance(b, (dict, list))))])
     return rows, off, gen
 
@@ -816,13 +961,21 @@ def _settings_rows(S):
 SOURCES_IN_TABLE = 2        # short names per cascade row; the rest are in the References section and references.py
 
 
-def _sources_cell(c) -> str:
+def _sources_cell(c, R=None) -> str:
     """The works behind one cascade row: the first short names from references.py when the step is known (the house
-    convention always named, cut at its parenthesis), else the JSON's text."""
+    convention always named, cut at its parenthesis), else the JSON's text. An SMS 3-sigma step of a run with k other
+    than 3 names the run's k ('Filter Data on mean +/- 2.5 SD'), as its rule does."""
     fid = c.get("filter")
     if fid in refs.SOURCES:
         return _e(refs.cite(fid, notes=False, max_items=SOURCES_IN_TABLE, house="short"))
-    return _e(c.get("source", ""))
+    src = str(c.get("source", ""))
+    k = (((R or {}).get("sms3sigma") or {}).get("settings") or {}).get("k_sd") if R is not None and _is_sms(R) else None
+    try:
+        if k is not None and float(k) != 3.0:
+            src = src.replace("mean +/- 3 SD", f"mean +/- {float(k):g} SD")
+    except (TypeError, ValueError):
+        pass
+    return _e(src)
 
 
 def _is_sms(R) -> bool:
@@ -873,7 +1026,7 @@ def _sms_method_text(R) -> str:
     head = ", then ".join(seq[:2]) if len(seq) <= 2 else ", ".join(seq[:2]) + ", then " + ", then ".join(seq[2:])
     return (f"<b>SMS 3-sigma</b> (the Ag Leader SMS Advanced sequence of the house procedure): "
             + (head or "every step switched off") + f"; {ptxt}"
-            + (f" (another pass only while the SD fell by more than {P.get('sd_drop_pct', 25):g} %)" if pv else "")
+            + (f" (another pass only while the SD fell by more than {float(P.get('sd_drop_pct', 25)):.2f} %)" if pv else "")
             + f". Mean and SD per <b>{_e(G.get('mode', '?'))}</b> "
             f"({G.get('n_groups', '?')} group(s): {_e(G.get('rule', ''))}).")
 
@@ -911,13 +1064,13 @@ def _section_sms_limits(story, R, num):
     P = M.get("settings") or ((R.get("settings") or {}).get("sms3sigma") or {})
     dec, floor = P.get("round_decimals", 2), P.get("yield_floor", 0.0)
     rnd = f"rounded half up to {int(dec)} decimal(s)" if dec is not None else "at full precision"
-    flr = f"the dry-yield floor {float(floor):g}" if floor is not None else "no dry-yield floor"
+    flr = f"the dry-yield floor {float(floor):.2f} bu/ac" if floor is not None else "no dry-yield floor"
     story.append(Paragraph(f"{num}. SMS 3-sigma limits per group", H2))
     story.append(Paragraph(
         "The mean and SD of each attribute on the points still alive before the step (the plain point statistics of "
         f"SMS Edit Legend), the limits typed into Filter Data (mean &plusmn; {float(P.get('k_sd', 3)):g} SD, {rnd}; "
         f"{flr}) and what each removed. The dry yield is the yield scaled by Optimize Swath Widths. "
-        + _e((M.get("clip") or {}).get("note", "")) + ".", SUB))
+        + _e(_cap((M.get("clip") or {}).get("note", ""))) + ".", SUBK))
     rows = [["Group", "Step", "n before", "Mean", "SD", "Low", "High", "Removed", "SD after", "SD drop"]]
     neg = []                                   # dry-yield passes whose mean - k SD was negative (display only)
     for s_ in steps:
@@ -984,8 +1137,11 @@ def _on(v) -> str:
 def _sms_setting(k, v) -> tuple[str, str]:
     """(name, value) of one SMS 3-sigma setting (engine/clean/sms3sigma.py DEFAULTS) as the app and the rest of the
     report name it; a key not listed here keeps its own name, with spaces."""
-    def num(unit=""):
-        return "-" if v is None else f"{float(v):g}{unit}"
+    def num(unit="", d=None):
+        """The value with its unit; d decimals for a measure (bu/ac, %), as it is for a count (passes)."""
+        if v is None:
+            return "-"
+        return (f"{float(v):g}" if d is None else f"{float(v):.{d}f}") + unit
     order = {"auto": "automatic", "file": "the file's own row order", "chain": "file blocks re-chained"}
     group = {"auto": "automatic (one mean and SD per combine; one for the field with one combine)",
              "task": "each dataset / combine-day", "machine": "combine", "field": "field (all readings)"}
@@ -993,9 +1149,9 @@ def _sms_setting(k, v) -> tuple[str, str]:
              "combine)"}
     bias = {"warn": "warn", "auto": "automatic (move back before the swath step)", "off": "off"}
     names = {
-        "min_yield": lambda: ("S0 minimum dry yield", "no check" if not v else num(" bu/ac")),
+        "min_yield": lambda: ("S0 minimum dry yield", "no check" if not v else num(" bu/ac", 2)),
         "clip": lambda: ("S1 Clip To Field Boundary", _on(v)),
-        "clip_tolerance_m": lambda: ("S1 edge tolerance", "-" if v is None else f"{100 * float(v):g} cm"),
+        "clip_tolerance_m": lambda: ("S1 edge tolerance", "-" if v is None else f"{100 * float(v):.2f} cm"),
         "swath": lambda: ("S2 Optimize Swath Widths", _on(v)),
         "scale_per_area": lambda: ("S2 per-area values scaled to the new area", _on(v)),
         "swath_passes": lambda: ("Optimize Swath Widths passes", num()),
@@ -1011,10 +1167,10 @@ def _sms_setting(k, v) -> tuple[str, str]:
         "k_sd": lambda: ("Limits", "-" if v is None else f"mean ± {float(v):g} SD"),
         "group_by": lambda: ("Mean and SD per", group.get(str(v), str(v))),
         "max_yield_passes": lambda: ("Yield passes (max)", num()),
-        "sd_drop_pct": lambda: ("Another yield pass while the SD falls by more than", num(" %")),
+        "sd_drop_pct": lambda: ("Another yield pass while the SD falls by more than", num(" %", 2)),
         "round_decimals": lambda: ("Limits rounded",
                                    "at full precision" if v is None else f"half up to {int(v)} decimal(s)"),
-        "yield_floor": lambda: ("Dry-yield floor", "none" if v is None else num(" bu/ac")),
+        "yield_floor": lambda: ("Dry-yield floor", "none" if v is None else num(" bu/ac", 2)),
     }
     if k in names:
         try:
@@ -1034,9 +1190,14 @@ def _sms_settings_rows(S):
 
 
 # ------------------------------------------------------------------------------------------------- sections
-def _section_aoi(story, A, num, sms=False, clip=None):
+def _section_aoi(story, A, num, sms=False, clip=None, sms_pre=None):
+    """The field of interest. sms: an SMS 3-sigma run; sms_pre: its pre-step is the clip itself (it cut at the S1 edge
+    tolerance; None: taken as sms, the wording of a record before 0.4.8). An SMS run whose pre-step kept a wider
+    processing buffer (the engine's own 50 m) is said as it ran: the buffer first, then S1 inside the cascade, whose
+    readings are in the flagged file."""
     story.append(Paragraph(f"{num}. Field of interest", H2))
-    if sms:
+    sms_pre = sms if sms_pre is None else (sms and sms_pre)
+    if sms and sms_pre:
         tol = (clip or {}).get("tolerance_m")
         story.append(Paragraph(
             "The boundary file is the field SMS clips to (Clip To Field Boundary, S1): the readings whose logged point "
@@ -1044,14 +1205,24 @@ def _section_aoi(story, A, num, sms=False, clip=None):
             + (f" ({sms_edge_rule(tol)})" if tol is not None else "")
             + " and are not in the flagged file; the swath step, the 3-sigma statistics, the area and the averages use "
             "the readings inside only. When the file holds plots, Plot_Id (and Tgt_Rate) are added to the outputs. "
-            f"{_e(refs.cite('aoi', notes=False))}.", BODY))
+            f"{_e(refs.cite('aoi', notes=False))}.", BODYK))
+    elif sms:
+        tol = (clip or {}).get("tolerance_m")
+        story.append(Paragraph(
+            f"The boundary file is the field SMS clips to (Clip To Field Boundary, S1). Here the readings beyond the "
+            f"field plus a {_n(A.get('buffer_m'), 2)} m processing buffer were set aside first, before the import "
+            "check; the clip itself (S1"
+            + (f", {sms_edge_rule(tol)}" if tol is not None else "")
+            + ") ran inside the cleaning steps, so the readings it removed are in the flagged file (Rem_By S1) and "
+            "counted in the steps table. When the file holds plots, Plot_Id (and Tgt_Rate) are added to the outputs. "
+            f"{_e(refs.cite('aoi', notes=False))}.", BODYK))
     else:
         story.append(Paragraph(
             "The plan or boundary file defines the field of interest. Records outside it plus the processing buffer "
             "are dropped before the cascade (the headland context is kept for the pass structure, the overlap raster, "
             "the lag scan and F7); when the output is clipped, the clean file keeps only kept points inside the field "
             "itself. When the file holds plots, Plot_Id (and Tgt_Rate) are added to both outputs and the F8 "
-            f"dose-response uses the in-plot records only. {_e(refs.cite('aoi', notes=False))}.", BODY))
+            f"dose-response uses the in-plot records only. {_e(refs.cite('aoi', notes=False))}.", BODYK))
     rates = A.get("rates") or []
     rows = [["Item", "Value"],
             ["File", _e(A.get("file", "-"))],
@@ -1059,12 +1230,12 @@ def _section_aoi(story, A, num, sms=False, clip=None):
             ["Polygons", f"{_n(A.get('n_polygons'))} ({_n(A.get('n_plots'))} plots, "
                          f"{_n(A.get('headland_polygons'))} headland / border)"],
             ["Area (0 m)", f"{_n(A.get('area_ac'), 2)} ac"]]
-    if sms:
-        rows += [["Clip tolerance", f"{100 * float(A.get('buffer_m') or 0):g} cm"],
+    if sms and sms_pre:
+        rows += [["Clip tolerance", f"{100 * float(A.get('buffer_m') or 0):.2f} cm"],
                  ["Records inside the boundary (processed)", _n(A.get("n_in"))],
                  ["Records outside (clipped, S1)", _n(A.get("n_outside_buffer"))]]
     else:
-        rows += [["Processing buffer", f"{_n(A.get('buffer_m'))} m"],
+        rows += [["Processing buffer", f"{_n(A.get('buffer_m'), 2)} m"],
                  ["Records inside field + buffer (processed)", _n(A.get("n_in"))],
                  ["Records outside the buffer (dropped before the cascade)", _n(A.get("n_outside_buffer"))]]
     rows += [
@@ -1098,14 +1269,18 @@ def _section_sessions(story, R, num):
     Mo = R.get("moisture") or {}
     ms = Mo.get("standard_pct")
     story.append(Paragraph(f"{num}. Harvest sessions", H2))
+    sym_col = R.get("dry_symmetric_column") or Mo.get("column")
+    sym_txt = (f"column {_e(sym_col)}" + (", in the flagged file only" if _where_added(R, sym_col) != "in both outputs"
+                                          else "") if sym_col else
+               "not computed here: no standard moisture, wet yield or moisture column")
     story.append(Paragraph(
-        "A session is one machine on one calendar day (columns Session and Harv_Day in both outputs)"
+        f"A session is one machine on one calendar day (columns Session and Harv_Day {_where_added(R, 'Session', 'Harv_Day')})"
         + (f"; here: {_e(Se['basis'])}" if Se.get("basis") else "")
         + ". Grain moisture and the sensor's response change between days, so the sessions are compared, never "
         "corrected: the table gives each session's readings, kept points, area, wet bushels, moisture and the mean "
-        "yield on the three bases (wet; dry as mapped by the monitor; dry on the symmetric dry-matter basis, column "
-        "Yld_Dry_Sy)" + (f", with the standard moisture at {ms:g} %" if isinstance(ms, (int, float)) else "")
-        + f". {_e(refs.cite('sessions', notes=False))}.", BODY))
+        "yield on the three bases (wet; dry as mapped by the monitor; dry on the symmetric dry-matter basis, "
+        + sym_txt + ")" + (f", with the standard moisture at {ms:.2f} %" if isinstance(ms, (int, float)) else "")
+        + f". {_e(refs.cite('sessions', notes=False))}.", BODYK))
     if T:
         rows = [["Session", "Dataset(s)", "Start - end", "Readings", "Kept", "Area ac", "Wet bu", "Moist. % (sd)",
                  "Below std", "Wet", "Dry map", "Dry sym"]]
@@ -1118,9 +1293,9 @@ def _section_sessions(story, R, num):
             se = (f"{_e(_clock(r['start']))} - {_e(_clock(r['end']))}" if r.get("start") and r.get("end")
                   else "-")
             rows.append([_session_label(r), _e(ds), se, _n(r.get("n_readings")), _n(r.get("n_kept")),
-                         _n(r.get("area_ac"), 2), _n(r.get("wet_bu")),
+                         _n(r.get("area_ac"), 2), _n(r.get("wet_bu"), 2),
                          f"{_n(r.get('mean_moisture'), 2)} ({_n(r.get('sd_moisture'), 2)})",
-                         _pct(r.get("share_below_standard_kept", r.get("share_below_standard")), 0),
+                         _pct(r.get("share_below_standard_kept", r.get("share_below_standard")), 2),
                          _n(r.get("mean_wet_yield"), 2),
                          _n(r.get("mean_dry_yield"), 2), _n(r.get("mean_dry_sym"), 2)])
         w = [1.1, 0.85, 0.72, 0.7, 0.55, 0.45, 0.5, 0.68, 0.52, 0.42, 0.45, 0.45]
@@ -1152,7 +1327,7 @@ def _section_sessions(story, R, num):
         story.append(Paragraph("Discontinuity between consecutive sessions of the same machine (paired 30 m cells "
                                "between adjacent passes of the two sessions, same plot / rate when a plan exists; "
                                "yield ratio = second / first, geometric mean with a block-bootstrap CI over pass "
-                               "pairs; diagnostic, never corrected):", BODY))
+                               "pairs; diagnostic, never corrected):", BODYK))
         rows = [["Machine", "Session 1", "Session 2", "Cells", "Pass pairs", "Yield ratio 2/1", "95 % CI",
                  "Moist. 2 - 1 (pts)", "Status"]]
         for o in Off:
@@ -1173,13 +1348,14 @@ def _section_sessions(story, R, num):
     if rec and _is_sms(R):
         rec = _sms_sessions_note(R, rec)
     if rec:
-        story.append(Paragraph(f"<b>Recommendation.</b> {_e(rec)}", BODY))
+        story.append(Paragraph(f"<b>Recommendation.</b> {_e(_cap(_sessions_said(R, rec)))}", BODY))
     fig = _g(R, "files", "figures", "sessions") or os.path.join(_g(R, "files", "dir", default=""),
                                                                  "fig_clean_sessions.png")
     if fig and os.path.exists(fig):
         story.append(KeepTogether([_image(fig, TEXT_W, 2.3 * inch),
-                                   Paragraph("Moisture and dry yield against time, coloured by session; the line is "
-                                             "the standard moisture.", CAP)]))
+                                   Paragraph("Moisture and dry yield against time, coloured by session"
+                                             + ("; the line is the standard moisture." if isinstance(ms, (int, float))
+                                                else "."), CAP)]))
 
 
 def _section_machines(story, R, num):
@@ -1188,14 +1364,20 @@ def _section_machines(story, R, num):
     story.append(Paragraph(
         f"{len(M.get('n_points') or {})} machines by the {_e(M.get('basis') or ('column ' + str(M.get('column'))))}"
         + (f"; reference <b>{_e(M['reference'])}</b>" if M.get("reference") else "")
-        + f". {_e(M.get('method') or M.get('rule') or '')} {_e(refs.cite('machines', notes=False))}.", BODY))
+        + f". {_e(M.get('method') or M.get('rule') or '')} {_e(refs.cite('machines', notes=False))}.", BODYK))
     means = M.get("means") or {}
+    # an SMS 3-sigma run: the area and the field mean after Optimize Swath Widths, as the Sessions table gives them
+    # (a record without them: the swept area as logged, and the caption says so)
+    opt = _is_sms(R) and bool(means) and all((means.get(m) or {}).get("area_opt_ac") is not None
+                                             for m in (M.get("n_points") or {}))
     rows = [["Machine", "Points", "Kept", "Area ac", "Wet bu", "Field mean", "Moist. %", "Map mean", "Factor",
              "Decision"]]
     for m in sorted(M.get("n_points") or {}):
         mm = means.get(m) or {}
-        rows.append([_e(m), _n(_g(M, "n_points", m)), _n(_g(M, "n_kept", m)), _n(mm.get("area_ac"), 2),
-                     _n(mm.get("wet_bu")), _n(mm.get("mass_per_area_mean"), 2), _n(mm.get("moisture_mean"), 2),
+        rows.append([_e(m), _n(_g(M, "n_points", m)), _n(_g(M, "n_kept", m)),
+                     _n(mm.get("area_opt_ac" if opt else "area_ac"), 2),
+                     _n(mm.get("wet_opt_bu" if opt else "wet_bu"), 2),
+                     _n(mm.get("mass_per_area_opt" if opt else "mass_per_area_mean"), 2), _n(mm.get("moisture_mean"), 2),
                      _n(mm.get("cleaned_map_mean"), 2), _n(_g(M, "factor_applied", m, default=1.0), 4),
                      _e(_g(M, "decision", m, default=""))])
     w = [0.85, 0.55, 0.55, 0.55, 0.6, 0.7, 0.6, 0.7, 0.55, 1.6]
@@ -1203,18 +1385,20 @@ def _section_machines(story, R, num):
     t = _table(rows, [x * inch * scale for x in w], small=True)
     t.setStyle(TableStyle([("ALIGN", (1, 0), (8, -1), "RIGHT")]))
     story.append(t)
-    story.append(Paragraph("Field mean = mass per area over all processed readings of the machine; map mean = mean "
-                           "of its kept points (bu/ac).", CAP))
+    area_txt = ("the area after Optimize Swath Widths, as in the Sessions table" if opt else
+                "the swept area as logged, before Optimize Swath Widths" if _is_sms(R) else "the swept area")
+    story.append(Paragraph("Area = " + area_txt + "; field mean = wet mass per area over all processed readings of "
+                           "the machine on that area; map mean = mean of its kept points (bu/ac).", CAP))
     lay = M.get("layout") or []
     if lay:
         story.append(Paragraph("<b>How the combines shared the field</b> (adjacency = the share of each combine's passes "
                                "with &ge; 10 kept points within 1.5 header widths of the other combine, mean of the "
                                "two; &ge; 50 % interleaved passes, 10-50 % mixed, &lt; 10 % blocks; mixing = the share "
-                               "of the 100 m squares both cut):", BODY))
+                               "of the 100 m squares both cut):", BODYK))
         rows = [["Machine a", "Machine b", "Adjacency %", "Mixing %", "Harvest layout"]]
         for r in lay:
-            rows.append([_e(r.get("a")), _e(r.get("b")), _n(100 * float(r.get("adjacency") or 0), 0),
-                         _n(100 * float(r.get("mixing") or 0), 0), _e(LAYOUT_TEXT.get(r.get("layout"), r.get("layout")))])
+            rows.append([_e(r.get("a")), _e(r.get("b")), _n(100 * float(r.get("adjacency") or 0), 2),
+                         _n(100 * float(r.get("mixing") or 0), 2), _e(LAYOUT_TEXT.get(r.get("layout"), r.get("layout")))])
         w = [1.5, 1.5, 0.8, 0.7, 1.3]
         scale = TEXT_W / (sum(w) * inch)
         t = _table(rows, [x * inch * scale for x in w], small=True)
@@ -1228,7 +1412,7 @@ def _section_machines(story, R, num):
                                f"{_e(M.get('after') or 'the cleaning')}). Light = how far the method can be trusted "
                                "for the harvest layout (pseudo-combine tests: green reliable, yellow with care, red not "
                                "reliable); result = what the gates say for that method; used = the method of the "
-                               "factor applied:", BODY))
+                               "factor applied:", BODYK))
         rows = [["Machine", "Method", "Light", "Factor", "95 % CI", "Based on", "Result", "Used"]]
         bg = []
         # the grower's weight's verdict on a factor above the max (machines.ticket_closure writes it into the tests)
@@ -1263,7 +1447,7 @@ def _section_machines(story, R, num):
     if len(pairs) > 1:
         story.append(Paragraph("Pairs of machines that harvested side by side (30 m cells with &ge; 5 kept points of "
                                "both; ratio a / b = exp(mean log(a / b)); a pair is used when it has enough cells and "
-                               "pass pairs at 30 m and 50 m):", BODY))
+                               "pass pairs at 30 m and 50 m):", BODYK))
         rows = [["Machine a", "Machine b", "Cells", "Pass pairs", "a / b", "95 % CI", "Used"]]
         for p_ in pairs:
             ci = (f"{_n(p_.get('ci_lo'), 4)} - {_n(p_.get('ci_hi'), 4)}" if p_.get("ci_lo") is not None else "-")
@@ -1282,7 +1466,7 @@ def _section_machines(story, R, num):
                                " (factor = what multiplies the machine to read like the reference; CI by block "
                                "bootstrap over pass pairs; half 1 / half 2 = the factor in each half of the machine's "
                                "contact cells, which must agree; whole field = map mean ratio, a diagnostic never "
-                               "applied):", BODY))
+                               "applied):", BODYK))
         wf = M.get("whole_field_ratio") or {}
         rows = [["Machine", "Method", "Units", "Pass pairs", "Factor", "95 % CI", "Half 1", "Half 2", "Whole field"]]
         for t_ in tests:
@@ -1295,7 +1479,8 @@ def _section_machines(story, R, num):
                          _n(t_.get("n_pass_pairs")), _n(t_.get("factor"), 4), ci, _n(sp.get("factor_half_1"), 4),
                          _n(sp.get("factor_half_2"), 4),
                          _n(wf.get(t_.get("machine")), 4) if t_.get("primary", t_.get("cell_m") == 30) else ""])
-        w = [1.0, 0.45, 0.5, 0.6, 0.6, 1.15, 0.6, 0.6, 0.7]
+        # 'Method' wide enough for its bold header on one line (at 0.45 it broke as 'Metho / d')
+        w = [0.9, 0.62, 0.5, 0.6, 0.6, 1.05, 0.6, 0.6, 0.7]
         scale = TEXT_W / (sum(w) * inch)
         t = _table(rows, [x * inch * scale for x in w], small=True)
         t.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "RIGHT")]))
@@ -1303,7 +1488,8 @@ def _section_machines(story, R, num):
     P = M.get("per_machine_totals")
     if P:
         story.append(Paragraph("Per-machine totals (cart or scale weights per combine): L_m = ticket_m / integral_m on "
-                               "the wet basis; Yld_Level = yield x L_m and Yld_Harm = yield x L_m / L_reference.", BODY))
+                               "the wet basis; Yld_Level = yield x L_m (leveled to each combine's own weight) and "
+                               "Yld_Harm = yield x L_m / L_reference.", BODYK))
         rows = [["Machine", "Ticket bu", "Integral bu", "L_m", "L_m / L_ref"]]
         for m in sorted(P):
             pm = P[m] if isinstance(P[m], dict) else {"ticket_bu": P[m]}
@@ -1325,12 +1511,57 @@ def _section_machines(story, R, num):
     _section_seams(story, R)
 
 
-def _fig_block(story, R, key, title, caption, max_h):
-    """A figure of the run with its bold title and caption, kept together on one page; nothing when not written."""
+def _fig_block(story, R, key, title, caption, max_h, min_h=None):
+    """A figure of the run with its bold title and caption, kept together on one page; nothing when not written.
+    min_h: the picture may shrink down to it to fit the room left on the page (_ShrinkFigure)."""
     p = _g(R, "files", "figures", key)
     if not p or not os.path.exists(p):
         return
+    if min_h:
+        story.append(_ShrinkFigure(p, title, caption, TEXT_W, max_h, min_h))
+        return
     story.append(KeepTogether([Paragraph(title, BODY), _image(p, TEXT_W, max_h), Paragraph(caption, CAP)]))
+
+
+class _ShrinkFigure(Flowable):
+    """A figure with its bold title and caption, kept on one page, whose picture shrinks to the room left on the page
+    (down to min_h) before the block moves to the next page: the final map no longer leaves most of a page empty
+    when it does not fit at its full height."""
+
+    def __init__(self, path, title, caption, max_w, max_h, min_h):
+        Flowable.__init__(self)
+        from reportlab.lib.utils import ImageReader
+        self.path, self.max_w, self.max_h, self.min_h = path, max_w, max_h, min_h
+        self.iw, self.ih = ImageReader(path).getSize()
+        self.title, self.caption = Paragraph(title, BODY), Paragraph(caption, CAP)
+        self.gap = BODY.spaceAfter
+
+    def _fit(self, h):
+        s = min(self.max_w / self.iw, h / self.ih)
+        return self.iw * s, self.ih * s
+
+    def wrap(self, aW, aH):
+        _, self.th = self.title.wrap(aW, aH)
+        _, self.ch = self.caption.wrap(aW, aH)
+        room = aH - self.th - self.ch - 2 * self.gap
+        full = self._fit(self.max_h)
+        self.pw, self.ph = (full if room >= full[1] else self._fit(room) if room >= self.min_h else full)
+        self.width, self.height = aW, self.th + self.gap + self.ph + self.gap + self.ch
+        return self.width, self.height
+
+    def split(self, aW, aH):
+        return []                                        # never split: the block goes to the next page whole
+
+    def getSpaceAfter(self):
+        return CAP.spaceAfter
+
+    def draw(self):
+        y = self.height - self.th
+        self.title.drawOn(self.canv, 0, y)
+        y -= self.gap + self.ph
+        self.canv.drawImage(self.path, (self.width - self.pw) / 2, y, self.pw, self.ph)
+        y -= self.gap + self.ch
+        self.caption.drawOn(self.canv, 0, y)
 
 
 def _final_map(story, R):
@@ -1342,7 +1573,7 @@ def _final_map(story, R):
                f"mean {_n(fm.get('mean'), 2)}, median {_n(fm.get('median'), 2)}, SD {_n(fm.get('sd'), 2)} bu/ac "
                "(population SD, as SMS's Edit Legend), CV "
                f"{_n(fm.get('cv_pct'), 2)} %. {applied}. Colours centred on the field mean (yellow): red below, green "
-               "above; nothing is interpolated or smoothed.", 4.9 * inch)
+               "above; nothing is interpolated or smoothed.", 4.9 * inch, min_h=3.0 * inch)
 
 
 def _section_seams(story, R):
@@ -1354,14 +1585,14 @@ def _section_seams(story, R):
                "was applied, Yld_Harm = the reading x the factor of its combine, on one colour scale.", 4.6 * inch)
     if not S:
         return
-    story.append(Paragraph("<b>Seams between neighbouring passes</b>: " + _e(S.get("rule") or "") + ".", BODY))
+    story.append(Paragraph("<b>Seams between neighbouring passes</b>: " + _e(S.get("rule") or "") + ".", BODYK))
     sc, db, da = S["same_combine"], S["different_combines"]["before"], S["different_combines"]["after"]
     moved = S["different_combines"].get("factor_moved_them")
     rows = [["Neighbouring passes", "Stretches", "Pass pairs", "Median difference %", "Stretches > 10 %"]]
     for lab, st in (("same combine", sc), ("different combines" + (", before the factor" if moved else ""), db)) + (
             (("different combines, after the factor", da),) if moved else ()):
         rows.append([_e(lab), _n(st.get("stretches")), _n(st.get("pass_pairs")), _n(st.get("median_pct"), 2),
-                     (_n(st.get("share_above_10_pct"), 0) + " %") if st.get("share_above_10_pct") is not None
+                     (_n(st.get("share_above_10_pct"), 2) + " %") if st.get("share_above_10_pct") is not None
                      else "-"])
     w = [2.3, 0.9, 0.9, 1.4, 1.3]
     scale = TEXT_W / (sum(w) * inch)
@@ -1371,7 +1602,7 @@ def _section_seams(story, R):
     pr = S.get("pairs") or []
     if pr:
         story.append(Paragraph("Per pair of combines (a over b = the median signed difference at their seams: the part "
-                               "a calibration difference would make the same on every seam):", BODY))
+                               "a calibration difference would make the same on every seam):", BODYK))
         rows = [["Combine a", "Combine b", "Stretches", "Pass pairs", "Median diff. %", "a over b %"]]
         for p_ in pr:
             md = _n(p_.get("median_pct_before"), 2) + ((" &rarr; " + _n(p_.get("median_pct_after"), 2)) if moved else "")
@@ -1422,12 +1653,12 @@ def _section_level(story, R, num):
         + "L does not change the "
         "pattern or the ranking of the treatments, only the level the economics sit at. Do not trust L when the "
         "weight covers several fields, includes dockage, or is on another moisture basis than the comparison. "
-        f"{_e(refs.cite('level', notes=False))}.", BODY))
+        f"{_e(refs.cite('level', notes=False))}.", BODYK))
     rows = [["Item", "Value"]]
     basis = L.get("ticket_basis", L.get("basis", "wet"))
     rows.append(["Grower's yield per acre" if L.get("ticket_unit") == "bu/ac" else "Grower's weight (scale ticket)",
                  f"<b>{_ticket_label(L)}</b>, {_e(basis)} basis"
-                 + (f", {float(L['ticket_moisture_pct']):g} % moisture on the ticket" if L.get("ticket_moisture_pct") is not None
+                 + (f", {float(L['ticket_moisture_pct']):.2f} % moisture on the ticket" if L.get("ticket_moisture_pct") is not None
                     else "") + (f". {_e(L['ticket_note'])}" if L.get("ticket_note") else "")])
     if L.get("ticket_unit") == "bu/ac":
         own = bool(L.get("grower_bushels_applied") and L.get("ticket_bu_grower") and L.get("test_weight_grower"))
@@ -1482,18 +1713,27 @@ def _section_level(story, R, num):
         ff = L.get("factor_harmonised", L.get("factor"))
     lv = f"<b>{float(ff):.4f}</b>" if ff is not None else "-"
     mon_f = L.get("export_total_harmonised_bu") if (harm_differs and not L.get("per_machine")) else None
+    cl_ = L.get("closure") or {}
+
+    def _scale_vs(key, monitor):
+        """'the scale is x % from the monitor': the record's own figure (closure[key]), measured from the monitor (the
+        Closure row below gives the same pair seen from the scale); a record without it: from the two totals shown."""
+        v = cl_.get(key)
+        if v is None:
+            v = 100 * (float(tick) / float(monitor) - 1)
+        return f"the scale is {_spct(v)} from the monitor"
     if mon_f and tick:
         # the L in the file goes with the monitor total after the combine factor, not with the one before it
-        lv += (f" (monitor {_n(mon_f, 2)} bu with the combine factor vs scale {_n(tick, 2)} bu, "
-               f"{100 * (float(tick) / float(mon_f) - 1):+.2f} %")
+        lv += (f" (monitor {_n(mon_f, 2)} bu with the combine factor vs scale {_n(tick, 2)} bu: "
+               f"{_scale_vs('scale_vs_harmonised_pct', mon_f)}")
         if L.get("ticket_bu_at_standard") is not None and L.get("ticket_bu") is not None:
-            lv += (f"; the ticket's {_n(L['ticket_bu'], 2)} bu at {float(L['ticket_moisture_pct']):g} % = "
+            lv += (f"; the ticket's {_n(L['ticket_bu'], 2)} bu at {float(L['ticket_moisture_pct']):.2f} % = "
                    f"{_n(tick, 2)} bu at the standard moisture")
         lv += ")"
     elif mon and tick:
-        lv += f" (monitor {_n(mon, 2)} bu vs scale {_n(tick, 2)} bu, {100 * (float(tick) / float(mon) - 1):+.2f} %"
+        lv += f" (monitor {_n(mon, 2)} bu vs scale {_n(tick, 2)} bu: {_scale_vs('scale_vs_monitor_pct', mon)}"
         if L.get("ticket_bu_at_standard") is not None and L.get("ticket_bu") is not None:
-            lv += (f"; the ticket's {_n(L['ticket_bu'], 2)} bu at {float(L['ticket_moisture_pct']):g} % = "
+            lv += (f"; the ticket's {_n(L['ticket_bu'], 2)} bu at {float(L['ticket_moisture_pct']):.2f} % = "
                    f"{_n(tick, 2)} bu at the standard moisture")
         lv += ")"
     if harm_differs and L.get("factor") is not None and ff is not None and abs(float(ff) - float(L["factor"])) > 1e-9:
@@ -1535,8 +1775,8 @@ def _section_level(story, R, num):
     rows.append(["Yield column to map", f"<b>{_e(col)}</b>" + (f": {_e(why)}" if why else "")])
     if L.get("set_aside_integral_bu"):
         rows.append(["Records set aside by the field of interest",
-                     f"{_n(L['set_aside_integral_bu'])} bu over {_n(L.get('set_aside_area_ac'), 2)} ac not in the "
-                     f"denominator; whole file {_n(L.get('file_integral_bu'))} bu, L would be {_n(L.get('factor_whole_file'), 4)}"])
+                     f"{_n(L['set_aside_integral_bu'], 2)} bu over {_n(L.get('set_aside_area_ac'), 2)} ac not in the "
+                     f"denominator; whole file {_n(L.get('file_integral_bu'), 2)} bu, L would be {_n(L.get('factor_whole_file'), 4)}"])
     story.append(_table(rows, [2.0 * inch, TEXT_W - 2.0 * inch], header=True, bold_first=True))
 
 
@@ -1575,6 +1815,38 @@ def _section_references(story, R, num):
 
 
 # ------------------------------------------------------------------------------------------------- report
+def _dates_text(R) -> str:
+    """The day of the cleaning (R['cleaned_on']) and, when the PDF is made another day (a report made again after a
+    small-area change), that day too; a record without the cleaning's day: the day the PDF was made, as before."""
+    today = datetime.date.today().isoformat()
+    on = R.get("cleaned_on")
+    if not on:
+        return today
+    return f"cleaned {_e(on)}" + ("" if str(on) == today else f"; report made {today}")
+
+
+def report_and_record(make, R: dict, F: dict, json_default=None) -> None:
+    """The last step of a cleaning (engine/clean/yield_clean.run, engine/clean/applied3s.run): the report PDF
+    (make(R, F['report_pdf'])), then the cleaning record (F['json']), whatever happened to the report. The clean,
+    flagged and DIFM files are already written, so the record must be the new run's too: a PDF that cannot be written
+    (held open by a viewer without sharing, a read-only folder) leaves a warning in R['warnings'] and
+    F['report_error'] and the run goes on; any other failure of the report still stops the run, after the record is
+    written. R['cleaned_on'] is the day of the cleaning (the report prints it beside the day the PDF was made)."""
+    R.setdefault("cleaned_on", datetime.date.today().isoformat())
+    try:
+        make(R, F["report_pdf"])
+    except OSError as e:
+        F["report_error"] = f"{type(e).__name__}: {e}"
+        R.setdefault("warnings", []).append(
+            f"the report {os.path.basename(str(F['report_pdf']))} could not be written ({type(e).__name__}: {e}): the "
+            "clean, flagged and DIFM files and the cleaning record are this run's; a report already on disk under "
+            "that name is of an earlier run. Close it where it is open and make the report again from the record "
+            "(python -m engine.report.clean_report <record .json> <report .pdf>)")
+    finally:
+        with open(F["json"], "w", encoding="utf-8") as f:
+            json.dump(R, f, indent=1, default=json_default)
+
+
 def make_report(result: dict, path: str) -> str:
     """Write the cleaning report of `result` to `path` (PDF) and return the absolute path."""
     R = result
@@ -1588,7 +1860,7 @@ def make_report(result: dict, path: str) -> str:
     story.append(Paragraph("Yield map cleaning report" + (" &middot; SMS 3-sigma method" if _is_sms(R) else "")
                            + (" &middot; " + yield_clean.manual_mod.title_label(R) if R.get("manual_edits") else ""), H1))
     story.append(Paragraph(f"{_e(os.path.basename(inp))} &nbsp;&middot;&nbsp; tag {_e(R.get('tag', ''))} "
-                           f"&nbsp;&middot;&nbsp; {datetime.date.today().isoformat()}", SUB))
+                           f"&nbsp;&middot;&nbsp; {_dates_text(R)}", SUB))
     story.append(Spacer(1, 6))
 
     # ---- 1. summary
@@ -1712,27 +1984,27 @@ def make_report(result: dict, path: str) -> str:
         names = [("S5a/S5b... the dry-yield passes" if f == "S5" else
                   f"{f} {short.get(f) or next((c.get('attribute') for c in R['cascade'] if c.get('filter') == f), '')}")
                  for f in codes]
-        pre_clip = any(str(p.get("step", "")).upper() == "AOI" for p in (R.get("pre_steps") or []))
+        pre_clip = _sms_clip_pre(R) and any(str(p.get("step", "")).upper() == "AOI" for p in (R.get("pre_steps") or []))
         story.append(Paragraph("The SMS steps run in this order on the points still alive; each point is removed by the "
                                "first step it fails (column Rem_By of the flagged file: " + ", ".join(names) + ")."
                                + (" The clip ran first, before the import check: the readings outside the boundary "
                                   "are not in the flagged file." if pre_clip else "")
                                + " Greyed rows were switched off. The limits of every group are in the limits "
-                               "section.", BODY))
+                               "section.", BODYK))
     else:
         story.append(Paragraph("2. Cleaning cascade", H2))
         story.append(Paragraph("Filters run in this order on the points still alive; each point is removed by the first "
                                "filter it fails (column Rem_By of the flagged file). Greyed rows were switched off. "
                                "\"Sources\" names the first works that support each rule and the house convention when a "
                                "number is one; every work cited is in the References section, and what each gives in "
-                               "engine/clean/references.py.", BODY))
+                               "engine/clean/references.py.", BODYK))
     rows = [["Step", "Rule (thresholds used)", "Sources", "Removed", "Remaining"]]
     off = []
     pre = R.get("pre_steps") or []
     n_file = R.get("n_in_file", R.get("n_read"))
     if n_file == R["n_in"] and not pre:
         n_file = None
-    sms_pre = _is_sms(R) and any(str(p.get("step", "")).upper() == "AOI" for p in pre)
+    sms_pre = _sms_clip_pre(R) and any(str(p.get("step", "")).upper() == "AOI" for p in pre)
     for p in pre:
         remaining = _n(n_file - p.get("removed", 0)) if isinstance(n_file, (int, float)) else "-"
         is_aoi = str(p.get("step", "")).upper() == "AOI"
@@ -1746,7 +2018,7 @@ def make_report(result: dict, path: str) -> str:
         if sms_pre and c.get("filter") == "S1" and not c.get("removed"):
             continue                               # the clip is the pre-step row above (the app shows it so)
         crit = lshow.criterion_shown(R, c) if _is_sms(R) else c["criterion"]   # a negative 3-sigma lower limit
-        rows.append([f"{_e(c['filter'])} {_e(c.get('name', ''))}", _e(crit), _sources_cell(c),
+        rows.append([f"{_e(c['filter'])} {_e(c.get('name', ''))}", _e(crit), _sources_cell(c, R),
                      _n(c["removed"]), _n(c["remaining"])])
         if not c.get("on", True):
             off.append(len(rows) - 2)
@@ -1765,7 +2037,7 @@ def make_report(result: dict, path: str) -> str:
         _section_sms_limits(story, R, num)
         num += 1
     if R.get("aoi"):
-        _section_aoi(story, R["aoi"], num, sms=_is_sms(R),
+        _section_aoi(story, R["aoi"], num, sms=_is_sms(R), sms_pre=_sms_clip_pre(R),
                      clip={"tolerance_m": ((R.get("sms3sigma") or {}).get("settings") or {}).get("clip_tolerance_m")})
         num += 1
     if R.get("sessions"):
@@ -1805,7 +2077,7 @@ def make_report(result: dict, path: str) -> str:
         num += 1
         story.append(Paragraph("Left: the filter parameters (the rule each one applies, with these values, is in the "
                                "cascade table). Right: the column of the input used for each key. Below: the general "
-                               "settings of the run.", SUB))
+                               "settings of the run.", SUBK))
         side = []
         if S:
             frows, foff, gen = _settings_rows(S)
@@ -1865,8 +2137,12 @@ def make_report(result: dict, path: str) -> str:
                      "cascade": "Points removed by each SMS step."})
     head = [Paragraph(f"{num}. Figures", H2)]          # kept with the first figure, so the heading is never orphaned
     num += 1
+    # a run whose 3-sigma steps were all switched off has no limits to draw: no limits figure is expected
+    any_limits = any(s_.get("lo") is not None for s_ in (R.get("sms3sigma") or {}).get("steps") or [])
     for key in (("map", "limits") if _is_sms(R) else ("map", "f8")):
         p = figs.get(key)
+        if key == "limits" and not any_limits and not (p and os.path.exists(p)):
+            continue
         if not p or not os.path.exists(p):
             head.append(Paragraph(f"Figure {key} missing.", WARN))
             continue
@@ -1899,13 +2175,15 @@ def make_report(result: dict, path: str) -> str:
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(GREY)
         canvas.drawString(MARGIN, 0.5 * inch, f"{BRAND} · {ORG}")
-        canvas.drawRightString(PAGE_W - MARGIN, 0.5 * inch, f"{R.get('tag', '')} · page {doc.page}")
+        right = f"{R.get('tag', '')} · page {doc.page}"
+        canvas.setFont(*_canvas_font(right, 8))          # a tag with letters Helvetica lacks: the Unicode font
+        canvas.drawRightString(PAGE_W - MARGIN, 0.5 * inch, right)
         canvas.restoreState()
 
     doc = SimpleDocTemplate(path, pagesize=letter, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN,
                             bottomMargin=0.8 * inch, title=f"OCED cleaning report - {R.get('tag', '')}",
                             author=BRAND)
-    doc.build(story, onFirstPage=_foot, onLaterPages=_foot)
+    doc.build(_keep_heads(story), onFirstPage=_foot, onLaterPages=_foot)
     return path
 
 

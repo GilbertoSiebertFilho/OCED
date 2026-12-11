@@ -11,10 +11,11 @@ the small CSS of the page).
     brand.brand_block()               # name, version and tagline of the title bar
 
 Palette (assets/brand/BRAND.md, the Olds College site stylesheet): navy is the primary colour (buttons, headings,
-active states), light blue the accent (icons, outlines, selected states), green = kept / success, orange = removed /
-warnings. Contrast on white (WCAG): navy 11.1:1, text 14.7:1, LIGHT_BLUE_TEXT 4.9:1 (AA), GREEN_TEXT 5.5:1,
-ORANGE_TEXT 5.4:1. LIGHT_BLUE (3.1:1), GREEN (2.7:1) and ORANGE (2.0:1) fail AA as body text on white: use them for
-fills, icons, outlines and large labels only, and the *_TEXT shades when a word must carry the colour.
+active states), light blue the accent (icons, outlines, selected states) and the kept readings on the maps (KEPT),
+navy the success fills (SUCCESS: the theme's greenColor), orange = removed / warnings. The Olds College blues only:
+never green (0.4.8; the shield's greens are not used). Contrast on white (WCAG): navy 11.1:1, text 14.7:1,
+LIGHT_BLUE_TEXT 4.9:1 (AA), ORANGE_TEXT 5.4:1. LIGHT_BLUE (3.1:1) and ORANGE (2.0:1) fail AA as body text on white:
+use them for fills, icons, outlines and large labels only, and the *_TEXT shades when a word must carry the colour.
 
 The theme itself is .streamlit/config.toml (read when the app is started from the project folder: run_oced.bat);
 inject() adds what a theme cannot set, as light-dark() pairs that follow the rendered theme: a navy title bar (the
@@ -24,7 +25,8 @@ the top (st.tabs, key step_tab) with one white card per tab on a light canvas, a
 badge), Back / Next step at the foot of
 each card, the controls that decide a
 run in tinted, edged panels (method_panel), the tabs as pills with the selected one navy, primary buttons navy with a
-lift on hover, the main action (run_go) larger and the clean-shapefile download green, metrics as small cards, the
+lift on hover, the main action (run_go) larger and the clean-shapefile download in the darker light blue
+(LIGHT_BLUE_TEXT, white text 4.9:1), metrics as small cards, the
 captions at full opacity (MUTED, 7.6:1). Only stable hooks are used (data-testid, role / aria attributes, the
 st-key-* classes of keyed elements). No external font or CDN: the app runs offline on a field laptop (the satellite
 image under the maps needs the internet; the maps draw without it).
@@ -43,13 +45,13 @@ NAME = "OCED"
 LONG_NAME = "OCED — Olds College Extract Data"
 TAGLINE = "Olds College Extract Data · raw yield data to clean shapefiles with the SMS 3-sigma sequence"
 ORG = "Olds College Smart Farm (OFPE)"
-VERSION = "0.4.7"
+VERSION = "0.4.8"
 
 # ---- palette (hex strings; BRAND.md)
 NAVY = "#00358E"            # primary: buttons, headings, tree group titles, active states, lines and fits in figures
 LIGHT_BLUE = "#009CDE"      # accent: icons, outlines (AOI on maps), selected / active switch; not body text on white
-GREEN = "#00B373"           # kept points / success fills
-DARK_GREEN = "#006747"      # secondary accent (sparingly)
+KEPT = LIGHT_BLUE           # kept points on the maps and in the replay (never green: the Olds College blues only)
+SUCCESS = NAVY              # success fills (.streamlit/config.toml greenColor: Streamlit's success colour)
 ORANGE = "#F5A623"          # removed points / warning highlight fills
 TEXT = "#1F2937"            # body text
 MUTED = "#4B5563"           # captions (7.6:1 on white)
@@ -58,7 +60,6 @@ RULE = "#D7E3F2"            # borders and rules
 WHITE = "#FFFFFF"
 # AA-safe shades for words that must carry the colour (4.5:1 or better on white and on BG2)
 LIGHT_BLUE_TEXT = "#0077B6"
-GREEN_TEXT = "#00784D"
 ORANGE_TEXT = "#9A5B00"
 
 # ---- logos (absolute paths built from this file: the app can be started from any folder)
@@ -68,7 +69,7 @@ LOGO_H_REV = os.path.join(ASSETS, "oc_logo_horizontal_reversed.png")  # white wo
 LOGO_SHIELD = os.path.join(ASSETS, "oc_logo_shield.png")              # shield + wordmark: favicon, collapsed sidebar
 
 # pydeck colours of the app's maps ([r, g, b]; add the alpha in the layer)
-map_colors = {"kept": [0, 179, 115], "removed": [245, 166, 35], "aoi": [0, 156, 222]}
+map_colors = {"kept": [0, 156, 222], "removed": [245, 166, 35], "aoi": [0, 156, 222]}
 
 
 @functools.lru_cache(maxsize=1)
@@ -175,7 +176,8 @@ def _css() -> str:
     of each card (step_nav_<n>), the controls that decide the run in tinted panels
     (method_panel: crop and cleaning method; factor_method_box; the column mapping expander colmap), the tabs as
     pills (the selected one navy), primary buttons navy with a lift on hover, the main action (run_go) larger and the
-    clean-shapefile download green, metrics as small cards. The captions keep full opacity (WCAG AA: 7.6:1 on white).
+    clean-shapefile download in the darker light blue, metrics as small cards. The captions keep full opacity (WCAG
+    AA: 7.6:1 on white).
     The steps of 0.3.1 add: the import badges, the group labels of the import settings, the tinted
     import panel, the strips of cards (a grid of equal tracks, two per row on a phone), the map toolbar (small pills
     on no box), the larger Apply and Clean buttons, the white boxes of step 3 with a navy edge, the result strip and
@@ -334,7 +336,7 @@ div[data-testid="stCaptionContainer"] a {{ color: {link}; }}
   border-left: 4px solid {blue} !important; }}
 .stApp .st-key-aoi_block h3, .stApp [class*="st-key-filter_box_"] h3 {{ font-size: 1.2rem; padding: 0.2rem 0 0.45rem; }}
 
-/* ---- buttons: primary navy with a lift, secondary outlined, the main action larger, the main download green */
+/* ---- buttons: primary navy with a lift, secondary outlined, the main action larger, the main download light blue */
 .stApp [data-testid="stBaseButton-primary"] {{
   background: linear-gradient(180deg, #0A4FB8 0%, {navy} 100%); border: 1px solid #00307F; color: #FFFFFF;
   font-weight: 600; box-shadow: 0 1px 2px rgba(16,24,40,0.10), 0 4px 12px rgba(0,53,142,0.22);
@@ -353,10 +355,10 @@ div[data-testid="stCaptionContainer"] a {{ color: {link}; }}
   background: linear-gradient(135deg, {navy} 0%, #0060C0 70%, {blue} 130%); letter-spacing: 0.01em; }}
 .stApp .st-key-run_go [data-testid="stBaseButton-primary"] p {{ font-size: 1.12rem; font-weight: 700; }}
 .stApp [data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"] {{
-  background: linear-gradient(180deg, #00A86B 0%, #00875A 100%); border-color: #007A50;
-  box-shadow: 0 1px 2px rgba(16,24,40,0.10), 0 4px 12px rgba(0,135,90,0.25); }}
+  background: linear-gradient(180deg, #0077B6 0%, #00609A 100%); border-color: #005685;
+  box-shadow: 0 1px 2px rgba(16,24,40,0.10), 0 4px 12px rgba(0,119,182,0.25); }}
 .stApp [data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]:hover {{
-  border-color: #007A50; box-shadow: 0 6px 18px rgba(0,135,90,0.32); }}
+  border-color: #005685; box-shadow: 0 6px 18px rgba(0,119,182,0.32); }}
 
 /* ---- metrics as small cards */
 .stApp [data-testid="stMain"] [data-testid="stMetric"] {{ background: {card}; border-radius: 12px; }}
@@ -625,5 +627,5 @@ def rule():
 
 
 def footer_caption() -> str:
-    """The sidebar footer: 'OCED 0.4.7 · Olds College Smart Farm (OFPE)'."""
+    """The sidebar footer: 'OCED 0.4.8 · Olds College Smart Farm (OFPE)'."""
     return f"{NAME} {VERSION} · {ORG}"

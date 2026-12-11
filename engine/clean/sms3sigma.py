@@ -42,7 +42,11 @@ every step, as the user reads them again in Edit Legend after each filter:
       and why (swath 'order', 'order_basis', 'order_reason').
       swath_scope "operation" (default) tests every reading against the ground cut by all the
       combines, as SMS does when they are datasets of one instance; "machine" tests it against its own combine's
-      ground only, as in an SMS cleaning made with one instance per combine.
+      ground only, meant to repeat an SMS cleaning made with one instance per combine (not established against
+      SMS). The scope changes only that ground: in both, the full header of a reading (sms_swath rule R7, the dead
+      band of readings with sections off) is the widest width of its OWN combine (since 0.4.7; labels = the
+      combine). With one combine, or combines the file does not tell apart, "machine" runs over the whole operation
+      and a note says so.
       Before the rectangles are built, every combine's lateral bias is measured (lateral_bias: how far its logged
       points sit beside the centre of the strip its header cut, from its own back-and-forth passes). A bias of
       BIAS_MIN_FT or more makes the step narrow every second pass of that combine (and read its yield high);
@@ -129,6 +133,7 @@ SWATH_BIASES = ("warn", "auto", "off")
 BIAS_MIN_FT = 1.0           # a lateral bias of this size (ft) or more is reported (and moved with swath_bias auto)
 BIAS_MIN_PAIRS = 200        # ... when measured on this many readings or more with an opposite pass on each side
 CLUSTER_GAP_M = 500.0       # without a clip: a warning when the readings form groups farther apart than this
+NEAR_TIE_PCT = 1.0          # S5: a warning when a yield pass cut the SD by within this many points of sd_drop_pct
 NO_WIDTH_REASON = "logged swath width 0"    # S2: a reading with no width, removed (stats removed_by_reason)
 BIAS_KNN = 64               # lateral_bias: neighbours asked per reading (k-nearest within the search radius) ...
 BIAS_KNN_MAX = 512          # ... and for a reading whose 64th neighbour is still inside the radius
@@ -568,6 +573,29 @@ def mean_outside_warning(fid, label, unit, group, lim, dec) -> str:
     return (f"SMS 3-sigma: {fid} ({label}), group {group}: the {label} readings are constant or nearly so (mean "
             f"{mu:.6g}{u}, SD {sd:.2g}); the limits rounded to {d} decimals would be {lims}{u}, which do not contain "
             f"the mean or would remove more than half of the readings, so this group gets no {label} limit")
+
+
+def near_tie_warning(fid, group, sd, sd_after, drop, threshold, again, margin=None) -> str | None:
+    """CASC-4: the warning of a yield pass whose SD drop is within `margin` points (NEAR_TIE_PCT) of the rule's
+    threshold (sd_drop_pct): another pass runs on one side and not on the other, so a few extreme readings, or SMS
+    deciding on the SDs it shows (2 decimals), can give SMS one pass more or less. None when it is no near tie. A
+    warning only: the decision itself is the rule's, on the exact SDs."""
+    margin = NEAR_TIE_PCT if margin is None else float(margin)
+    if drop is None or not np.isfinite(drop) or abs(drop - threshold) >= margin:
+        return None
+    shown = None
+    if sd and np.isfinite(sd_after) and round(float(sd), 2) > 0:
+        shown = 100 * (1 - round(float(sd_after), 2) / round(float(sd), 2))
+    side = "another yield pass runs" if again else "no other yield pass runs"
+    txt = (f"SMS 3-sigma: {fid} (dry yield), group {group}: the pass cut the SD by {drop:.2f} % ({sd:.2f} -> "
+           f"{sd_after:.2f}), within {margin:g} point of the {threshold:g} % rule, so {side}; the decision is nearly a "
+           "tie")
+    if shown is not None:
+        flips = (shown > threshold) != bool(again)
+        txt += (f" (on the SDs as shown, to 2 decimals, the drop is {shown:.2f} %"
+                + (", which decides the other way" if flips else "") + ")")
+    return txt + (": a few extreme readings can tip it, and SMS may run one yield pass more or less here; check the "
+                  "number of yield passes of this group against an SMS cleaning of the field")
 
 
 def _sd(values) -> float:
@@ -1228,6 +1256,10 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                 steps.append(dict(group=gname, step=fid, attribute="dry yield", unit="bu/ac", n_before=int(sel.sum()),
                                   mean=mu, sd=sd, lo=lo, hi=hi, removed=int(out_.sum()), n_after=int((~out_).sum()),
                                   sd_after=sda, sd_drop_pct=drop, next_pass=again, note=None))
+                if out_.any() and p < int(P["max_yield_passes"]):
+                    tie = near_tie_warning(fid, gname, sd, sda, drop, float(P["sd_drop_pct"]), again)
+                    if tie:
+                        warnings.append(tie)
                 passes[gname] = p
                 ran.append(gname)
                 if again:

@@ -357,6 +357,33 @@ def save_work(workdir: str, record: dict) -> str:
     return path
 
 
+# the parts of a work record that are tables (one entry per file, or the field files) when they are there
+RECORD_DICT_KEYS = ("datasets", "cleaned", "boundary", "grower", "a3set", "combines", "small_area", "field_files",
+                    "plot_area", "smsset")
+
+
+def record_shape_error(rec) -> str | None:
+    """Why a work file read as JSON is not a work record (None when it is one): the record must be a JSON object and
+    each of its RECORD_DICT_KEYS, when there and not null, an object too (a work file holding [] or null, edited or
+    cut by hand, then reads as unreadable instead of stopping the app)."""
+    if not isinstance(rec, dict):
+        return f"holds a JSON {_json_type(rec)}, not a work record (a JSON object)"
+    for k in RECORD_DICT_KEYS:
+        v = rec.get(k)
+        if v is not None and not isinstance(v, dict):
+            return f"holds a JSON {_json_type(v)} as its '{k}', not an object"
+    return None
+
+
+def _json_type(v) -> str:
+    """The JSON name of a value read by json.load."""
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true / false"
+    return {list: "array", str: "string", int: "number", float: "number"}.get(type(v), type(v).__name__)
+
+
 def load_work(workdir: str) -> dict | None:
     """The record of a work folder with absolute paths: oced_work.json when it is there, else the record rebuilt from
     the folder's files (legacy=True), else None. A record that cannot be read carries 'error'."""
@@ -367,6 +394,10 @@ def load_work(workdir: str) -> dict | None:
                 rec = json.load(fh)
         except (OSError, ValueError) as e:
             return {"name": folder_name(workdir), "workdir": workdir, "error": f"{type(e).__name__}: {e}",
+                    "datasets": {}, "cleaned": {}, "updated": folder_time(workdir)}
+        bad = record_shape_error(rec)
+        if bad:                          # valid JSON that is not a work ([], null, a list of files ...): never opened
+            return {"name": folder_name(workdir), "workdir": workdir, "error": f"{WORK_FILE} {bad}",
                     "datasets": {}, "cleaned": {}, "updated": folder_time(workdir)}
         rec["legacy"] = False
     else:

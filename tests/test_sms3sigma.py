@@ -22,6 +22,7 @@ from engine.clean import sms_swath  # noqa: E402
 from engine.clean import yield_clean as yc  # noqa: E402
 from tests.synthetic import make_field  # noqa: E402
 from tests.synthetic_combines import make_two_combines  # noqa: E402
+from tests.independent import half_up  # noqa: E402  (expected limits not from the engine: audit T7)
 
 
 @pytest.fixture(scope="module")
@@ -102,8 +103,8 @@ def test_auto_is_one_group_per_combine_with_or_without_the_decode_report(two):
     # the limits are those of the combine's own readings: mean +/- 3 SD (ddof 0), rounded half up to 2 decimals
     df = two["df"]
     a = df.loc[df["Machine"] == "COMBINE-A", "Moisture__"].dropna().to_numpy(float)
-    assert L[("COMBINE-A", "S3")][1:] == (sms.round_half_up(a.mean() - 3 * a.std(), 2),
-                                          sms.round_half_up(a.mean() + 3 * a.std(), 2))
+    assert L[("COMBINE-A", "S3")][1:] == (half_up(a.mean() - 3 * a.std(), 2),
+                                          half_up(a.mean() + 3 * a.std(), 2))
 
 
 def test_task_groups_do_not_depend_on_the_decode_report(two):
@@ -367,7 +368,7 @@ def test_rounded_limits_never_exclude_the_mean():
     w = 14.0 + rng.normal(0, 0.4, 5_000)
     lim2, why2 = sms.sigma_limits_why(w, 3.0, 0.0, 2)
     mu, sd = float(w.mean()), float(w.std())
-    assert why2 is None and lim2[3] == sms.round_half_up(mu - 3 * sd, 2) and lim2[4] == sms.round_half_up(mu + 3 * sd, 2)
+    assert why2 is None and lim2[3] == half_up(mu - 3 * sd, 2) and lim2[4] == half_up(mu + 3 * sd, 2)
     # a 2-decimal near-constant column keeps its limits (they hold the mean): nothing changes for it
     x = np.r_[np.full(1_000, 14.13), np.full(10, 14.20)]
     lim3, why3 = sms.sigma_limits_why(x, 3.0, 0.0, 2)
@@ -404,7 +405,7 @@ def test_a_typed_floor_keeps_its_limits_and_is_not_called_constant():
     v = 20.0 + rng.normal(0, 4.0, 2_000)
     mu, sd = float(v.mean()), float(v.std())
     lim, why = sms.sigma_limits_why(v, 3.0, 40.0, 2)
-    assert why is None and lim[3] == 40.0 and lim[4] == sms.round_half_up(mu + 3 * sd, 2)
+    assert why is None and lim[3] == 40.0 and lim[4] == half_up(mu + 3 * sd, 2)
     assert sms.sigma_limits(v, 3.0, 40.0, 2) == lim
 
 
@@ -425,5 +426,5 @@ def test_rounded_limits_that_remove_most_of_a_near_constant_column_give_no_limit
         x = 14.0 + rng.normal(0, s_, 3_000)
         lim2, why2 = sms.sigma_limits_why(x, 3.0, 0.0, 2)
         mu, sd = float(x.mean()), float(x.std())
-        assert why2 is None and (lim2[3], lim2[4]) == (max(0.0, sms.round_half_up(mu - 3 * sd, 2)),
-                                                       sms.round_half_up(mu + 3 * sd, 2)), s_
+        assert why2 is None and (lim2[3], lim2[4]) == (max(0.0, half_up(mu - 3 * sd, 2)),
+                                                       half_up(mu + 3 * sd, 2)), s_

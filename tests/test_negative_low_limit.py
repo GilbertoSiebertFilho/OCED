@@ -23,6 +23,7 @@ sys.path.insert(0, ROOT)
 from engine import replay as rp  # noqa: E402
 from engine.clean import yield_clean as yc  # noqa: E402
 from engine.report import limits_shown as ls  # noqa: E402
+from tests.independent import half_up  # noqa: E402  (expected values not from the engine: audit T7)
 from tests.synthetic import make_field  # noqa: E402
 
 WIDE_SD = 40.0           # the yield noise that makes mean - 3 SD of the dry yield negative
@@ -141,7 +142,7 @@ def test_the_record_keeps_lo_0_and_the_report_shows_the_import_minimum(neg5):
     with open(R["files"]["json"], encoding="utf-8") as fh:
         J = json.load(fh)
     assert next(s for s in J["sms3sigma"]["steps"] if s["step"] == "S5a")["lo"] == 0.0
-    want = f"5.00 bu/ac (import minimum; 3-sigma gave {ls.round_half_up(raw, 2):.2f}, so no cut below)"
+    want = f"5.00 bu/ac (import minimum; 3-sigma gave {half_up(raw, 2):.2f}, so no cut below)"
     assert ls.low_text(s5, R) == want
     story = []
     cr._section_sms_limits(story, R, 3)
@@ -228,7 +229,7 @@ def test_step_3_limits_and_steps_tabs_show_the_import_minimum(tmp_path, monkeypa
     d, R = _app_clean(F["shp"], tmp_path, monkeypatch, min_yield)
     s5 = next(s for s in R["sms3sigma"]["steps"] if s["step"] == "S5a")
     assert s5["lo"] == 0.0 and s5["mean"] - 3 * s5["sd"] < 0
-    raw = f"{ls.round_half_up(s5['mean'] - 3 * s5['sd'], 2):.2f}"
+    raw = f"{half_up(s5['mean'] - 3 * s5['sd'], 2):.2f}"
     want = (f"5.00 bu/ac (import minimum; 3-sigma gave {raw}, so no cut below)" if min_yield else
             f"0.00 bu/ac (3-sigma gave {raw}: no cut below; import minimum 0)")
     e, cfg = _limits_df(d)

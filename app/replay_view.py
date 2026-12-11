@@ -173,19 +173,33 @@ def motion_files(P: dict) -> str:
 
 
 def with_motion(P: dict, motion) -> dict:
-    """P with the machines' motion of motion (motion_source's tuple) when it can be read, else P as it is (the replay
-    of 0.4.1: no error, no empty panel)."""
+    """P with the machines' motion of motion (motion_source's tuple) when it can be read, else P with
+    'motion_note' (0.4.8): why the raw logs give no motion (none of the field's machines in them, no combine of this
+    file, or the error that stopped the reading), said under the player and in it; the replay of the readings plays
+    as before (no empty panel)."""
     if not motion:
         return P
+    said = []
     try:
         units = motion_units(*motion)
         if not units:
-            return P
+            return dict(P, motion_note=motion_note("the raw logs of this work hold no machine of this field"))
         Q = dict(P)
-        rp.add_motion(Q, motion[0], field=motion[2], season=motion[3], units=units, log=lambda s_: None)
-        return Q if Q.get("motion") else P
-    except Exception:                                    # noqa: BLE001 - the replay plays without the motion
-        return P
+        rp.add_motion(Q, motion[0], field=motion[2], season=motion[3], units=units, log=said.append)
+        if Q.get("motion"):
+            return Q
+        why = next((s_[len("motion: "):] for s_ in reversed(said) if str(s_).startswith("motion: ")),
+                   "no combine of this file in the raw logs")
+        return dict(P, motion_note=motion_note(why))
+    except Exception as e:                               # noqa: BLE001 - the replay plays without the motion, said
+        return dict(P, motion_note=motion_note(
+            f"reading the raw logs stopped ({type(e).__name__}{': ' + str(e).strip() if str(e).strip() else ''})"))
+
+
+def motion_note(why: str) -> str:
+    """The sentence of a replay whose raw logs give no machines' motion (with_motion)."""
+    return (f"The machines' motion is not drawn: {why.rstrip('.')}. The readings play as logged, without the "
+            "machines' own motion.")
 
 
 @st.cache_data(max_entries=6, show_spinner="Preparing the replay ...")
@@ -683,13 +697,15 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
         edit = bool(callable(on_edits) and (kind == "clean" or edits is not None))
         eds = edits if (kind == "import" and edits is not None) else None
         sa = tuple(small_area) if (kind == "clean" and small_area) else None
-        mot = None
+        mot, mot_err = None, None
         if motion_from is not None:
             try:
                 src = motion_from() if callable(motion_from) else motion_from
                 mot = motion_source(*src) if src else None
-            except Exception:                            # noqa: BLE001 - no motion: the replay of the readings only
+            except Exception as e:                       # noqa: BLE001 - no motion: the replay of the readings only
                 mot = None
+                mot_err = motion_note(f"the raw data of this work cannot be looked through ({type(e).__name__}"
+                                      f"{': ' + str(e).strip() if str(e).strip() else ''})")
         try:
             P = payload_of(*args, zone, rec, edit, eds, sa, mot)
         except Exception as e:                           # shown, never a crash of the page
@@ -730,6 +746,8 @@ def section(path: str | None, key: str, kind: str = "import", outline=None, raw_
                 "estimated (never logged, never used by the cleaning), and the header up or down is not known; a gap "
                 "inside a pass is drawn the same way and called an estimated path, not a turn."
                 if (P.get("est_turns") or {}).get("n") else "")))
+        if P.get("motion_note") or mot_err:              # 0.4.8: the motion that could not be drawn, said
+            st.warning(P.get("motion_note") or mot_err, icon=":material/warning:")
         if (P.get("zones") or {}).get("coverage_note"):
             st.warning("Management zone map: " + P["zones"]["coverage_note"] + ".", icon=":material/warning:")
         if edit and not (P.get("edit") or {}).get("ok"):

@@ -129,7 +129,8 @@ def test_occd_method_names_a_column_that_sums_to_the_weight(f5):
     assert L["yld_level_vs_ticket_pct"] < -0.5
     # a record whose column does not sum to the weight is never told it does
     off = dict(R, level=dict(L, yld_lvl_sy_vs_ticket_pct=1.168))
-    assert "sum to the scale" not in cr._difm_column(off)[1] and "+1.17 %" in cr._difm_column(off)[1]
+    txt_off = cr._difm_column(off)[1]
+    assert "sum to the scale" not in txt_off and "1.17 % above the weight compared" in txt_off
 
 
 def test_a_mass_column_in_kg_ha_is_reported_and_the_declared_bushel_can_win(f5, tmp_path):
@@ -334,9 +335,9 @@ def test_the_settings_appendix_names_each_sms_setting_as_the_report_does():
     got = dict(tuple(r) for r in rows[1:])
     assert rows[0] == ["SMS 3-sigma setting", "Value"] and len(got) == len(sms.DEFAULTS)
     assert not set(got) & set(sms.DEFAULTS) and not any("_" in k for k in got)
-    assert got["Swath order"] == "automatic" and got["S1 edge tolerance"] == "0 cm"
+    assert got["Swath order"] == "automatic" and got["S1 edge tolerance"] == "0.00 cm"
     assert got["Limits"] == "mean \u00b1 3 SD"
-    assert got["Another yield pass while the SD falls by more than"] == "25 %"
+    assert got["Another yield pass while the SD falls by more than"] == "25.00 %"
     assert got["Order of the filters"] == sms.FILTER_ORDER_LABELS["moisture_speed"]
 
 

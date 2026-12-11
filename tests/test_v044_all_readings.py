@@ -130,7 +130,29 @@ def test_the_caption_of_map_1_counts_the_readings_left_out_with_their_reasons():
     assert ns["ALL_LEFT_LINE"][:3] == [0, 53, 142] and ns["ALL_LEFT_NAME"] == "light blue"
 
 
-def test_map_1_every_reading_and_map_2_always_with_sms_default(field, tmp_path, monkeypatch):
+def _without_base(text: str, base) -> str:
+    """`text` with every spelling of the pytest base folder `base` taken out: the work record stores paths, and the
+    base folder's own name may hold any word (a --basetemp named after this test file holds '_all_readings')."""
+    base = os.path.abspath(str(base))
+    forms = {base, base.replace("\\", "/")}
+    for f in list(forms):
+        forms.add(json.dumps(f)[1:-1])                      # as written inside a JSON string (backslashes doubled)
+    for f in sorted(forms, key=len, reverse=True):
+        text = re.sub(re.escape(f), "<base>", text, flags=re.IGNORECASE)
+    return text
+
+
+def test_the_base_folder_is_taken_out_before_the_record_is_read():
+    """The check below holds whatever the pytest base folder is called (a path with '_all_readings' in it)."""
+    base = os.path.join(os.path.abspath(os.sep), "t", "test_v044_all_readings")
+    rec = json.dumps({"input": os.path.join(base, "ws", "20260101-000000_x", "input", "a.shp"),
+                      "posix": os.path.join(base, "f", "b.shp").replace("\\", "/")})
+    out = _without_base(rec, base)
+    assert "_all_readings" not in out and out.count("<base>") == 2
+    assert "_all_readings" in _without_base(json.dumps({"side": "x_all_readings.json"}), base)
+
+
+def test_map_1_every_reading_and_map_2_always_with_sms_default(field, tmp_path, tmp_path_factory, monkeypatch):
     d = Drive(tmp_path / "ws", monkeypatch)
     _open(d, field["shp"])
     D0 = json.dumps(_D(d), sort_keys=True, default=str)
@@ -165,7 +187,7 @@ def test_map_1_every_reading_and_map_2_always_with_sms_default(field, tmp_path, 
     assert J["sms_import"]["resolved"]["max_yield"] == 10000.0
     assert json.dumps(_D(d), sort_keys=True, default=str) == D0
     work = open(os.path.join(wd, "oced_work.json"), encoding="utf-8").read()
-    assert "_all_readings" not in work
+    assert "_all_readings" not in _without_base(work, tmp_path_factory.getbasetemp())
     # read once: another run of the tab reads it from its record (the file is not written again)
     m0 = os.path.getmtime(J["shp"])
     d.open(1)

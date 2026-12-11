@@ -42,7 +42,8 @@ DBF_DATE = dt.date(1980, 1, 1)
 WGS84_PRJ = ('GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],'
              'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]')
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_NUM = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)")
+_NUM = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")      # a decimal number, also in scientific notation
+TEXT_NOTE_SHARE = 0.9                    # a text column whose values are numbers but for a few is said in a note
 
 
 def _local(tag) -> str:
@@ -94,7 +95,7 @@ def read_points(path, log=print) -> tuple[pd.DataFrame, list]:
     """(DataFrame, notes) of every Point placemark of the KML: one column per attribute name with the text the KML
     holds (None where a placemark lacks it), plus lon and lat (float)."""
     cols, lon, lat = {}, [], []
-    n, skipped = 0, 0
+    n, skipped, bad_pos = 0, 0, 0
     try:
         with _open_kml(path) as f:
             for _, el in ET.iterparse(f, events=("end",)):
@@ -115,6 +116,10 @@ def read_points(path, log=print) -> tuple[pd.DataFrame, list]:
                 except (AttributeError, ValueError):
                     skipped += 1                             # no Point (a line, a polygon) or no usable position
                     continue
+                if (not (np.isfinite(x) and np.isfinite(y) and -180.0 <= x <= 180.0 and -90.0 <= y <= 90.0)
+                        or (x == 0.0 and y == 0.0)):
+                    bad_pos += 1                             # not a longitude / latitude, or no fix (0, 0)
+                    continue
                 for k in attrs:
                     if k not in cols:
                         cols[k] = [None] * n                 # an attribute first seen late: earlier rows empty
@@ -129,20 +134,30 @@ def read_points(path, log=print) -> tuple[pd.DataFrame, list]:
         raise ValueError(f"{os.path.basename(path)}: the KML could not be read after {n:,} points ({e}); the file is "
                          "damaged or incomplete (an interrupted download?) - export it again") from None
     notes = [f"{os.path.basename(path)}: {skipped:,} placemark(s) without a point position skipped"] if skipped else []
+    if bad_pos:
+        notes.append(f"{os.path.basename(path)}: {bad_pos:,} point(s) with a position that is not a longitude / latitude "
+                     "(outside -180 to 180, -90 to 90) or at 0, 0 (no GNSS fix) skipped")
     df = pd.DataFrame({k: pd.Series(v, dtype=object) for k, v in cols.items()})      # None stays None (no NaN)
     df["lon"], df["lat"] = np.asarray(lon, float), np.asarray(lat, float)
     return df, notes
 
 
+def _decimals(v: str) -> int:
+    """The decimals a number written in the KML needs ('12.345' -> 3, '1.5e-05' -> 6, '2E+3' -> 0)."""
+    mant, _, exp = v.lower().partition("e")
+    return max(len(mant.partition(".")[2]) - (int(exp) if exp else 0), 0)
+
+
 def _field(values):
     """(dBASE type, width, decimals, cells as bytes) of one column of KML text: D when every given value is an ISO
-    date, N when every given value is a plain decimal number (as many decimals as the KML gives), else C (text)."""
+    date, N when every given value is a decimal number (plain, or in scientific notation: as many decimals as the KML
+    gives), else C (text)."""
     s = ["" if v is None or (isinstance(v, float) and v != v) else str(v).strip() for v in values]
     given = [v for v in s if v]
     if given and all(_DATE.fullmatch(v) for v in given):
         return "D", 8, 0, [v.replace("-", "").encode() for v in s]
     if given and all(_NUM.fullmatch(v) for v in given):
-        dec = min(max(len(v.partition(".")[2]) for v in given), 15)
+        dec = min(max(_decimals(v) for v in given), 15)
         cells = [f"{float(v):.{dec}f}".encode() if v else b"" for v in s]
         width = max(len(c) for c in cells)
         if width <= NUM_MAX:
@@ -199,6 +214,13 @@ def to_shapefile(path, out_dir, log=print) -> tuple[str, int, list]:
         raise ValueError(f"{os.path.basename(path)}: {len(attrs):,} attributes, more than a shapefile holds")
     names = _unique([sms_name(c) for c in attrs])
     fields = [_field(df[c].tolist()) for c in attrs]
+    for a, name, f in zip(attrs, names, fields):
+        given = [str(v).strip() for v in df[a].tolist() if v is not None and str(v).strip()]
+        odd = [v for v in given if not _NUM.fullmatch(v)]
+        if f[0] == "C" and given and len(odd) < len(given) and len(given) - len(odd) >= TEXT_NOTE_SHARE * len(given):
+            notes.append(f"{os.path.basename(path)}: column '{a}' ({name}) is written as text, not as a number: "
+                         f"{len(odd):,} of its {len(given):,} values are not numbers (e.g. {odd[0][:20]!r}), so the "
+                         "cleaning cannot use it as a number; correct them in the export and convert it again")
     os.makedirs(out_dir, exist_ok=True)
     stem = re.sub(r"[^0-9A-Za-z_-]+", "_", os.path.splitext(os.path.basename(path))[0]).strip("_") or "kml_points"
     noext = os.path.join(out_dir, stem)

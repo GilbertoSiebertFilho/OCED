@@ -360,7 +360,7 @@ def test_the_leveled_column_sums_are_said_for_every_reading_and_for_the_clean_fi
     assert L["clean_file_level_vs_ticket_pct"] == pytest.approx(100 * (c_sum / tick - 1), abs=1e-6)
     assert L["removed_share_of_leveled_pct"] == pytest.approx(100 * (1 - c_sum / L["yld_level_integral_bu"]))
     assert L["removed_share_of_leveled_pct"] > 0 and L["clean_file_level_vs_ticket_pct"] < L["yld_level_vs_ticket_pct"]
-    gap_txt = f"{L['clean_file_level_vs_ticket_pct']:+.2f} %"
+    gap_txt = yc.vs_weight(L['clean_file_level_vs_ticket_pct'])      # 0.4.8: '0.28 % below the weight compared'
     assert "over every processed reading" in R["yield_column_note"] and gap_txt in R["yield_column_note"]
     assert "the values read back from the clean file" in R["yield_column_note"]
     assert L["difm_note"] == R["yield_column_note"]
@@ -508,7 +508,8 @@ def test_left_out_grain_in_L_is_what_the_texts_give_for_the_processed_readings(t
     n_lo = lo["steps"]["below the min. yield volume"]["n"]
     for t in (R["yield_column_note"], cr._difm_column(R)[1], er.difm_note(R)):
         assert "sums to the weight compared" not in t and "shrinks" not in t, t
-        assert f"{gap:+.2f} %" in t and "left out below its minimum" in t, t
+        assert yc.vs_weight(gap) in t and "left out below its minimum" in t, t
+        assert "% of the weight compared" not in t, t                     # 0.4.8: never read as a share of it
     assert f"the {n_lo:,} readings Import as SMS left out below its minimum" in R["yield_column_note"]
     # the PDF's level paragraph: the monitor total and its two parts, the areas of each
     txt = cr._level_text(R)

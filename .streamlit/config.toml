@@ -9,7 +9,11 @@ disableWidgetStateDuplicationWarning = true
 
 [server]
 port = 8502                   # OCED's port (another Streamlit app can use 8501 at the same time)
+address = "localhost"         # this computer only: the app has no login and reads, writes and deletes files of this
+                              # computer, so no other computer of the network may open it (run_oced.bat says it too)
 maxUploadSize = 4096          # MB: zipped monitor cards can be large; a folder path in step 1 avoids the upload
+showEmailPrompt = false       # no first-start question for an e-mail address: on a new computer (no Streamlit
+                              # credentials yet) the black window would wait for an answer and the app not open
 
 [browser]
 gatherUsageStats = false
@@ -28,7 +32,7 @@ borderColor = "#D7E3F2"
 font = "sans-serif"
 baseRadius = "6px"
 showSidebarBorder = true
-greenColor = "#00B373"               # kept / success
+greenColor = "#00358E"               # success: the Olds College navy (the blues only, never green)
 orangeColor = "#F5A623"              # removed / warnings
 blueColor = "#009CDE"                # accents
 

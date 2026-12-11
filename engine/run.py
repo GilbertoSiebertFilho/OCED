@@ -56,7 +56,11 @@ One file per field and season: decode() refuses units of more than one field, cr
 filter expect one harvest: seasons on top of each other look like overlap and make the automatic F8 meaningless)
 unless allow_mixed=True, and then records a warning. The CLI picks the units as the app does: --field (exact name first,
 else a substring) restricted to that field's latest season unless --year is given; without --field, the field with
-the most records among the pre-selected (latest-season) units.
+the most records among the pre-selected (latest-season) units. With the import as SMS on, the CLI never converts
+several crops with one crop's values it chose itself: units of several crops (--allow-mixed) and a point export whose
+Crop / Product column names several crops are refused unless --product (or --crop) names the crop; and the decoder's
+--crop, --test-weight and --std-moisture (or --standard-moisture) of raw data are the import's product, weight to volume
+and dry moisture too, unless --product, --weight-to-volume or --dry-moisture say otherwise.
 
 Field of interest (AOI): a boundary or trial-design polygon file (read_plan; engine/clean/aoi.py when present) can
 define the field instead of the monitor's field names, which are unreliable on cards with many fields. With an AOI the
@@ -92,7 +96,7 @@ import pandas as pd
 from engine.formats import common, detect
 from engine.clean import yield_clean
 
-__version__ = "0.4.7"           # the version of OCED (app/brand.py VERSION; written into the ISOXML sets OCED writes)
+__version__ = "0.4.8"           # the version of OCED (app/brand.py VERSION; written into the ISOXML sets OCED writes)
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHP_EXTS = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 WORKDIR_TAG_CHARS = 20          # characters of the tag in a work folder's name (path length: new_workdir)
@@ -1173,15 +1177,15 @@ def leveled_column(R: dict) -> tuple[str, str] | None:
         gap = L.get("yld_lvl_sy_vs_ticket_pct") if col == sym else L.get("yld_level_vs_ticket_pct")
         sums = ("over every processed reading the bu/ac now sum to the scale"
                 if gap is not None and abs(float(gap)) <= 0.05 else
-                (f"over every processed reading the column sums to {float(gap):+.2f} % of the weight compared"
+                (f"over every processed reading the column sums to {yield_clean.vs_weight(gap)}"
                  if gap is not None else "its total against the weight was not measured"))
         if (gap is not None and abs(float(gap)) > 0.05 and (L.get("import_left_out") or {}).get("included_in_L")
                 and L.get("leveled_processed_vs_ticket_pct") is not None):
-            sums += (f" ({L.get('integral_column')} x L {float(L['leveled_processed_vs_ticket_pct']):+.2f} %: the "
+            sums += (f" ({L.get('integral_column')} x L: {yield_clean.vs_weight(L['leveled_processed_vs_ticket_pct'])}; the "
                      "readings Import as SMS left out below its minimum, in the monitor total L is built on, carry "
                      "the rest)")
         if L.get("clean_file_level_vs_ticket_pct") is not None and L.get("clean_file_level_column") == col:
-            sums += (f"; the clean file's {col} sums to {float(L['clean_file_level_vs_ticket_pct']):+.2f} % of it"
+            sums += (f"; the clean file's {col} sums to {yield_clean.vs_weight(L['clean_file_level_vs_ticket_pct'])}"
                      + (f" (the removed readings carry {float(L['removed_share_of_leveled_pct']):.2f} % of the "
                         "leveled grain)" if L.get("removed_share_of_leveled_pct") is not None else ""))
         reason = (f"leveled to the grower's weight {tick}"
@@ -1675,12 +1679,48 @@ def decoder_call_kwargs(decoder_id: str, decoder_kwargs: dict | None = None) -> 
     return out
 
 
-def aoi_cache_key(candidate: dict, unit_id: str, opts, decoder_kwargs: dict | None = None) -> str:
-    """The cache file name of one unit's positions. It holds AOI_CACHE_VERSION, the unit id, the decoder id and its
+def input_fingerprint(candidate: dict) -> str | None:
+    """What identifies the input of a raw candidate: the folder its decoder reads (probe.root, made absolute) and every
+    file under it with its path inside that folder, size and modification time (os.stat st_mtime_ns), as an md5. Two
+    cards read through the same work folder, or the same folder whose files were replaced, never share it; the same
+    input opened again does. None for a candidate without a probe root (no input to identify)."""
+    import hashlib
+    probe = candidate.get("probe") if isinstance(candidate, dict) else None
+    root = getattr(probe, "root", None)
+    if not root:
+        return None
+    root = os.path.abspath(str(root))
+    items = []
+    if os.path.isfile(root):
+        try:
+            st = os.stat(root)
+            items.append((os.path.basename(root).lower(), st.st_size, st.st_mtime_ns))
+        except OSError:
+            pass
+    else:
+        for dp, dn, fn in os.walk(root):
+            dn[:] = sorted(d for d in dn if d != "aoi_cache")       # a cache written inside an input read in place
+            for f in sorted(fn):
+                p = os.path.join(dp, f)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                items.append((os.path.relpath(p, root).replace(os.sep, "/").lower(), st.st_size, st.st_mtime_ns))
+    text = json.dumps({"root": os.path.normcase(root), "files": items})
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
+
+
+def aoi_cache_key(candidate: dict, unit_id: str, opts, decoder_kwargs: dict | None = None,
+                  input_fp: str | None = None) -> str:
+    """The cache file name of one unit's positions. It holds AOI_CACHE_VERSION, the input (input_fingerprint: the
+    folder read and its files' names, sizes and times, so another card read through the same work folder, or a card
+    whose files were replaced, is decoded again even with the same unit ids), the unit id, the decoder id and its
     FORMAT_ID, the decoder's code revision, the decode options and every keyword option of the decode as it runs
     (decoder_call_kwargs: the given decoder_kwargs over the decoder's defaults, so jd_jdl's points mode is in it even
     when not given), so a work decoded by an older decoder, with other options or another points mode is decoded
-    again, never mixed."""
+    again, never mixed. input_fp: input_fingerprint(candidate) when the caller has it already (one walk of the input
+    for all its units)."""
     import hashlib
     fid = str(candidate.get("decoder"))
     try:
@@ -1689,22 +1729,24 @@ def aoi_cache_key(candidate: dict, unit_id: str, opts, decoder_kwargs: dict | No
         fmt = fid
     o = dataclasses.asdict(opts) if dataclasses.is_dataclass(opts) else (opts or {})
     kw = decoder_call_kwargs(fid, decoder_kwargs)
-    key = json.dumps({"version": AOI_CACHE_VERSION, "unit": str(unit_id), "decoder": fid, "format": fmt,
+    key = json.dumps({"version": AOI_CACHE_VERSION, "input": input_fp or input_fingerprint(candidate), "unit": str(unit_id),
+                      "decoder": fid, "format": fmt,
                       "revision": _decoder_revision(fid), "points": None if kw.get("points") is None else
                       str(kw["points"]), "kwargs": json.dumps(kw, sort_keys=True, default=str),
                       "options": sorted((str(k), str(v)) for k, v in dict(o).items())}, sort_keys=True)
     return hashlib.md5(key.encode("utf-8")).hexdigest()
 
 
-def _unit_readings(candidate: dict, unit_id: str, opts, workdir: str, log=_quiet, decoder_kwargs: dict | None = None):
+def _unit_readings(candidate: dict, unit_id: str, opts, workdir: str, log=_quiet, decoder_kwargs: dict | None = None,
+                   input_fp: str | None = None):
     """(lon, lat, area_ac) arrays of one unit's readings, decoded once (with decoder_kwargs) and cached in
-    workdir/decoded/aoi_cache/<key>.npz (aoi_cache_key: cache version, unit id, decoder, its format and code revision,
-    the options and the decoder's keyword options); area_ac = Distance_f x Swth_Wdth_, the strip each reading swept
+    workdir/decoded/aoi_cache/<key>.npz (aoi_cache_key: cache version, the input, unit id, decoder, its format and code
+    revision, the options and the decoder's keyword options; input_fp as for aoi_cache_key); area_ac = Distance_f x Swth_Wdth_, the strip each reading swept
     (NaN without them). A unit that cannot be decoded (ValueError: unknown crop, no reading ...) caches empty arrays;
     a cache written before the area was kept is decoded again."""
     d = os.path.join(workdir, "decoded", "aoi_cache")
     os.makedirs(d, exist_ok=True)
-    f = os.path.join(d, aoi_cache_key(candidate, unit_id, opts, decoder_kwargs) + ".npz")
+    f = os.path.join(d, aoi_cache_key(candidate, unit_id, opts, decoder_kwargs, input_fp) + ".npz")
     if os.path.exists(f):
         z = np.load(f)
         if "area" in z.files:
@@ -1728,9 +1770,10 @@ def _unit_readings(candidate: dict, unit_id: str, opts, workdir: str, log=_quiet
 
 
 def _unit_positions(candidate: dict, unit_id: str, opts, workdir: str, log=_quiet,
-                    decoder_kwargs: dict | None = None):
+                    decoder_kwargs: dict | None = None, input_fp: str | None = None):
     """(lon, lat) arrays of one unit's readings (_unit_readings without the area)."""
-    lon, lat, _ = _unit_readings(candidate, unit_id, opts, workdir, log=log, decoder_kwargs=decoder_kwargs)
+    lon, lat, _ = _unit_readings(candidate, unit_id, opts, workdir, log=log, decoder_kwargs=decoder_kwargs,
+                                 input_fp=input_fp)
     return lon, lat
 
 
@@ -1741,11 +1784,13 @@ def raw_readings(candidate: dict, units, opts, workdir: str, log=_quiet,
     seasons are left out, as in units_inside_aoi). Shares the positions cache of units_inside_aoi: one decode per unit,
     work folder and decoder options (decoder_kwargs as for decode)."""
     opts = opts if opts is not None else detect.default_options(candidate["decoder"])
+    fp = input_fingerprint(candidate)
     parts = []
     for u in units:
         if not u.default:
             continue
-        lon, lat, area = _unit_readings(candidate, u.id, opts, workdir, log=log, decoder_kwargs=decoder_kwargs)
+        lon, lat, area = _unit_readings(candidate, u.id, opts, workdir, log=log, decoder_kwargs=decoder_kwargs,
+                                        input_fp=fp)
         log(f"unit {u.id}: {len(lon):,} readings")
         if len(lon):
             parts.append(pd.DataFrame({"lon": lon, "lat": lat, "area_ac": area, "unit": u.id,
@@ -1786,12 +1831,14 @@ def units_inside_aoi(candidate: dict, units, aoi_union, opts, workdir: str, buff
     opts = opts if opts is not None else detect.default_options(candidate["decoder"])
     poly = buffer_wgs84(aoi_union, buffer_m)
     shapely.prepare(poly)
+    fp = input_fingerprint(candidate)
     out = {}
     for u in units:
         if not u.default:
             out[u.id] = None
             continue
-        lon, lat = _unit_positions(candidate, u.id, opts, workdir, log=log, decoder_kwargs=decoder_kwargs)
+        lon, lat = _unit_positions(candidate, u.id, opts, workdir, log=log, decoder_kwargs=decoder_kwargs,
+                                   input_fp=fp)
         if not len(lon):
             out[u.id] = 0.0
             continue
@@ -1824,11 +1871,12 @@ def units_aoi_distance_m(candidate: dict, units, aoi_union, opts, workdir: str,
     utm = gs.estimate_utm_crs()
     poly = gs.to_crs(utm).iloc[0]
     tr = Transformer.from_crs("EPSG:4326", utm, always_xy=True)
+    fp = input_fingerprint(candidate)
     out = {}
     for u in units:
         if not u.default:
             continue
-        lon, lat = _unit_positions(candidate, u.id, opts, workdir, decoder_kwargs=decoder_kwargs)
+        lon, lat = _unit_positions(candidate, u.id, opts, workdir, decoder_kwargs=decoder_kwargs, input_fp=fp)
         if not len(lon):
             continue
         x, y = tr.transform(lon, lat)
@@ -1884,6 +1932,40 @@ def export_crop_guess(shp: str, product_col: str = "Product", crop_col: str = "C
     return si.crop_key(top) or ("soybeans" if "soy" in top.lower() else None)
 
 
+def export_crops(shp: str) -> tuple[str | None, dict]:
+    """(column, {crop key: readings}) of the known crops (sms_import.crop_key) a point export names over EVERY record,
+    as the app reads them (app/oced.py data_crops): its Crop column first, else its Product column (which may hold a
+    variety), any case of the name; the first of the two that names a known crop. (None, {}) when neither does or the
+    file cannot be read. More than one key: the file holds several crops, and one crop's weight to volume, dry moisture
+    and limits would convert the other crops' readings too."""
+    import pyogrio
+    from engine import sms_import as si
+    try:
+        fields = list(pyogrio.read_info(shp)["fields"])
+        cols = sorted([c for c in fields if str(c).lower() in ("crop", "product")], key=lambda c: c.lower() != "crop")
+        for c in cols:
+            v = pyogrio.read_dataframe(shp, columns=[c], read_geometry=False)[c]
+            v = v.astype(str).str.strip().replace({"": np.nan, "nan": np.nan, "None": np.nan}).dropna()
+            by = {}
+            for name, n in v.value_counts().items():
+                k = si.crop_key(name)
+                if k:
+                    by[k] = by.get(k, 0) + int(n)
+            if by:
+                return c, dict(sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))
+    except Exception:
+        return None, {}
+    return None, {}
+
+
+def several_crops_text(shp: str, col: str, by: dict) -> str:
+    """Why the import of a point export whose column `col` names several crops (`by`, export_crops) is refused."""
+    parts = ", ".join(f"{k} ({n:,} readings)" for k, n in by.items())
+    return (f"{os.path.basename(shp)}: the {col} column names more than one crop: {parts}. Nothing was converted with "
+            "one crop's weight to volume, dry moisture and limits: choose the product the import as SMS converts "
+            "every reading with (--product), or open each crop as its own file")
+
+
 # ================================================================================================ CLI
 def _print(s=""):
     print(s, flush=True)
@@ -1910,10 +1992,14 @@ def main(argv=None) -> int:
                     "pre-selected (latest-season) units")
     ap.add_argument("--year", type=int, default=None, help="keep only the units of this season")
     ap.add_argument("--allow-mixed", action="store_true", help="allow units of several fields, crops or seasons in "
-                    "one file (refused by default: one harvest per file)")
-    ap.add_argument("--crop", default=None, help=f"crop for the decoder ({', '.join(common.CROPS)}); default = monitor")
-    ap.add_argument("--test-weight", type=float, default=None, help="test weight lb/bu (decoder)")
-    ap.add_argument("--std-moisture", type=float, default=None, help="standard moisture %% (decoder)")
+                    "one file (refused by default: one harvest per file); units of several crops then need --product "
+                    "(the one crop the import as SMS converts them all with) unless --no-sms-import")
+    ap.add_argument("--crop", default=None, help=f"crop for the decoder ({', '.join(common.CROPS)}); default = monitor. "
+                    "Raw data with the import as SMS on: also the import's product unless --product is given")
+    ap.add_argument("--test-weight", type=float, default=None, help="test weight lb/bu (decoder). Raw data with the "
+                    "import as SMS on: also the import's weight to volume unless --weight-to-volume is given")
+    ap.add_argument("--std-moisture", type=float, default=None, help="standard moisture %% (decoder). Raw data with "
+                    "the import as SMS on: also the import's dry moisture unless --dry-moisture is given")
     ap.add_argument("--shrink", choices=["auto", "symmetric", "one_sided"], default=None,
                     help="how the dry yield was / is computed: the decoder's convention (default: the vendor's) and "
                          "the cleaning's moisture.shrink (auto = detected from the export)")
@@ -2200,7 +2286,28 @@ def _cli(a) -> int:
         for u in sel:
             _print(f"  {u.label}")
         crops = sorted({str(u.crop or "").strip().lower() for u in sel} - {""})
-        imp_crop = a.product or (crops[0] if crops else None)
+        if not a.no_sms_import:
+            # the decoder's crop, test weight and standard moisture given on the command line are the import's too
+            # (as the app's one product choice), unless the import's own flags say otherwise
+            from engine import sms_import as si
+            flag_m = "--std-moisture" if a.std_moisture is not None else "--standard-moisture"
+            for key, val, flag, own, what in (
+                    ("product", a.crop, "--crop", "--product", "product"),
+                    ("test_weight_lb_bu", a.test_weight, "--test-weight", "--weight-to-volume", "weight to volume"),
+                    ("dry_moisture_pct", std_m, flag_m, "--dry-moisture", "dry moisture")):
+                if val is not None and imp_set.get(key) is None:
+                    imp_set[key] = val
+                    v = val if isinstance(val, str) else f"{val:g}"
+                    _print(f"  note: {flag} {v} is also the {what} of the import as SMS (as {own} {v})")
+            # units of several crops read as one (--allow-mixed): only with the product named, never the crop whose
+            # name comes first (without --allow-mixed decode() refuses them itself)
+            keys = sorted({si.crop_key(c) or c for c in crops})
+            if a.allow_mixed and len(keys) > 1 and not imp_set.get("product"):
+                raise ValueError(f"the units selected are of more than one crop ({', '.join(crops)}): the import as SMS "
+                                 "would convert them all with one crop's weight to volume, dry moisture and limits; "
+                                 "name that crop with --product, decode each crop on its own (--units), or clean "
+                                 "without the import (--no-sms-import)")
+        imp_crop = imp_set.get("product") or (crops[0] if crops else None)
         if not a.no_sms_import:
             # the decoder gets the product's weight and moisture, unless --test-weight / --std-moisture say otherwise
             opts_i, _ri = decoder_options_for_import(opts, imp_set, imp_crop, fmt=cand["decoder"])
@@ -2226,6 +2333,12 @@ def _cli(a) -> int:
         # the crop of the export as the app takes it: an Operations Center export's crop name (its metadata), else
         # the file's Crop / Product column
         data_crop = a.crop or cand.get("crop") or export_crop_guess(shp)
+        if not (a.no_sms_import or a.product or a.crop or cand.get("crop") or cand.get("monitor_product")):
+            # a file of several crops is never converted with its most frequent one (the app converts nothing with one
+            # crop's values either and asks for the product, app/oced.py data_crops): stop and say which crops
+            col_, by_ = export_crops(shp)
+            if len(by_) > 1:
+                raise ValueError(several_crops_text(shp, col_, by_))
         imp_crop = a.product or data_crop
         imp_mon, imp_fmt = cand.get("monitor_product"), import_format(None, cand)
     if not a.no_sms_import:

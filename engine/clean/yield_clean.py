@@ -899,6 +899,15 @@ def detect_columns(columns) -> dict:
     return out
 
 
+def _to_datetime_mixed(s: pd.Series):
+    """pandas' mixed-format parse; values whose UTC offsets differ (local times across a daylight-time change, e.g.
+    -06:00 then -07:00), which pandas refuses ('Mixed timezones detected'), are all brought to UTC instead."""
+    try:
+        return pd.to_datetime(s, errors="coerce", format="mixed")
+    except (ValueError, TypeError):
+        return pd.to_datetime(s, errors="coerce", format="mixed", utc=True)
+
+
 def _parse_time(v: pd.Series):
     """(timestamps, ok): ok only when the values parse to timestamps WITH a time of day (an SMS 'Time' is a date)."""
     if pd.api.types.is_datetime64_any_dtype(v):
@@ -908,9 +917,9 @@ def _parse_time(v: pd.Series):
         try:
             t = pd.to_datetime(s, errors="coerce", format="ISO8601")
         except (ValueError, TypeError):
-            t = pd.to_datetime(s, errors="coerce", format="mixed")
+            t = _to_datetime_mixed(s)
         if t.notna().sum() < 0.99 * s.notna().sum():
-            t = pd.to_datetime(s, errors="coerce", format="mixed")
+            t = _to_datetime_mixed(s)
     if getattr(t.dt, "tz", None) is not None:
         t = t.dt.tz_convert("UTC").dt.tz_localize(None)
     good = t.notna()
@@ -1203,6 +1212,25 @@ def resolve_columns(available, S):
         raise ValueError(f"required column(s) not found: {', '.join(need)}. Map them in settings['cols'] "
                          f"(columns in the file: {list(available)})")
     return C, det
+
+
+def points_without_crs(g0, nogeom, path):
+    """A point layer read with no coordinate system (no .prj): set to WGS 84 (EPSG:4326) when every position is
+    degrees (longitude -180..180, latitude -90..90), as a field boundary without one is (engine/clean/aoi.py
+    require_degrees); else ValueError naming the file and its coordinate range (projected coordinates: metres of a UTM
+    zone ...), since the distances cannot be measured without the coordinate system."""
+    x = g0.geometry.x.to_numpy(float)[~np.asarray(nogeom, bool)]
+    y = g0.geometry.y.to_numpy(float)[~np.asarray(nogeom, bool)]
+    ok = np.isfinite(x) & np.isfinite(y)
+    if not ok.any():
+        raise ValueError(f"{os.path.basename(str(path))} has no coordinate system (.prj) and no position with "
+                         "coordinates: cannot measure distances")
+    x0, x1, y0, y1 = float(x[ok].min()), float(x[ok].max()), float(y[ok].min()), float(y[ok].max())
+    if not (-180 <= x0 <= x1 <= 180 and -90 <= y0 <= y1 <= 90):
+        raise ValueError(f"{os.path.basename(str(path))} has no coordinate system (.prj) and its coordinates "
+                         f"({x0:,.0f} .. {x1:,.0f}, {y0:,.0f} .. {y1:,.0f}) are not degrees: cannot measure distances; "
+                         "add the file's .prj (e.g. its UTM zone) next to it and load it again")
+    return g0.set_crs("EPSG:4326")
 
 
 def _is_wgs84(crs) -> bool:
@@ -2019,7 +2047,11 @@ def clean(path, S, C, log=print, source=None, import_readings=None):
     if nogeom.all():
         raise ValueError(f"none of the {n_in:,} records has a geometry (position)")
     if g0.crs is None:
-        raise ValueError("the input shapefile has no .prj (coordinate system): cannot measure distances")
+        # as a field boundary without one (engine/clean/aoi.py read_plan): degrees are taken as WGS 84, any other
+        # coordinates are refused with their range (the distances cannot be measured without the coordinate system)
+        g0 = points_without_crs(g0, nogeom, path)
+        warnings.append(f"{os.path.basename(str(path))} has no coordinate system (no .prj): its positions are degrees, "
+                        "taken as WGS 84 longitude / latitude (EPSG:4326); the clean and flagged files carry that .prj")
     C = dict(C)
     tk0 = ticket_spec(S)
     if tk0 is not None and not tk0["legacy"]:
@@ -3055,6 +3087,15 @@ def clean(path, S, C, log=print, source=None, import_readings=None):
     means = (machines_mod.machine_means(g, alive, y_map.to_numpy(float), moi_arr, area_ac.to_numpy(float),
                                         ywet.to_numpy(float) if ywet is not None else None)
              if (several or totals) else None)
+    if means and sms_scale is not None:
+        # beside the swept area as logged, the area of the map after Optimize Swath Widths (the Sessions table's
+        # area): the report's Combines table gives each combine's area and field mean on it, as the sessions do.
+        # Record only: nothing in the cleaning reads these keys
+        opt_m = machines_mod.machine_means(g, alive, y_map.to_numpy(float), moi_arr, area_map, wet_map)
+        for m_, v_ in opt_m.items():
+            if m_ in means:
+                means[m_].update(area_opt_ac=v_["area_ac"], wet_opt_bu=v_["wet_bu"],
+                                 mass_per_area_opt=v_["mass_per_area_mean"])
     levels_m, validation, tests, ref, ticket_test = None, None, [], None, None
     minfo = {}
     applied = {m: 1.0 for m in machs}
@@ -3102,6 +3143,19 @@ def clean(path, S, C, log=print, source=None, import_readings=None):
                 ref = str(Mset["reference"]) if str(Mset["reference"]) in machs else str(kept_by.idxmax())
             levels_m = machines_mod.per_machine_levels(totals, means, ref, warnings)
             if levels_m is not None:
+                # said, not changed (the files stay as they are): L_m is ticket_m over the WET integral of the
+                # combine, whatever the basis named for the weights; and the column named to map is Yld_Harm
+                # (yield x L_m / L_ref), while Yld_Level (yield x L_m) is the one leveled to each combine's weight
+                pm_basis = str((tk or {}).get("basis") or S.get("scale_ticket_basis") or "wet").lower()
+                if pm_basis != "wet":
+                    warnings.append(f"per-machine weights with a {pm_basis} basis: each combine's L_m is its weight "
+                                    "over its WET integral (machines.totals_bu are read as wet weights), so the "
+                                    "closure against the field total on the dry basis does not hold; give the "
+                                    "per-machine weights wet, or the field total only")
+                warnings.append("per-machine weights: Yld_Level (yield x L_m) is the column leveled to each "
+                                "combine's own weight; the column named to map, Yld_Harm (yield x L_m / L_ref), "
+                                "equals it only when the reference combine's L_ref is 1, so map Yld_Level to carry "
+                                "the weights")
                 validation = machines_mod.validate_totals(levels_m, tests, ref, Mset)
                 applied = {m: float(levels_m[m]["relative_to_ref"]) for m in machs}
 
@@ -3826,12 +3880,12 @@ def figures(g, R, diag, ycol, tag, out):
         ax.grid(False)
         for sp_ in ax.spines.values():
             sp_.set_visible(False)
-    fig.suptitle(f"{tag}: yield export before and after cleaning, each reading as the strip its header swept since "
-                 "the previous reading. Bottom row: points removed by each filter group (orange) over all export points "
-                 "(grey)"
-                 + (" Blue outline: field of interest"
-                                                              + (", grey: plots" if plan.is_plan else "")
-                                                              if plan is not None else ""),
+    # the title wrapped to the width of the maps (one long line widened the saved canvas and printed the maps small)
+    fig.suptitle(_wrap(f"{tag}: yield export before and after cleaning, each reading as the strip its header swept "
+                       "since the previous reading. Bottom row: points removed by each filter group (orange) over all "
+                       "export points (grey)"
+                       + (". Blue outline: field of interest" + (", grey: plots" if plan.is_plan else "")
+                          if plan is not None else ""), MAP_TITLE_CHARS),
                  x=0.08, y=0.94, ha="left", fontsize=11.5, color=INK)
     files["map"] = os.path.join(out, "fig_clean_map.png")
     fig.savefig(files["map"], bbox_inches="tight")
@@ -4015,9 +4069,10 @@ def figures_sms(g, R, diag, tag, out):
         ax.grid(False)
         for sp_ in ax.spines.values():
             sp_.set_visible(False)
-    fig.suptitle(f"{tag}: SMS 3-sigma cleaning; before: each reading as the strip its header swept, after: SMS's own "
-                 "rectangles as Optimize Swath Widths left them. Bottom row: points removed by each step (orange) over all export points "
-                 "(grey)", x=0.08, y=0.94, ha="left", fontsize=11.5, color=INK)
+    fig.suptitle(_wrap(f"{tag}: SMS 3-sigma cleaning; before: each reading as the strip its header swept, after: SMS's "
+                       "own rectangles as Optimize Swath Widths left them. Bottom row: points removed by each step "
+                       "(orange) over all export points (grey)", MAP_TITLE_CHARS),
+                 x=0.08, y=0.94, ha="left", fontsize=11.5, color=INK)
     files["map"] = os.path.join(out, "fig_clean_map.png")
     fig.savefig(files["map"], bbox_inches="tight")
     plt.close(fig)
@@ -4167,6 +4222,14 @@ def _wrap(text: str, width: int) -> str:
     return "\n".join(textwrap.wrap(text, width))
 
 
+MAP_TITLE_CHARS = 120        # the before / after map's title per line: the width of its 13 in figure at 11.5 pt
+
+
+def _wrap_lines(text: str, width: int) -> str:
+    """Each line of a title wrapped on its own (a panel's title that would run into the next panel)."""
+    return "\n".join(_wrap(line, width) or line for line in str(text).split("\n"))
+
+
 def combine_order(g, keep, RM) -> tuple:
     """(the combine of every reading, the combines with kept readings: the reference first, then by kept points)."""
     mach = g["_machine"].astype(str).to_numpy()
@@ -4240,7 +4303,8 @@ def figure_combines(g, R, diag, tag, out, q, px, py, ex, ey, before, ylab):
     for ax, v, title in panels:
         mp = _strips(ax, q[keep], px[keep], py[keep], v[keep], cmap, lo, hi)
         sc = mp if mp is not None else sc
-        ax.set_title(title, loc="left")
+        # wrapped to the panel's width: a long column name ran into the next panel's title
+        ax.set_title(_wrap_lines(title, int(fig_w / nmap * 6.5)), loc="left")
     for k, ax in enumerate(axs):
         _map_axes(ax, ex, ey, left=(k == 0))
     _outline(axs, g, diag)
@@ -4757,16 +4821,15 @@ def write_all(path, out, tag, S, g0, g, gx, gy, R, diag, log=print):
             why_lo = (f"the {n_lo:,} readings Import as SMS left out below its minimum, in the monitor total L is "
                       f"built on, carry the rest: {float(L.get('import_left_out_leveled_bu') or 0):,.2f} bu leveled")
             if abs(float(gap) - float(pp)) <= 0.05:
-                sums = (f": over every processed reading this column ({what_col}) sums to {float(gap):+.2f} % of the "
-                        f"weight compared: {why_lo}")
+                sums = (f": over every processed reading this column ({what_col}) sums to {vs_weight(gap)}: "
+                        f"{why_lo}")
             else:
-                sums = (f": over every processed reading {L.get('integral_column')} x L sums to {float(pp):+.2f} % of "
-                        f"the weight compared ({why_lo}) and this column ({what_col}) to {float(gap):+.2f} % of it"
-                        + shrink_why)
+                sums = (f": over every processed reading {L.get('integral_column')} x L sums to {vs_weight(pp)} "
+                        f"({why_lo}) and this column ({what_col}) to {vs_weight(gap)}" + shrink_why)
         else:
             sums = (f": over every processed reading {L.get('integral_column')} x L sums to the weight compared and "
                     f"this column ({what_col}) "
-                    + (f"to {float(gap):+.2f} % of it" if gap is not None else "to a total not measured")
+                    + (f"to {vs_weight(gap)}" if gap is not None else "to a total not measured")
                     + shrink_why)
         R["yield_column_note"] = (
             f"{col} = the {'symmetric dry yield (Yld_Dry_Sy)' if sym else 'mapped dry yield'}"
@@ -4856,8 +4919,8 @@ def write_all(path, out, tag, S, g0, g, gx, gy, R, diag, log=print):
                        clean_file_level_vs_ticket_pct=100 * (c_sum / float(tick_c) - 1),
                        clean_file_level_sum_from=fsrc,
                        removed_share_of_leveled_pct=(100 * (1 - c_sum / float(all_sum)) if all_sum else None))
-            more = (f"; the clean file's {fcol} sums to {c_sum:,.2f} bu, {lv_['clean_file_level_vs_ticket_pct']:+.2f} % "
-                    "of the weight compared (" + fsrc + ")"
+            more = (f"; the clean file's {fcol} sums to {c_sum:,.2f} bu, "
+                    f"{vs_weight(lv_['clean_file_level_vs_ticket_pct'])} (" + fsrc + ")"
                     + (f": the readings the cleaning removed carry {lv_['removed_share_of_leveled_pct']:.2f} % of the "
                        "leveled grain" if lv_.get("removed_share_of_leveled_pct") is not None else ""))
             if R.get("yield_column_note"):
@@ -4869,11 +4932,19 @@ def write_all(path, out, tag, S, g0, g, gx, gy, R, diag, log=print):
     F["report_pdf"] = os.path.join(out, tag + "_cleaning_report.pdf")
     R["files"] = F
     log("  report ...")
-    from engine.report.clean_report import make_report
-    make_report(R, F["report_pdf"])
-    with open(F["json"], "w", encoding="utf-8") as f:
-        json.dump(R, f, indent=1, default=_json_default)
+    from engine.report.clean_report import make_report, report_and_record
+    report_and_record(make_report, R, F, _json_default)     # the record is written even when the PDF cannot be
     return R
+
+
+def vs_weight(gap) -> str:
+    """A signed gap to the grower's weight (%) said in words, one wording for the record, the report, the command line
+    and the app: '0.07 % below the weight compared', '1.20 % above the weight compared', 'equal to the weight compared'
+    (within 0.005 %). Never '+0.07 % of the weight compared', which reads as a share of it."""
+    g = float(gap)
+    if abs(g) < 0.005:
+        return "equal to the weight compared"
+    return f"{abs(g):.2f} % {'below' if g < 0 else 'above'} the weight compared"
 
 
 def wdth_raw_what(import_record) -> str:

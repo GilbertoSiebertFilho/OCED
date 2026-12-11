@@ -43,6 +43,8 @@ MEAN_COLS = ("elevation", "elevation_")
 SQFT_PER_AC = 43560.0
 SAMPLE_N = 20000                # records drawn at random to tell a section export from a per-second one
 SAMPLE_SHARED = 0.05            # ... a section export when more than this share of them shares its machine and second
+SPREAD_HEADERS = 2.0            # without a machine column: elements of one second this many header widths from their
+SPREAD_MIN_M = 30.0             # mean (and at least this far) in more than SAMPLE_SHARED of the seconds -> warning
 
 
 def _col(columns, names):
@@ -68,12 +70,48 @@ def is_section_export(path: str) -> bool:
     return bool(d.duplicated(keys, keep=False).mean() > SAMPLE_SHARED)
 
 
+def several_machines_warning(name: str, gx, gy, x, y, gid, act, header_ft: float, crs) -> str | None:
+    """The warning for an export without a machine column whose elements of one second lie farther apart than one
+    header can hold (more than SPREAD_HEADERS header widths, at least SPREAD_MIN_M, from the second's mean position) in
+    more than SAMPLE_SHARED of its seconds: two combines logged at the same seconds, merged by the collapse. None
+    otherwise. gx, gy: every element's position; x, y: each second's mean (index gid); act: the elements with an area."""
+    fx = fy = 1.0
+    geographic = bool(getattr(crs, "is_geographic", False)) if crs is not None else (
+        bool(len(gx)) and np.nanmax(np.abs(gx)) <= 180 and np.nanmax(np.abs(gy)) <= 90)
+    if geographic:
+        lat = np.radians(np.nanmedian(gy)) if len(gy) else 0.0
+        fx, fy = 111_320.0 * np.cos(lat), 110_540.0
+    elif crs is not None:
+        try:
+            fx = fy = float(crs.axis_info[0].unit_conversion_factor)
+        except (AttributeError, IndexError, TypeError, ValueError):
+            fx = fy = 1.0
+    n_grp = len(x)
+    if not n_grp:
+        return None
+    d = np.hypot((gx - x[gid]) * fx, (gy - y[gid]) * fy)
+    far = np.zeros(n_grp)
+    sel = act & np.isfinite(d)
+    np.maximum.at(far, gid[sel], d[sel])
+    n_act = np.bincount(gid[act], minlength=n_grp)
+    multi = n_act >= 2
+    limit = max(SPREAD_HEADERS * header_ft * 0.3048, SPREAD_MIN_M)
+    hit = multi & (far > limit)
+    if not multi.any() or hit.sum() <= SAMPLE_SHARED * multi.sum():
+        return None
+    return (f"{name}: the export has no machine column, and in {int(hit.sum()):,} of its {int(multi.sum()):,} seconds "
+            f"with several elements these lie up to {float(far[hit].max()):,.0f} m from each other's mean (a header of "
+            f"{header_ft:g} ft holds them within {header_ft * 0.3048 / 2:,.0f} m): it seems to hold more than one "
+            "combine, whose readings of the same second are merged into one here. Export it again with the machine "
+            "column (or one file per combine) to read each combine on its own")
+
+
 def collapse(path: str, out_shp: str, log=print) -> dict:
     """Write out_shp: one point per machine and second from the section-element export at path (module doc), in
     the order machine, then time. Two reads keep the memory low on a large export (millions of elements): the
     keys, the numbers and the positions of every element, then every column of the first element of each second.
     Returns {"n_in", "n_out", "dropped", "header_ft", "area_ac", "machine_col", "time_col", "crop",
-    "monitor_product", "machine_serials", "machines_renamed"} (crop and monitor_product None, machine_serials {}
+    "monitor_product", "machine_serials", "machines_renamed", "warnings"} (crop and monitor_product None, machine_serials {}
     without the export's Deere metadata; machine_serials = {Machine column value: serial number (VIN)},
     detect.machine_serials). The Machine column of the result carries those serials in place of the export's index
     ('1', '2' ...: machines_renamed), as SMS names the datasets of the export, so that the per-combine cleaning, the
@@ -120,10 +158,17 @@ def collapse(path: str, out_shp: str, log=print) -> dict:
     out[wcol] = np.minimum(w_sum, header)
     for c in numeric:
         out[c] = wmean(num(c)) if c.lower() in PER_AREA else amean(num(c))
-    x = amean(g.geometry.x.to_numpy(float))
-    y = amean(g.geometry.y.to_numpy(float))
+    gx, gy = g.geometry.x.to_numpy(float), g.geometry.y.to_numpy(float)
+    x = amean(gx)
+    y = amean(gy)
     out["N_Elem"] = np.bincount(gid, minlength=n_grp).astype(int)
     n_in = len(g)
+    warnings = []
+    if not mcol:
+        w = several_machines_warning(os.path.basename(path), gx, gy, x, y, gid, act, header, crs)
+        if w:
+            warnings.append(w)
+            log("WARNING: " + w)
     del g
     out = gpd.GeoDataFrame(out, geometry=gpd.points_from_xy(x, y), crs=crs)[ok]
     # machine, then time: an export ordered by section first sees the seconds of its first section's track
@@ -146,7 +191,7 @@ def collapse(path: str, out_shp: str, log=print) -> dict:
     res = {"n_in": int(n_in), "n_out": int(len(out)), "dropped": int((~ok).sum()), "header_ft": round(header, 2),
            "area_ac": float((out[dcol] * out[wcol]).sum() / SQFT_PER_AC), "machine_col": mcol, "time_col": tcol,
            "crop": None, "monitor_product": None, "machine_serials": {},
-           "machines_renamed": {k: s for k, s in serials.items()} if serials else {}}
+           "machines_renamed": {k: s for k, s in serials.items()} if serials else {}, "warnings": warnings}
     if os.path.isfile(meta_src):
         import shutil
         from engine.formats import common, detect

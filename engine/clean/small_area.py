@@ -78,7 +78,8 @@ METHODS = {"ground": "grain / ground",
            "sms": "as SMS's query"}
 METHOD_HELP = {
     "ground": "every reading inside the polygon, whatever the cleaning did with it, and those the import left out "
-              "(read from the decoded file); each logged strip clipped by the line; grain = dry yield x logged area "
+              "below its minimum (read from the decoded file; not those above its maximum, as the field's level); "
+              "each logged strip clipped by the line; grain = dry yield x logged area "
               "x share inside; ground = the area the clipped strips cover (overlaps once); yield = grain / ground",
     "cleaned": "the readings the cleaning kept, at the clean file's strip (Wdth_Opt x Dist_Opt), under the edge "
                "rule, area-weighted (the 0.3.6 figure)",
@@ -91,6 +92,8 @@ BLOCK_M = 30.0                            # its blocks: about 30 m of consecutiv
 SEED = 20261120                           # fixed: same file, same polygons, same options -> same numbers
 TRANSIENT_M = 10.0                        # the first / last 10 m of a pass (the elevator filling, emptying)
 TRANSIENT_WARN = 0.15                     # a warning when they are more than 15 % of the ground
+REMOVED_WARN_PP = 5.0                     # a warning when the removed readings' share of the grain exceeds their
+                                          # share of the ground by more than 5 points (a removed yield spike)
 PASS_TURN_DEG = 60.0                      # a new pass: a heading change of more than 60 deg,
 PASS_STEP = (1.5, 0.3)                    # or a step longer than 1.5 x the distance + 0.3 m (the replay's rule)
 SAME_SPOT_DEG = 1e-7                      # one logged position: within 1e-7 deg (about 1 cm) in lon and in lat
@@ -1082,13 +1085,18 @@ def run(flagged_path: str, polygons_path: str, out_dir: str, tag: str, rule: str
            "method": method, "method_text": METHODS[method], "method_help": METHOD_HELP[method],
            "ground_rule": (f"grain = {CU['yield']} (as imported) x {_dist_text(CU)} x {_width_text(CU)} x the share "
                            "of the logged strip inside the line, over every reading touching the polygon (kept, "
-                           "removed by the cleaning or by hand" + (", left out by the import" if used else "")
+                           "removed by the cleaning or by hand" + (", left out by the import below its minimum"
+                                                                    if used else "")
+                           + (", not those the import left out above its maximum, as the field's level" if used
+                              else "")
                            + "); ground = the area of the union of the clipped strips; the strips as logged "
                            "(X_log / Y_log), their heading turned from true north to grid north"),
            "decoded": {"used": used, "file": (os.path.basename(dpath) if dpath else None),
                        "added": int(M["decoded_added"]) if used else 0,
                        "note": dnote or (None if used else "grain / ground from the flagged file only")},
-           "grid_heading": {"on": True, "convergence_deg": float(M["convergence_deg"])},
+           "grid_heading": {"on": True, "convergence_deg": float(M["convergence_deg"]),
+                            "applies_to": "grain / ground only: the cleaned map average and SMS's query draw the "
+                                          "strips with the heading as logged (true north) on the grid"},
            "duplicates": int(M["duplicates"]), "interior_m": float(M["interior_m"]), "cv_pct": M["cv_pct"],
            "pairs": M["pairs"], "polygons": _json_polys(M["polygons"]),
            "files": {"csv": csv, "zip": shp_zip, "parts_zip": parts_zip, "ground_zip": ground_zip}}
@@ -1331,6 +1339,8 @@ def report_section(story, R, num) -> int:
         warn = [f"{p['name']}: {(p.get('ground') or {}).get('transient_ground_pct'):.0f} % of the ground is the "
                 f"first or last {TRANSIENT_M:g} m of a pass (filling / emptying)"
                 for p in X["polygons"] if (p.get("ground") or {}).get("transient_warning")]
+        warn += [removed_warning_text(p) for p in X["polygons"] if (p.get("ground") or {}).get("removed_warning")]
+        warn += [above_max_text(p) for p in X["polygons"] if (p.get("ground") or {}).get("above_max_left_out")]
         for line in warn + list(X.get("notes") or []):
             story.append(Paragraph(e_(line), cr.BODY))
         if X.get("pairs"):
@@ -1904,7 +1914,7 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0, dr
     (nothing changes here: grain / ground already counts them); the rows then say 'hand' ('removed' / 'put_back' /
     '')."""
     from engine.clean.manual_edits import STEP as HAND
-    from engine.clean.yield_clean import IMPORT_MIN_STEP
+    from engine.clean.yield_clean import IMPORT_MAX_STEP, IMPORT_MIN_STEP
     fps = A["fp"]
     tree = shapely.STRtree(fps)
     gm = g.buffer(float(margin_m)) if margin_m and margin_m > 0 else g
@@ -1912,6 +1922,10 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0, dr
     m = len(near)
     edited = drop is not None or back is not None
     dr = np.isin(near, np.asarray(list(drop) if drop is not None else [], np.int64)) if m else np.zeros(0, bool)
+    # 0.4.8: a reading the import left out ABOVE its maximum (a yield it judged implausible, which the field's level
+    # L leaves out too) is not grain of the polygon: out of grain and ground as a hand drop, its own grain said apart
+    over = ((A["src"][near] == "decoded") & np.array([str(s_) == IMPORT_MAX_STEP for s_ in A["step"][near]], bool)
+            if m else np.zeros(0, bool))
     touch = shapely.intersects(g, fps[near]) if m else np.zeros(0, bool)
     clipped = shapely.intersection(fps[near], g) if m else np.array([], object)
     fa = shapely.area(fps[near]) if m else np.zeros(0)
@@ -1919,8 +1933,9 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0, dr
     full_ac = A["full_ac"][near]
     clip_ac = share * full_ac
     yv = A["yield"][near]
-    grain = np.where(np.isfinite(yv) & ~dr, yv, 0.0) * clip_ac
-    areal = touch & (fa > 0) & (share > 0) & ~dr
+    over_grain = float((np.where(np.isfinite(yv), yv, 0.0) * clip_ac)[touch & over & ~dr].sum()) if m else 0.0
+    grain = np.where(np.isfinite(yv) & ~dr & ~over, yv, 0.0) * clip_ac
+    areal = touch & (fa > 0) & (share > 0) & ~dr & ~over
     cl = np.array([clipped[j] if areal[j] else None for j in range(m)], dtype=object)
     parts = np.zeros(m)
     ground = 0.0
@@ -1928,7 +1943,7 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0, dr
         jj = np.flatnonzero(areal)
         parts[jj] = _ground_parts(np.asarray([cl[j] for j in jj], dtype=object), A["order"][near][jj])
         ground = float(shapely.area(shapely.union_all([cl[j] for j in jj])) / M2_PER_AC)
-    T = touch & ~dr                                     # the readings counted (all touching without hand edits)
+    T = touch & ~dr & ~over                             # the readings counted (all touching without hand edits)
     keep, rem, src, step = A["keep"][near], A["rem"][near], A["src"][near], A["step"][near]
     hand = (src == "flagged") & ~keep & np.array([str(r) == HAND for r in rem], bool)
     auto = (src == "flagged") & ~keep & ~hand
@@ -1950,9 +1965,17 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0, dr
            "below_min_ground_pct": (100.0 * float(parts[T & below].sum()) / ground if ground > 0 else None),
            "transient": int((T & trans).sum()),
            "transient_ground_pct": (100.0 * float(parts[T & trans].sum()) / ground if ground > 0 else None),
-           "no_yield": int((T & ~np.isfinite(yv)).sum())}
+           "no_yield": int((T & ~np.isfinite(yv)).sum()),
+           "above_max_left_out": int((touch & over & ~dr).sum()), "above_max_grain_bu": over_grain}
     fig["transient_warning"] = bool(fig["transient_ground_pct"] is not None
                                     and fig["transient_ground_pct"] > 100 * TRANSIENT_WARN)
+    # 0.4.8: the readings the cleaning removed carry a larger share of the polygon's grain than of its ground (a
+    # removed yield spike): the figure counts them (whatever the cleaning did), the cleaned map average does not
+    rg = (T & (auto | hand))
+    fig["removed_grain_pct"] = (100.0 * fig["removed_grain_bu"] / gsum if gsum > 0 else None)
+    fig["removed_ground_pct"] = (100.0 * float(parts[rg].sum()) / ground if ground > 0 else None)
+    fig["removed_warning"] = bool(fig["removed_grain_pct"] is not None and fig["removed_ground_pct"] is not None
+                                  and fig["removed_grain_pct"] - fig["removed_ground_pct"] > REMOVED_WARN_PP)
     fig["spread"] = _spread(yv[T], clip_ac[T], A["pass"][near][T], A["len_m"][near][T], ground, name)
     status = np.where(left, "left_out", np.where(hand, "hand", np.where(auto, "removed", "kept"))).astype(object)
     sms_in = set(sms_in or ())
@@ -1969,6 +1992,10 @@ def measure_ground(A: dict, g, name: str, sms_in=None, margin_m: float = 0.0, dr
     if "id" in A:
         rows["id"] = A["id"][near]
     return fig, rows
+
+
+ABOVE_MAX_TEXT = ("Left out by the import above its maximum yield (read from the decoded file): a yield the import "
+                  "judged implausible, not counted in grain / ground (as the field's level leaves it out)")
 
 
 STATUS_TEXT = {"kept": "Kept by the cleaning",
@@ -2063,7 +2090,31 @@ def _status_line(D: dict, j: int, stt: str, by: str) -> str:
     boundary's clip left out before the cleaning says so (CLIPPED_TEXT), not 'left out by the import'."""
     if clipped_by_boundary(D, j):
         return _first_cap(CLIPPED_TEXT) + " (read from the decoded file): counted in grain / ground"
+    if stt == "left_out" and is_above_max(D, j):
+        return ABOVE_MAX_TEXT
     return STATUS_TEXT[stt].format(by=by)
+
+
+def removed_warning_text(p: dict) -> str:
+    """The warning of a polygon whose removed readings carry more of its grain than of its ground (removed_warning)."""
+    G = p.get("ground") or {}
+    return (f"{p['name']}: the readings the cleaning removed carry {float(G['removed_grain_pct']):.2f} % of the grain "
+            f"on {float(G['removed_ground_pct']):.2f} % of the ground; grain / ground counts them (a removed yield "
+            "spike raises it): compare with the cleaned map average of this polygon")
+
+
+def above_max_text(p: dict) -> str:
+    """The line of a polygon with readings the import left out above its maximum (not counted, 0.4.8)."""
+    G = p.get("ground") or {}
+    return (f"{p['name']}: {int(G['above_max_left_out']):,} reading(s) the import left out above its maximum yield "
+            f"({float(G.get('above_max_grain_bu') or 0):,.2f} bu at their logged yield) are not counted in grain / "
+            "ground, as the field's level leaves them out")
+
+
+def is_above_max(D: dict, j: int) -> bool:
+    """Row j of grain / ground's rows is a reading the import left out above its maximum yield (0.4.8: not counted)."""
+    from engine.clean.yield_clean import IMPORT_MAX_STEP
+    return str(D["status"][j]) == "left_out" and str(D["step"][j]) == IMPORT_MAX_STEP
 
 
 def _ft2(ac) -> str:

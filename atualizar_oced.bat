@@ -7,6 +7,8 @@ rem their place and checks that the code compiles; on any failure the previous v
 rem with the version they test (python -m pytest -q tests in this folder). Never touched: the work folder
 rem (workspace), the Python environment (.venv) and this file itself: when the new version has another
 rem updater it is saved beside it as atualizar_oced.new.bat (a running .bat cannot replace itself), with a message.
+rem The package lists and the updater are compared line by line (:samelines), not byte by byte: a copy with
+rem Windows line ends and GitHub's zip with Unix ones are the same files.
 rem Close the app (its black window) before running this. Messages in Portuguese without accents (any code page).
 setlocal EnableExtensions
 cd /d "%~dp0"
@@ -25,7 +27,8 @@ echo.
 pause
 
 if not exist "app\oced.py" goto notoced
-rem the app listens on port 8502 while it is open (a listening socket: remote address 0.0.0.0:0 or [::]:0)
+rem the app listens on port 8502 while it is open (a listening socket: remote address 0.0.0.0:0 or [::]:0; local
+rem address 127.0.0.1:8502 / [::1]:8502 since it is bound to localhost, every interface in older versions)
 netstat -ano | findstr /r /c:":8502  *0\.0\.0\.0:0 " /c:":8502  *\[::\]:0 " >nul
 if not errorlevel 1 goto running
 
@@ -49,9 +52,11 @@ set "BAK=_backup\%STAMP%"
 if not exist "%BAK%" mkdir "%BAK%"
 if not exist "%BAK%" goto nobackup
 
+rem the package lists compared line by line: a copy with Windows line ends (CRLF: a USB install, a git clone)
+rem and the zip of GitHub (LF) hold the same packages; only a changed line asks for install_oced.bat
 set "NEEDPIP=0"
-fc /b "requirements.txt" "%SRC%\requirements.txt" >nul 2>nul || set "NEEDPIP=1"
-fc /b "constraints.txt" "%SRC%\constraints.txt" >nul 2>nul || set "NEEDPIP=1"
+call :samelines "requirements.txt" "%SRC%\requirements.txt" || set "NEEDPIP=1"
+call :samelines "constraints.txt" "%SRC%\constraints.txt" || set "NEEDPIP=1"
 
 echo  3/4 guardando a versao atual em %BAK% e copiando a nova ...
 for %%d in (%DIRS%) do if exist "%%d" move "%%d" "%BAK%\%%d" >nul
@@ -74,7 +79,7 @@ if errorlevel 1 goto rollback
 rem a new updater is saved beside this one (a running .bat must not be replaced)
 set "NEWBAT=0"
 if not exist "%SRC%\atualizar_oced.bat" goto batdone
-fc /b "atualizar_oced.bat" "%SRC%\atualizar_oced.bat" >nul 2>nul || set "NEWBAT=1"
+call :samelines "atualizar_oced.bat" "%SRC%\atualizar_oced.bat" || set "NEWBAT=1"
 if "%NEWBAT%"=="1" copy /y "%SRC%\atualizar_oced.bat" "atualizar_oced.new.bat" >nul
 :batdone
 
@@ -140,3 +145,11 @@ goto fail
 echo.
 pause
 exit /b 1
+
+rem ---- :samelines a b - errorlevel 0 when the text files a and b hold the same lines (line ends CRLF or LF
+rem alike, the case of every letter kept); 1 when they differ, one is missing or PowerShell cannot compare them
+:samelines
+set "OCED_CMP_A=%~1"
+set "OCED_CMP_B=%~2"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; try { $a = @(Get-Content -LiteralPath $env:OCED_CMP_A); $b = @(Get-Content -LiteralPath $env:OCED_CMP_B) } catch { exit 1 }; if ($a.Count -ne $b.Count) { exit 1 }; for ($i = 0; $i -lt $a.Count; $i++) { if ($a[$i] -cne $b[$i]) { exit 1 } }; exit 0" >nul 2>nul
+exit /b %errorlevel%

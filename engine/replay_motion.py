@@ -74,15 +74,21 @@ HOW EACH THING IS DERIVED (the constants below, all in this module):
   at most HOLD_MAX_S ('no log': drawn faint where it was last logged, counted as no record, never as stopped), else
   an estimated smooth path (cubic Hermite) marked estimated, up to EST_MAX_S; a longer gap (a night) hides the
   machine and leaves that time out of its time in the field (and out of the file: a hidden stretch longer than
-  HIDE_CUT_S is not drawn sample by sample, the unit's 'cuts' say where the time jumps);
+  HIDE_CUT_S is not drawn sample by sample, the unit's 'cuts' say where the time jumps). Each gap is classed on its
+  own (0.4.8): a lone record between two gaps keeps them apart wherever it falls against the grid;
+- the time counted: from the first reading of the file on (the replay's time 0, where it starts playing); what the
+  logs hold before it is neither played nor counted (0.4.8), and a note says how long it was;
+- the grid's limit: MOTION_MAX_GRID samples for all the machines together (the combines of the readings first); a
+  machine past it is left out with a note (0.4.8: never a silent failure);
 - the field window: each machine is shown from its first fix to its last fix within FIELD_PAD_M of the readings'
   box (the drive to the next field is left out and said);
 - unloading: the auger channel's on-times (at least UNLOAD_MIN_S, gaps up to UNLOAD_MERGE_S joined); the grain moved =
-  the tank mass before minus after; the cart beside it = the cart axle in the combine's frame within the box around
-  the spout position (BESIDE_* around the median position of the carts while the augers ran) with the headings within
-  BESIDE_DH; 'on the go' when the combine moved for at least half of the auger time, else 'stopped'; without an
-  auger channel the unloadings are the times a cart is beside a combine for at least BESIDE_MIN_S (inferred); with
-  neither an auger channel nor a tractor in the logs the unloadings are not known (field['known'] False), never 0;
+  the tank mass before minus after (no tank mass in the logs: not known, None, never 0); the cart beside it = the
+  cart axle in the combine's frame within the box around the spout position (BESIDE_* around the median position of
+  the carts while the augers ran) with the headings within BESIDE_DH; 'on the go' when the combine moved for at least
+  half of the auger time, else 'stopped'; without an auger channel the unloadings are the times a cart is beside a
+  combine for at least BESIDE_MIN_S (inferred); with neither an auger channel nor a tractor in the logs the
+  unloadings are not known (field['known'] False), never 0;
 - an auger on-time in which the tank's mass fell by one of its logged steps or less moved no grain: it is counted
   apart ('auger_no_grain'), not as an unloading, and is in no count, time or mass of the unloadings;
 - the tractors: a machine with no grain-flow channel is taken as the tractor with the grain cart only when it was in
@@ -133,6 +139,8 @@ MOTION_MAX_BYTES = 3_000_000   # the encoded tracks above this are thinned (ever
 MAX_STEP = 8               # ... at most every 8th (1.6 s)
 MOTION_MAX_SAMPLES = 1_000_000   # ... and above this many drawn samples of all the machines (the player's memory)
 HIDE_CUT_S = 60.0          # a hidden stretch (a night) longer than this is left out of the drawn samples (a 'cut')
+MOTION_MAX_GRID = 8_000_000   # the DT_S grid samples of all the machines together (the memory of the motion: about
+                              # 18.5 days in the field for one machine): a machine past it is left out, with a note
 TANK_PCT_Q = 0.001         # the tank's fill in the file, in steps of this (the display logs it in 0.4 % steps)
 # defaults of a typical articulated 4WD tractor (a 9R) with a grain cart (m): joint behind the receiver, joint to rear
 # axle, rear axle to drawbar, drawbar to cart axle; 'front': joint to front axle. L is replaced by the cart length the
@@ -431,6 +439,17 @@ def _runs(mask) -> list:
     return list(zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist()))
 
 
+def _gap_runs(gid) -> list:
+    """The runs [a, b) of grid samples inside one logging gap each: gid is the index of the fix that ends the gap of a
+    sample (-1 outside a gap); a change of gid starts a new run, so two gaps next to each other stay two."""
+    gid = np.asarray(gid, np.int64)
+    if not len(gid):
+        return []
+    cut = np.flatnonzero(np.diff(gid) != 0) + 1
+    b = np.r_[0, cut, len(gid)]
+    return [(int(a), int(e)) for a, e in zip(b[:-1], b[1:]) if gid[a] >= 0]
+
+
 def _gauss(v, sigma_n, seg):
     """Gaussian smoothing (sigma in samples) inside each segment id of seg (never across a gap); NaN kept."""
     out = np.array(v, float)
@@ -487,8 +506,10 @@ def _any_section_on(cw, t) -> np.ndarray:
 
 
 # ------------------------------------------------------------------------------------------------- one machine's track
-def _track(u: dict, lat0: float, lon0: float, box=None) -> dict | None:
-    """The smoothed track of one machine on the DT_S grid (local metres east / north of lat0, lon0)."""
+def _track(u: dict, lat0: float, lon0: float, box=None, max_n: int | None = None) -> dict | None:
+    """The smoothed track of one machine on the DT_S grid (local metres east / north of lat0, lon0). max_n: the grid
+    samples it may take (the grid spans its first to its last position in the field, nights included); more:
+    {"too_long": samples, "span_s": seconds} and no track."""
     gn = u["gnss"]
     if gn is None or not len(gn):
         return None
@@ -513,6 +534,9 @@ def _track(u: dict, lat0: float, lon0: float, box=None) -> dict | None:
         if ii[-1] < len(t) - 1:
             far = float(np.max(np.hypot(x[ii[-1]:] - (x0 + x1) / 2, y[ii[-1]:] - (y0 + y1) / 2)))
             note = (t1, far)
+    n_grid = (t1 - t0) // int(DT_S * 1000) + 1
+    if max_n is not None and n_grid > max_n:
+        return {"too_long": int(n_grid), "span_s": (t1 - t0) / 1000.0}
     tg = np.arange(t0, t1 + 1, int(DT_S * 1000), dtype=np.int64)
     n = len(tg)
     xi, yi = np.interp(tg, t, x), np.interp(tg, t, y)
@@ -520,9 +544,12 @@ def _track(u: dict, lat0: float, lon0: float, box=None) -> dict | None:
     gap = (t[j] - t[j - 1]) / 1000.0
     in_gap = (gap > float(u.get("gap_s") or GAP_S)) & (tg > t[j - 1]) & (tg < t[j])   # 1 Hz formats: GAP_1HZ_S
     flags = np.zeros(n, np.int64)
-    seg = np.cumsum(np.r_[0, np.diff(in_gap.astype(int)) != 0])       # segments between gaps (gaps are own segments)
+    # each logging gap on its own (0.4.8): the grid samples of one gap share the fix after it (j); two gaps with a lone
+    # fix between them that falls between two grid samples are never one run (a short stop held, then a night hidden)
+    gid = np.where(in_gap, j, -1)
+    seg = np.cumsum(np.r_[0, np.diff(gid) != 0])                      # segments between gaps (gaps are own segments)
     # gaps: held, estimated or hidden
-    for a, b in _runs(in_gap):
+    for a, b in _gap_runs(gid):
         k0, k1 = j[a] - 1, j[a]                                       # the fixes at the ends of the gap
         d = math.hypot(x[k1] - x[k0], y[k1] - y[k0])
         g = (t[k1] - t[k0]) / 1000.0
@@ -536,8 +563,8 @@ def _track(u: dict, lat0: float, lon0: float, box=None) -> dict | None:
             flags[a:b] |= F_HIDE | F_NOLOG
     sig = SMOOTH_S / DT_S
     xs, ys = _gauss(xi, sig, seg), _gauss(yi, sig, seg)
-    # estimated gaps: a cubic Hermite between the ends, with the speeds there
-    for a, b in _runs((flags & F_EST) != 0):
+    # estimated gaps: a cubic Hermite between the ends, with the speeds there (each gap on its own)
+    for a, b in _gap_runs(np.where((flags & F_EST) != 0, gid, -1)):
         pa, pb = max(a - 1, 0), min(b, n - 1)
         va = (np.array([xs[pa] - xs[max(pa - 5, 0)], ys[pa] - ys[max(pa - 5, 0)]]) / (5 * DT_S))
         vb = (np.array([xs[min(pb + 5, n - 1)] - xs[pb], ys[min(pb + 5, n - 1)] - ys[pb]]) / (5 * DT_S))
@@ -924,9 +951,9 @@ def _rel_s(t_ms, P: dict) -> np.ndarray:
     from engine import replay as R
     secs = np.asarray(t_ms, float) / 1000.0
     if str(P.get("src_fmt") or "") in R.UTC_FORMATS:
-        hours = np.floor(secs / 3600.0)
-        off = {h: R._clock_offset_h(h * 3600.0) for h in np.unique(hours)}
-        secs = secs + np.array([off[h] for h in hours]) * 3600.0
+        uh, inv = np.unique(np.floor(secs / 3600.0), return_inverse=True)
+        off = np.array([R._clock_offset_h(h * 3600.0) for h in uh], float)
+        secs = secs + off[inv.reshape(-1)] * 3600.0
     return secs - float(P["t0"])
 
 
@@ -1110,11 +1137,21 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
         box = (float(bx0[0]), float(by0[0]), float(bx1[0]), float(by1[0]))
     by_id = {str(c["id"]): c for c in P.get("combines") or []}
     cmbs, trs, notes = [], [], list(getattr(units, "left_out", None) or [])
-    for u in units:
-        tr = _track(u, lat0, lon0, box)
+    grid_left = MOTION_MAX_GRID
+    # the combines of the readings first: a long log of another machine never takes their place in the grid's limit
+    for u in sorted(units, key=lambda u_: (u_["kind"] != "combine" or by_id.get(u_["vin"]) is None)):
+        tr = _track(u, lat0, lon0, box, max_n=grid_left)
         if tr is None:
             notes.append(f"{_who(u)}: no position in the field")
             continue
+        if "too_long" in tr:
+            notes.append(f"{_who(u)}: its logs in the field span {duration_text(tr['span_s'])} from its first to its "
+                         f"last position, more than the motion can hold ({MOTION_MAX_GRID:,} positions on the "
+                         f"{DT_S:.2f} s grid for all the machines, about {MOTION_MAX_GRID * DT_S / 86400:.2f} days): "
+                         "left out")
+            log(f"motion: {notes[-1]}")
+            continue
+        grid_left -= len(tr["t"])
         if tr["note"]:
             t_left, far = tr["note"]
             hh = (float(_rel_s([t_left], P)[0]) + float(P["t0"])) % 86400.0
@@ -1150,11 +1187,20 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
         s = c["u"]["samples"].get((DDI_TW, "lb1bu-1"))
         tw[c["u"]["vin"]] = float(np.median(s[1])) if s is not None and len(s[1]) else None
     unloads_all, checks = _unloads(cmbs, trs, tw)
+    # the replay starts at the first reading of the file (the payload's time 0): what the logs hold before it cannot
+    # be played, so it is not counted either (0.4.8): the time budgets count from there, and an unloading that ended
+    # before it is left out
+    for x in cmbs + trs:
+        x["play"] = _rel_s(x["t"], P) >= 0.0
+    unloads_all = [e for e in unloads_all if float(_rel_s([e["t1_ms"]], P)[0]) >= 0.0]
     unloads = [e for e in unloads_all if not e.get("no_grain")]          # the auger on with no grain moved: apart
     empty = [e for e in unloads_all if e.get("no_grain")]
     # ---- the encoded tracks: on the DT_S grid, or every k-th sample of it when they would pass max_bytes (a long day,
     # many machines: the player then interpolates over k x DT_S; the numbers below are always of the full grid)
     t_min = min([float(_rel_s([x["t"][0]], P)[0]) for x in cmbs + trs] + [0.0])
+    if t_min < -1.0:
+        notes.append(f"the logs start {duration_text(-t_min)} before the first reading of the file: the replay starts "
+                     "at the first reading, so that time is neither played nor counted")
     step = 1
     while True:
         out_units = _encode_units(cmbs, trs, P, lat0, lon0, step)
@@ -1176,7 +1222,7 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
     budgets = []
     for c in cmbs:
         f = c["m"]["flags"]
-        shown = (f & F_HIDE) == 0                          # the four parts of its time in the field add up to it
+        shown = ((f & F_HIDE) == 0) & c["play"]            # the four parts of its time in the field add up to it
         gapd = shown & ((f & (F_NOLOG | F_EST)) != 0)
         logd = shown & ~gapd
         tot = float(shown.sum() * DT_S)
@@ -1184,8 +1230,11 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
         up_move = float((logd & ((f & F_REC) == 0) & ((f & F_STOP) == 0)).sum() * DT_S)
         stopped = float((logd & ((f & F_REC) == 0) & ((f & F_STOP) != 0)).sum() * DT_S)
         nolog = float(gapd.sum() * DT_S)
-        rev = float(((f & F_REV) != 0).sum() * DT_S)
+        rev = float((((f & F_REV) != 0) & c["play"]).sum() * DT_S)
         ev = [e for e in unloads if e["combine"] == c["num"]]
+        # the grain of the unloadings with the tank's mass before and after only: none (no such channel), None,
+        # never 0 (0.4.8: the player then shows a dash, not '0.00 bu')
+        wd = [e for e in ev if "unloaded_kg" in e]
         # unloadings known: from the combine's auger channel, or (inferred) from a cart of these logs beside it
         known = c["m"]["auger"] is not None or bool(trs)
         budgets.append({"combine": c["num"], "id": c["u"]["vin"], "day_s": tot, "harvesting_s": harvest,
@@ -1194,15 +1243,16 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
                         "tw_lb": tw.get(c["u"]["vin"]) or 60.0, "tw_assumed": not tw.get(c["u"]["vin"]),
                         "header_up_moving_s": up_move, "stopped_s": stopped,
                         "no_log_s": nolog, "reversing_s": rev,
-                        "from": float(_rel_s([c["t"][0]], P)[0]), "to": float(_rel_s([c["t"][-1]], P)[0]),
+                        "from": max(0.0, float(_rel_s([c["t"][0]], P)[0])), "to": float(_rel_s([c["t"][-1]], P)[0]),
                         "unloads": len(ev), "on_the_go": sum(e["kind"] == "go" for e in ev),
                         "stopped_unloads": sum(e["kind"] == "stopped" for e in ev),
                         "unloading_s": float(sum(e["dur_s"] for e in ev)),
                         "stopped_unloading_s": float(sum(
                             (c["m"]["stop"][e["a"]:e["b"]]).sum() * DT_S for e in ev)),
                         **({"waited_for_cart_s": float(sum(e.get("waited_for_cart_s", 0) for e in ev))} if trs else {}),
-                        "unloaded_kg": float(sum(e.get("unloaded_kg", 0) for e in ev)),
-                        "unloaded_bu": float(sum(e.get("unloaded_bu", 0) for e in ev)),
+                        "unloads_with_mass": len(wd),
+                        "unloaded_kg": float(sum(e["unloaded_kg"] for e in wd)) if wd else None,
+                        "unloaded_bu": float(sum(e["unloaded_bu"] for e in wd)) if wd else None,
                         "stopped_full_no_cart_s": _full_no_cart(c)})
     # ---- the grain each combine harvested (its flow channel) against what it unloaded: the plausibility check
     for bgt, c in zip(budgets, cmbs):
@@ -1236,7 +1286,7 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
     tr_budgets = []
     for x in trs:
         f = x["m"]["flags"]
-        shown = (f & F_HIDE) == 0
+        shown = ((f & F_HIDE) == 0) & x["play"]
         beside_any = np.zeros(len(x["t"]), bool)
         for c in cmbs:
             k = np.clip(np.searchsorted(c["t"], x["t"]), 0, len(c["t"]) - 1)
@@ -1248,7 +1298,7 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
                            "moving_s": float((logd & ((f & F_STOP) == 0)).sum() * DT_S),
                            "stopped_s": float((logd & ((f & F_STOP) != 0)).sum() * DT_S),
                            "no_log_s": float(gapd.sum() * DT_S),
-                           "beside_combine_s": float(beside_any.sum() * DT_S),
+                           "beside_combine_s": float((beside_any & x["play"]).sum() * DT_S),
                            "unloads_served": sum(1 for e in unloads if e["tractor"] == x["num"] - 1)})
     no_grain_out = [{"combine": e["combine"], "t0": float(_rel_s([e["t0_ms"]], P)[0]),
                      "t1": float(_rel_s([e["t1_ms"]], P)[0]), "dur_s": e["dur_s"], "kind": e["kind"],
@@ -1273,8 +1323,11 @@ def motion_part(root: str, P: dict, field: str | None = None, log=print, season:
              "stopped": sum(e["kind"] == "stopped" for e in ev_out),
              "stopped_unloading_s": float(sum(b["stopped_unloading_s"] for b in budgets)),
              **({"waited_for_cart_s": float(sum(b["waited_for_cart_s"] for b in budgets))} if trs else {}),
-             "unloaded_kg": float(sum(b["unloaded_kg"] for b in budgets)),
-             "unloaded_bu": float(sum(b["unloaded_bu"] for b in budgets)),
+             "unloads_with_mass": int(sum(b["unloads_with_mass"] for b in budgets)),
+             "unloaded_kg": (float(sum(b["unloaded_kg"] for b in budgets if b["unloaded_kg"] is not None))
+                             if any(b["unloaded_kg"] is not None for b in budgets) else None),
+             "unloaded_bu": (float(sum(b["unloaded_bu"] for b in budgets if b["unloaded_bu"] is not None))
+                             if any(b["unloaded_bu"] is not None for b in budgets) else None),
              "doubtful": sum(1 for e in ev_out if e["doubts"]), "auger_no_grain": len(no_grain_out),
              "known": any(b["unloads_known"] for b in budgets)}
     has_aug = any(c["m"]["auger"] is not None for c in cmbs)
@@ -1326,5 +1379,5 @@ def _full_no_cart(c: dict) -> float:
     pct = _step(tp[0], tp[1], c["t"])
     f = c["m"]["flags"]
     m = ((f & F_STOP) != 0) & ((f & F_REC) == 0) & ((f & F_AUGER) == 0) & ((f & (F_HIDE | F_NOLOG)) == 0) & \
-        ~c["beside"] & (pct >= TANK_FULL_PCT)
+        ~c["beside"] & (pct >= TANK_FULL_PCT) & c.get("play", True)
     return float(m.sum() * DT_S)

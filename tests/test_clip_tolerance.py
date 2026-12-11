@@ -9,17 +9,17 @@ def _R(method, buffer_m):
 
 
 def test_report_prints_the_s1_edge_tolerance_in_cm():
-    """OUT7: a 1 cm tolerance was printed as '+ 0 m buffer' (0 decimals)."""
+    """OUT7: a 1 cm tolerance was printed as '+ 0 m buffer' (0 decimals); 0.4.8: two decimals, as every figure."""
     t = cr._aoi_text(_R("sms3sigma", 0.01))
-    assert "S1 edge tolerance 1 cm" in t and "0 m buffer" not in t
-    assert "S1 edge tolerance 0 cm" in cr._aoi_text(_R("sms3sigma", 0.0))
-    assert "S1 edge tolerance 2.5 cm" in cr._aoi_text(_R("sms3sigma", 0.025))
+    assert "S1 edge tolerance 1.00 cm" in t and "0 m buffer" not in t
+    assert "S1 edge tolerance 0.00 cm" in cr._aoi_text(_R("sms3sigma", 0.0))
+    assert "S1 edge tolerance 2.50 cm" in cr._aoi_text(_R("sms3sigma", 0.025))
 
 
 def test_report_prints_the_occd_buffer_in_m():
     t = cr._aoi_text(_R("occd", 50.0))
-    assert "+ 50 m buffer" in t and "edge tolerance" not in t
-    assert "+ 0.5 m buffer" in cr._aoi_text(_R("occd", 0.5))
+    assert "+ 50.00 m buffer" in t and "edge tolerance" not in t
+    assert "+ 0.50 m buffer" in cr._aoi_text(_R("occd", 0.5))
 
 
 def test_s1_default_keeps_no_reading_outside_the_boundary(tmp_path):
@@ -57,9 +57,9 @@ def test_report_prints_a_wider_pre_step_buffer_as_a_buffer():
     never 'S1 edge tolerance 5000 cm'."""
     for R in (_R("sms3sigma", 50.0), _R_sms(50.0, 0.0)):
         t = cr._aoi_text(R)
-        assert "+ 50 m buffer" in t and "edge tolerance" not in t, t
-    assert "S1 edge tolerance 0 cm" in cr._aoi_text(_R_sms(0.0, 0.0))
-    assert "S1 edge tolerance 1 cm" in cr._aoi_text(_R_sms(0.01, 0.01))
+        assert "+ 50.00 m buffer" in t and "edge tolerance" not in t, t
+    assert "S1 edge tolerance 0.00 cm" in cr._aoi_text(_R_sms(0.0, 0.0))
+    assert "S1 edge tolerance 1.00 cm" in cr._aoi_text(_R_sms(0.01, 0.01))
     assert "+ 0.05 m buffer" in cr._aoi_text(_R_sms(0.05, 0.0))
 
 

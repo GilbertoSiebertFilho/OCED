@@ -1010,8 +1010,25 @@ def write_zip(clean_shp: str, zip_path: str | None = None, *, source: dict | Non
     frame = pd.DataFrame(index=range(n))
     if n and (read_cols or num_cols):
         import pyogrio
-        frame = pyogrio.read_dataframe(K["base"] + ".shp", columns=list(dict.fromkeys(read_cols + num_cols)),
-                                       read_geometry=False)
+        cols_ = list(dict.fromkeys(read_cols + num_cols))
+        try:
+            frame = pyogrio.read_dataframe(K["base"] + ".shp", columns=cols_, read_geometry=False)
+        except Exception:
+            # a dBASE date that is no calendar day (20260230) stops the reader: the other columns are read as usual
+            # and each date column from its own cells, an impossible day left empty (then the reading has no
+            # harvest day, and the no-day warning says so)
+            d_cols = [c for c in cols_ if fdef[c][1] == "D"]
+            if not d_cols:
+                raise
+            rest = [c for c in cols_ if c not in d_cols]
+            frame = (pyogrio.read_dataframe(K["base"] + ".shp", columns=rest, read_geometry=False) if rest
+                     else pd.DataFrame(index=range(n)))
+            for c in d_cols:
+                off_, _, w_ = fdef[c][:3]
+                cells = np.ascontiguousarray(recs[:, off_:off_ + w_]).view(f"S{w_}").ravel()
+                frame[c] = pd.to_datetime(pd.Series([bytes(v).decode("latin-1").strip() for v in cells]),
+                                          format="%Y%m%d", errors="coerce")
+            frame = frame[cols_]
         if len(frame) != n:
             raise ValueError(f"the clean shapefile reads as {len(frame):,} records, its .dbf holds {n:,}")
     own = None
@@ -1155,6 +1172,14 @@ def write_zip(clean_shp: str, zip_path: str | None = None, *, source: dict | Non
         descs.append(_desc(f, typ, w, dec))
         blocks.append(np.asarray(block, np.uint8).reshape(n, w))
         out_fields.append((f, typ, int(w), int(dec)))
+    # a number too long for its N cell even with no decimals is written as asterisks (dBASE's own sign): said
+    starred = [f for (f, typ, _w, _d), blk in zip(out_fields, blocks)
+               if typ == "N" and n and bool((blk == ord("*")).all(axis=1).any())]
+    if starred:
+        warnings.append("a value too long for its number field is written as asterisks (no number) in "
+                        + ", ".join(f"{f} ({int((blk == ord('*')).all(axis=1).sum()):,} readings)"
+                                    for (f, typ, _w, _d), blk in zip(out_fields, blocks) if f in starred)
+                        + ": look at those readings in the clean file")
     if own_width:
         notes.append("a value of the clean file does not fit the width of the layout DIFM read exactly: these fields "
                      "keep their own width: " + ", ".join(own_width))

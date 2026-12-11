@@ -109,7 +109,9 @@ JD_MIN_YIELD, JD_MAX_YIELD = 5.0, 10_000.0
 
 
 def crop_key_of(name) -> str | None:
-    """The CROPS key a crop / product name contains ('Wheat (Durum)' -> durum, 'Barley - Fall' -> barley), else None."""
+    """The CROPS key a crop / product name contains, else None: the longest key in it, and of two keys of the same
+    length the first of CROPS ('Barley - Fall' -> barley, 'Durum' -> durum, 'Wheat (Durum)' -> wheat: the crop SMS
+    reads John Deere's durum as, JD_SMS_CROPS; the Gen4 reader's own rule gives it durum, jd_jdl._crop_key)."""
     s = str(name or "").strip().lower()
     for k in sorted(CROPS, key=len, reverse=True):
         if k in s or (k.endswith("s") and k[:-1] in s):

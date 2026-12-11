@@ -180,7 +180,8 @@ def decode_block(blk: bytes) -> tuple[dict, dict]:
     Block end: u16 4.
 
     Returns ({column name: float array (NaN = no value)}, info) where info has n_records, the columns, and a count of
-    states / anomalies.
+    states / anomalies; "ended" (the block's end marker was read) and "cut_short" (the bytes end inside a record, as in
+    a .fdd cut short: the complete records before it are returned, the incomplete one is not).
     """
     cols, p = read_columns(blk)
     nc = len(cols)
@@ -196,6 +197,7 @@ def decode_block(blk: bytes) -> tuple[dict, dict]:
     unpack_h = struct.Struct("<h").unpack_from
     n = 0
     ended = False
+    cut = False                     # the bytes end inside a record (a .fdd cut short): the complete records are kept
     while p + 2 <= end:
         typ = blk[p] | (blk[p + 1] << 8)
         if typ == _END_TYPE:
@@ -204,6 +206,9 @@ def decode_block(blk: bytes) -> tuple[dict, dict]:
             break
         if typ != _REC_TYPE:
             raise FormatError(f"record marker expected at byte {p}, found {typ}")
+        if p + pre > end:
+            cut = True
+            break
         ng = blk[p + 2]
         key = blk[p + 3:p + pre]
         ent = cache.get(key)
@@ -217,30 +222,41 @@ def decode_block(blk: bytes) -> tuple[dict, dict]:
                 raise FormatError(f"sparse column with a dense delta at byte {p}")
             s = struct.Struct("<" + "".join(_DELTA_FMT[cols[c]["type"]] for c in dense))
             ent = cache[key] = (st, dense, s)
-            rows_by_key[key], idx_by_key[key] = [], []
         st, dense, s = ent
-        rows_by_key[key].append(s.unpack_from(blk, p + pre))
+        n_tlv = len(tlv_rec)
+        try:
+            row = s.unpack_from(blk, p + pre)
+            q = p + pre + s.size
+            for _ in range(ng):
+                t, ln = unpack_hh(blk, q)
+                if t != _GROUP_TYPE:
+                    raise FormatError(f"sparse group expected at byte {q}")
+                mask = int.from_bytes(blk[q + 4:q + 4 + ln], "little")
+                q += 4 + ln
+                for c in range(nc):
+                    if not (mask >> c) & 1:
+                        t2, l2 = unpack_hh(blk, q)
+                        if l2 == 8:
+                            v = unpack_d(blk, q + 4)[0]
+                        elif l2 == 2:
+                            v = float(unpack_h(blk, q + 4)[0])
+                        else:
+                            raise FormatError(f"TLV of length {l2} at byte {q}")
+                        tlv_rec.append(n)
+                        tlv_col.append(c)
+                        tlv_val.append(v)
+                        q += 4 + l2
+            if q > end:
+                raise struct.error("record runs past the end of the block")
+        except struct.error:
+            # the record is not complete: what it gave so far is dropped, the records before it are kept
+            del tlv_rec[n_tlv:], tlv_col[n_tlv:], tlv_val[n_tlv:]
+            cut = True
+            break
+        if key not in rows_by_key:
+            rows_by_key[key], idx_by_key[key] = [], []
+        rows_by_key[key].append(row)
         idx_by_key[key].append(n)
-        q = p + pre + s.size
-        for _ in range(ng):
-            t, ln = unpack_hh(blk, q)
-            if t != _GROUP_TYPE:
-                raise FormatError(f"sparse group expected at byte {q}")
-            mask = int.from_bytes(blk[q + 4:q + 4 + ln], "little")
-            q += 4 + ln
-            for c in range(nc):
-                if not (mask >> c) & 1:
-                    t2, l2 = unpack_hh(blk, q)
-                    if l2 == 8:
-                        v = unpack_d(blk, q + 4)[0]
-                    elif l2 == 2:
-                        v = float(unpack_h(blk, q + 4)[0])
-                    else:
-                        raise FormatError(f"TLV of length {l2} at byte {q}")
-                    tlv_rec.append(n)
-                    tlv_col.append(c)
-                    tlv_val.append(v)
-                    q += 4 + l2
         p = q
         n += 1
     # ---- assemble (vectorised per column)
@@ -289,8 +305,8 @@ def decode_block(blk: bytes) -> tuple[dict, dict]:
             if nn:
                 anomalies[col["name"] + ":no_value"] = nn
         out[col["name"]] = v
-    info = {"n_records": n, "columns": cols, "ended": ended, "trailing_bytes": end - p, "patterns": len(cache),
-            "anomalies": anomalies}
+    info = {"n_records": n, "columns": cols, "ended": ended, "cut_short": cut, "trailing_bytes": end - p,
+            "patterns": len(cache), "anomalies": anomalies}
     return out, info
 
 
@@ -335,6 +351,24 @@ def guid_time(name: str):
     """UTC time encoded in a GreenStar GUID file name ('70dc8140-0000-1000-...' -> 2030-01-01 12:00:00 UTC)."""
     m = _HEX_GUID.match(os.path.splitext(os.path.basename(name))[0])
     return pd.Timestamp(int(m.group(1), 16), unit="s", tz="UTC") if m else None
+
+
+def _start_utc(text, fdl_path: str):
+    """(UTC start of a log block, where it comes from) from its LogTaskRegion timeStamp. The display writes it in UTC
+    with a 'Z'; one written without a time zone is taken as UTC; one missing or not readable as a time falls back on
+    the session's start in its GUID file name (guid_time). (None, None) without either."""
+    t = None
+    if text:
+        try:
+            t = pd.Timestamp(text)
+        except (ValueError, TypeError, OverflowError):
+            t = None
+    if t is not None and not pd.isna(t):
+        if t.tzinfo is None:
+            return t.tz_localize("UTC"), "timeStamp without a time zone, taken as UTC"
+        return t.tz_convert("UTC"), "timeStamp"
+    g = guid_time(fdl_path)
+    return (g, "session file name (GUID)") if g is not None else (None, None)
 
 
 def read_fdl(fdl_path: str) -> list[dict]:
@@ -387,7 +421,7 @@ def read_fdl(fdl_path: str) -> list[dict]:
         m["physical_width_m"] = _metres(setup.find(".//vrPhysicalImplementWidth"))
         m["gps_to_axle_m"] = _metres(setup.find(".//vrGPSToNonSteeringAxleOffset"))
         m["axle_to_connection_m"] = _metres(setup.find(".//vrNonSteeringAxleToConnectionOffset"))
-        m["start_utc"] = pd.Timestamp(region.get("timeStamp")).tz_convert("UTC") if region.get("timeStamp") else None
+        m["start_utc"], m["start_from"] = _start_utc(region.get("timeStamp"), fdl_path)
         m["time_col"] = region.get("timeColumnID", "ElapsedTime")
         m["log_interval_ms"] = float(region.get("logInterval", "nan"))
         m["crop_year"] = int(region.get("cropYear")) if (region.get("cropYear") or "").isdigit() else None
@@ -582,7 +616,9 @@ def block_frame(meta: dict, data: bytes) -> tuple[pd.DataFrame, dict]:
 
 # ------------------------------------------------------------------------------------------------- units
 def _crop_key(name: str) -> str | None:
-    """Monitor crop name -> key of common.CROPS ('Wheat (Hard Red Spri' -> 'wheat'); None when unknown."""
+    """Monitor crop name -> key of common.CROPS by the start of the name ('Wheat (Hard Red Spri' -> 'wheat',
+    'Wheat (Durum)' -> 'wheat'); None when unknown. (The Gen4 reader gives 'Wheat (Durum)' 'durum': see
+    jd_jdl._crop_key; the rules are kept as they are, as one rule for all would change decoded files.)"""
     low = (name or "").strip().lower()
     for k in C.CROPS:
         if low.startswith(k) or low.startswith(k.rstrip("s")):
@@ -594,13 +630,27 @@ def _unit_id(m: dict) -> str:
     return f"{m['field_erid'] or m['field']}|{m['crop']}|{m['start_utc'].year}"
 
 
-def _harvest_blocks(root: str) -> list[dict]:
+def _harvest_blocks(root: str, problems: list | None = None) -> list[dict]:
+    """The harvest log blocks (with a wet-mass column) of every session under root, in time order. A session file
+    (.fdl) that cannot be read (not well-formed XML: e.g. cut short) and a block with no start time (no readable
+    timeStamp and no time in the file name) are left out; problems (a list) receives one line for each."""
     blocks = []
     for f in find_sessions(root):
         try:
-            blocks += [m for m in read_fdl(f) if m["op_class"] == "dtiHarvest" and m["mass_col"]]
-        except ET.ParseError:
+            ms = read_fdl(f)
+        except (ET.ParseError, ValueError, OSError) as e:
+            if problems is not None:
+                problems.append(f"{os.path.basename(f)}: not readable ({type(e).__name__}: {e})")
             continue
+        for m in ms:
+            if m["op_class"] != "dtiHarvest" or not m["mass_col"]:
+                continue
+            if m["start_utc"] is None:
+                if problems is not None:
+                    problems.append(f"{os.path.basename(f)} block {m['block']}: no start time (no readable timeStamp, "
+                                    "no time in the file name)")
+                continue
+            blocks.append(m)
     return sorted(blocks, key=lambda m: (m["start_utc"], m["session"], m["block"]))
 
 
@@ -677,10 +727,15 @@ def probe(root: str) -> C.Probe | None:
 
 
 # ------------------------------------------------------------------------------------------------- records of units
-def read_records(root: str, unit_ids=None, log=print) -> tuple[pd.DataFrame, list[dict], dict]:
+def read_records(root: str, unit_ids=None, log=print, problems: list | None = None
+                 ) -> tuple[pd.DataFrame, list[dict], dict]:
     """Every record of the selected units (all harvest units when unit_ids is None), unfiltered, in time order, with
-    the block metadata columns (field, crop, load, machine). Returns (records, block metas, {block key: info})."""
-    blocks = _harvest_blocks(root)
+    the block metadata columns (field, crop, load, machine). Returns (records, block metas, {block key: info}).
+    problems (a list) receives a line for each session file or block left out (_harvest_blocks). A block whose bytes
+    the .fdd does not hold (the file cut short before or inside its header) is left out (its info has "left_out");
+    one cut inside its records keeps the complete records (info "cut_short"). Any other damage of a block raises
+    FormatError naming the file and the block."""
+    blocks = _harvest_blocks(root, problems)
     if unit_ids is not None:
         want = set(unit_ids)
         unknown = want - {_unit_id(m) for m in blocks}
@@ -695,11 +750,21 @@ def read_records(root: str, unit_ids=None, log=print) -> tuple[pd.DataFrame, lis
             with open(m["fdd"], "rb") as fh:
                 cache[m["fdd"]] = fh.read()
         data = cache[m["fdd"]][m["file_position"]:m["end_position"]]
-        d, info = block_frame(m, data)
         ln = loads.get(m["load_ref"].lower())
         m["load"] = f"L{ln[0]}:{ln[1]}" if ln else f"Load {m['load_ref'][:8]}"
         m["load_number_known"] = bool(ln)
         m["machine_serial"] = m["machine_serial"] or m["machine"] or "unknown machine"   # key of the delay alignment
+        short = m["end_position"] > m["file_position"] and len(data) < m["end_position"] - m["file_position"]
+        try:
+            d, info = block_frame(m, data)
+        except (FormatError, struct.error) as e:
+            where = f"{os.path.basename(m['fdd'])} log block {m['block']} ({m['field']}, {m['start_utc']:%Y-%m-%d %H:%M}Z)"
+            if not (short or not data):
+                raise FormatError(f"{where}: the block cannot be read ({e}); the card is damaged") from None
+            infos[f"{m['session']}/{m['block']}"] = {"n_records": 0, "ended": False, "cut_short": True,
+                                                     "left_out": True, "bytes": len(data)}
+            log(f"  {m['session']}/{m['block']}  left out: the .fdd ends before its records ({len(data)} bytes)")
+            continue
         for k in ("field", "crop", "variety", "load", "load_ref", "machine_serial", "machine"):
             d[k] = m[k]
         d["unit"] = _unit_id(m)
@@ -999,9 +1064,31 @@ def decode(root: str, unit_ids, opts: C.DecodeOptions | None = None, log=print,
     skipped = session_files(root)[1]
     if skipped:
         warnings.append(_copies_note(skipped))
-    R, blocks, infos = read_records(root, units, log=log)
+    problems: list[str] = []
+    R, blocks, infos = read_records(root, units, log=log, problems=problems)
+    if problems:
+        warnings.append(f"{len(problems)} GreenStar 3 session file(s) or log block(s) could not be read and are left "
+                        "out (their readings are missing): " + "; ".join(problems[:5])
+                        + (f"; ... {len(problems) - 5} more" if len(problems) > 5 else ""))
+    gone = sorted(k for k, i in infos.items() if i.get("left_out"))
+    if gone:
+        warnings.append(f"{len(gone)} log block(s) are not in the .fdd (the file ends before them: cut short?) and are "
+                        f"left out: {', '.join(gone[:5])}{' ...' if len(gone) > 5 else ''}")
+    open_ = sorted(k for k, i in infos.items() if not i.get("left_out") and not i.get("ended"))
+    if open_:
+        n_open = sum(infos[k]["n_records"] for k in open_)
+        warnings.append(f"{len(open_)} log block(s) end without their end marker ({', '.join(open_[:5])}"
+                        f"{' ...' if len(open_) > 5 else ''}): the .fdd is cut short or damaged there; the {n_open:,} "
+                        "complete records before the cut are read, whatever followed them is missing")
+    naive = sorted({m["session"] for m in blocks if m.get("start_from") and m["start_from"] != "timeStamp"})
+    if naive:
+        warnings.append(f"the start time of the log blocks of {len(naive)} session(s) ({', '.join(naive[:5])}) is not "
+                        "a UTC timeStamp: taken from "
+                        + "; ".join(sorted({m["start_from"] for m in blocks if m.get("start_from") not in (None, "timeStamp")}))
+                        + " (check the Time column)")
     if not len(R):
-        raise ValueError("no harvest records in the selected units")
+        raise ValueError("no harvest records in the selected units"
+                         + (f" ({warnings[-1]})" if (problems or gone or open_) else ""))
     n_read = len(R)
     mach = R.machine_serial.astype(str).to_numpy()
     lat, lon = R.lat_imp.to_numpy(), R.lon_imp.to_numpy()
@@ -1064,13 +1151,16 @@ def decode(root: str, unit_ids, opts: C.DecodeOptions | None = None, log=print,
         m0 = mu[0]
         mon_key = _crop_key(m0["crop"])
         same = opts.crop is None or (mon_key is not None and opts.crop.strip().lower() == mon_key)
-        if not same:
-            warnings.append(f"unit {m0['field']} {m0['start_utc'].year}: monitor crop {m0['crop']!r} replaced by "
-                            f"{opts.crop!r}; the monitor's crop weight ({m0['crop_weight_lb_bu']} lb/bu) and standard "
-                            f"moisture ({m0['std_moisture_pct']} %) are not used")
         crop, tw, sm = opts.resolve(mon_key if same else None,
                                     m0["crop_weight_lb_bu"] if same and np.isfinite(m0["crop_weight_lb_bu"]) else None,
                                     m0["std_moisture_pct"] if same and np.isfinite(m0["std_moisture_pct"]) else None)
+        if not same:
+            warnings.append(f"unit {m0['field']} {m0['start_utc'].year}: monitor crop {m0['crop']!r} (crop "
+                            f"{mon_key or 'unknown'}) replaced by {opts.crop!r}; the monitor's crop weight "
+                            f"({m0['crop_weight_lb_bu']} lb/bu) and standard moisture ({m0['std_moisture_pct']} %) are "
+                            f"not used: {tw:.2f} lb/bu and {sm:g} % are"
+                            + (" (given in the options)" if (opts.test_weight_lb_bu or opts.std_moisture_pct is not None)
+                               else f" (the crop table's values for {crop})"))
         tw_by_unit[u], sm_by_unit[u], crop_by_unit[u] = tw, sm, crop
         if not same:
             replaced.add(u)

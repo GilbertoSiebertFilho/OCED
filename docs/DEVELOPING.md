@@ -92,16 +92,20 @@ OCED has two halves:
 
 ## 2. Install for development and run the app
 
-Python 3.12 or newer (the tested versions are in `constraints.txt`, with Python 3.14 on Windows 11). From a clone:
+Python 3.12, 3.13 or 3.14 (the tested versions are in `constraints.txt`, with Python 3.14 on Windows 11; the pinned
+packages are not published for 3.15 yet). From a clone:
 
 ```
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt -c constraints.txt
-.venv\Scripts\python -m streamlit run app\oced.py --server.port 8502
+.venv\Scripts\python -m streamlit run app\oced.py --server.port 8502 --server.address localhost
 ```
 
 `install_oced.bat` and `run_oced.bat` do the same with a double click. The app opens at http://localhost:8502 (8502,
-so that another Streamlit app can keep 8501). Set `OCED_WORKSPACE` to keep the work folders of development outside the
+so that another Streamlit app can keep 8501), on this computer only: `.streamlit/config.toml` and `run_oced.bat` bind
+it to localhost (the app has no login; tests/test_audit_048_app.py checks both).
+
+Set `OCED_WORKSPACE` to keep the work folders of development outside the
 clone. The theme is `.streamlit/config.toml`, read only when Streamlit starts from the project folder.
 
 Work in a clone or a git worktree of your own, never in an installed copy that someone uses.
@@ -128,6 +132,12 @@ a real file gets a synthetic one built from what the format holds.
 Use `--basetemp` with a short folder of your own: the tests write work folders, and the default temporary folder of
 Windows can run past the 259 characters a path may have. `-p no:cacheprovider` keeps `.pytest_cache` out of the
 clone. Run the tests in the foreground and wait for them.
+
+The replay player tests (marker `needs_node`) run the player's JavaScript with node.js. Without node they are skipped
+and the end of the run says how many did not run; `OCED_REQUIRE_NODE=1` makes them fail instead (a computer that must
+run them all). The tests of `install_oced.bat`, `run_oced.bat` and `atualizar_oced.bat`
+(`tests/test_audit_048_install.py`) run the scripts with `OCED_DRY_RUN=1`: they say which Python they would use and
+stop, so nothing is installed and no app is started.
 
 What is where:
 
@@ -337,7 +347,13 @@ marked *not yet tested in SMS* until SMS has read it back; the README's limitati
   and charts are drawn in these blues, never in greens. What already uses other colours carries a meaning and keeps
   it: the status colours of `brand.py` (kept / success, removed / warning) and the red-yellow-green ramp of the yield
   maps (the same ramp in the app and the report). Text in light blue uses its darker shade `LIGHT_BLUE_TEXT` for
-  contrast.
+  contrast. An applied rate (the as-applied cleaning) is drawn light blue to navy, never on the yield ramp.
+- **Report text (0.4.8).** A gap to the grower's weight is said in words (`yield_clean.vs_weight`: '0.07 % below the
+  weight compared'), never as a signed share of it; a figure that rounds to zero is '0.00 %', never '-0.00 %'; a
+  setting that is not set prints '-'. Letters the PDF's Helvetica lacks go through `clean_report._e`, which prints
+  them in the Unicode font. A heading or a table's intro (styles `H2`, `BODYK`, `SUBK`) is kept with the first rows
+  of what follows by `_keep_heads` (a conditional page break), never by reportlab's keepWithNext, which carries a
+  long table whole.
 - **Nothing silent.** Data left out, a value guessed, a setting not established against SMS: each is said (a note, a
   warning, the record, the report).
 - **No real data** anywhere in the repository (see the top of this page).
@@ -366,3 +382,4 @@ before it are not in the published history); the README's *Changes in* notes giv
 | 0.4.5 | The small-area map follows the figure shown; step 1's yield data never folded. |
 | 0.4.6 | ISOXML writer with one time log per combine; replay motion of `.cn1` and GreenStar 3 cards and estimated turns; replay clock per dataset and machine; ADAPT exports read; step 5 on many plots and put back by value; this page. |
 | 0.4.7 | Optimize Swath Widths takes the full header of each combine, not of the whole operation (combines of different headers cleaned together). |
+| 0.4.8 | Fixes from a full review of 0.4.7 (app on localhost only, settings reset, safe folder clean-up, replay totals and gaps, reader messages, crop conversion, report texts, installers on Python 3.15, as-applied per product, blues only); clean, flagged and DIFM files unchanged. |

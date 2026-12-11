@@ -73,7 +73,10 @@ def test_a_cleaning_stores_its_yields_at_a_hundredth(field, tmp_path):
         want = np.maximum(F["Yld_Vol_Dr"].to_numpy(float)[np.asarray(C["rows"])], 0)
         ok = np.isfinite(want)
         assert np.nanmax(np.abs(y[ok] - want[ok])) <= 0.005 + 1e-9
-    assert 'card["yf"] = (yld * np.nan_to_num(_num(g, "Swath_Scl"), nan=1.0), Y_Q)' in inspect.getsource(rp)
+    # 0.4.8: the card's filtered yield is the yield counted (counted_values: yield x Swath_Scl), on the same quantum
+    src = inspect.getsource(rp)
+    assert 'card["yf"] = (y_cnt, Y_Q)' in src
+    assert 'y_cnt = yld * np.nan_to_num(_num(g, "Swath_Scl"), nan=1.0)' in src
 
 
 def test_the_player_writes_every_yield_with_two_decimals():

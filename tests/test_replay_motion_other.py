@@ -413,7 +413,7 @@ def _node(js):
     return json.loads(r.stdout)
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_the_player_puts_a_combine_without_motion_on_its_estimated_turn():
     """machineState: inside an estimated turn the combine is on the path, faint (est), not working, 'turn' set;
     outside it, the readings as before; a combine with logged motion never uses an estimated turn."""
@@ -446,7 +446,7 @@ def test_the_player_says_the_turns_are_estimated_and_the_format_of_the_motion():
     assert 'MO.source.format !== "jd_jdl"' in h and "esc(SRC.legend)" in h and "const posLi = SRC ?" in h
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_the_help_speaks_of_the_card_the_motion_was_read_from(cn1):
     """Help (the ? button) of a .cn1 card's motion: a record once a second read from the card, header up = the
     logging bit off; never the words of the .jdl logs (five times a second, area counting of the sections)."""

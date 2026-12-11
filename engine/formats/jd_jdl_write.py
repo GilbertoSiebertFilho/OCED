@@ -49,7 +49,8 @@ Level 2 (widths=True): a narrowed or shortened reading (Optimize Swath Widths) g
 when the clean distance is shorter: the distance is the header's path): in the section states the contiguous run of
 its sections on whose total width is nearest the clean width, centred nearest the clean strip (section steps), and in
 DDI 12001 the width itself (1 mm steps). "sms" mode changes the point's last sample only (the one its width comes
-from); the point keeps its position (SMS places a point by the header, see below). "ops_center" mode moves the
+from); the point keeps its logged position and lateral offset (SMS places a point by the header, see below), not the
+clean file's position, which Optimize Swath Widths moved by the offset (Y_Offset_f 0 there). "ops_center" mode moves the
 reading to the centre of the sections left on, as jd_jdl places it.
 Level 3 (factors={machine: f}): the grain flow DDI 510 and the monitor's own yields DDI 39 / 43 of that machine times
 f, rounded to their raw step (1 mg/s for the flow), the anchors with them.
@@ -121,6 +122,13 @@ from . import jd_jdl as J
 
 FORMAT_ID = J.FORMAT_ID
 LABEL = "John Deere Gen4 / G5 display logs (.jdl)"
+# what the written card is, against the clean file (one note of every result)
+CARD_POSITIONS_NOTE = ("the card holds the monitor's logged positions and lateral offsets, not the clean file's: the "
+                       "clean file moved every point by its offset (Y_Offset_f 0 there), as Optimize Swath Widths "
+                       "does, so SMS places the points as it places those of the raw card, up to the lateral offset away "
+                       "from the clean file's points; the widths are already the clean ones. Do not run Clip, Optimize Swath Widths or the "
+                       "3-sigma filters on it again (they would remove or narrow readings a second time)")
+
 SMS_CAVEAT = ("not yet tested in Ag Leader SMS: the card decodes back exactly with OCED's model of how SMS reads .jdl "
               "logs; read it into a scratch SMS project as raw .jdl before relying on it")
 SMS_CAVEAT_OPS = ("not yet tested in Ag Leader SMS: the logs decode back exactly with OCED's Operations Center model "
@@ -1921,6 +1929,7 @@ def write_clean(source: dict, clean_shp: str, out_dir: str, *, widths: bool = Tr
             f"byte; {total['records_changed']:,} record(s) changed, {total['records_added']} added"
             + (f", {total['durations_extended']} block duration(s) extended (definitions field 7 with them)"
                if total["durations_extended"] else "") + (" and new GUIDs" if new_ids else ""))
+        res["notes"].append(CARD_POSITIONS_NOTE)
         if n_area:
             res["notes"].append(f"{n_area} reading(s) whose clean distance is shorter: the width written gives the "
                                 "clean area (the distance is the header's path and cannot be written)")

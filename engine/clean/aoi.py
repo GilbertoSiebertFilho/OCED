@@ -448,6 +448,20 @@ def read_plan(path, id_col=None, rate_col=None, headland_types=("headland", "bor
             ratec = _detect_rate_col([c for c in plot_cols if c != idc], rate_col)
             if headland.all():
                 raise ValueError("every polygon of the plan is marked as headland / border: no plot left")
+            if ratec_auto is None and plotc is None and not typed_head.any():
+                # read as a plan from the sizes alone: several field boundaries of similar size look the same, so the
+                # reading is said with the way to choose one field instead (the reading itself does not change)
+                namec = _name_col(cols)
+                nm = ([str(v).strip() for v in gdf[namec]] if namec else [])
+                named = (len(nm) > 1 and len({x.casefold() for x in nm}) == len(nm)
+                         and not ({x.casefold() for x in nm} & (BLANK_TYPES | GENERIC_NAMES)))
+                warnings.append(f"{os.path.basename(path)}: its {len(gdf)} polygons are read as a trial plan only "
+                                f"because they are of similar size ({why}; no rate, plot or type column)"
+                                + (f", although each carries its own name in {namec!r} ("
+                                   + ", ".join(repr(x) for x in nm[:6]) + (", ..." if len(nm) > 6 else "") + ")"
+                                   if named else "")
+                                + f": if they are field boundaries, choose the field of interest (aoi.feature "
+                                f"1..{len(gdf)}; on the command line --aoi-feature N)")
         else:
             namec = _name_col(cols)
             fields = [{"index": i + 1, "name": (str(gdf[namec].iloc[i]) if namec else ""),

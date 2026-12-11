@@ -1208,6 +1208,17 @@ def _join(parts: list) -> Series:
 REASONS = ["no_position", "time_step", "put_together", "sections_off", "log_end", "no_flow"]
 
 
+def clock_steps_back(t) -> tuple[int, float]:
+    """(records that come after a step back of the clock, the largest step back in s) of one log's times (ms), as
+    sms_points leaves them out: a record earlier than the latest time logged before it."""
+    t = np.asarray(t, np.int64)
+    if len(t) < 2:
+        return 0, 0.0
+    back = np.maximum.accumulate(t)[:-1] - t[1:]
+    n = int((back > 0).sum())
+    return n, (float(back.max()) / 1000.0 if n else 0.0)
+
+
 def sms_points(S: Series) -> tuple:
     """The points SMS makes of one header's records (module docstring, rules 1-6): (DataFrame of the points with
     rec, t_ms, lon, lat, lon_gps, lat_gps, alt_m, gps_t, dur_s, dist_m, width_m, y_off_m, track_deg, grain (the
@@ -1347,6 +1358,7 @@ def decode(root: str, unit_ids=None, opts: C.DecodeOptions | None = None, log=pr
     report.update(format=FORMAT_ID, label=LABEL, units=list(sel), warnings=list(S["warnings"]), notes=[])
     warns = report["warnings"]
     pre_total = {k: 0 for k in REASONS}
+    step_logs = []                                  # the logs whose clock steps back: what it leaves out of each
     frames, details, cal_units, n_read = [], [], [], 0
     offsets, wet_all, long_n = [], 0.0, 0
     resolved = None
@@ -1463,6 +1475,11 @@ def decode(root: str, unit_ids=None, opts: C.DecodeOptions | None = None, log=pr
             P, pre = sms_points(s)
             for k, v in pre.items():
                 pre_total[k] += v
+            if pre["time_step"]:
+                big = clock_steps_back(s.t)[1]
+                step_logs.append(f"{'/'.join(L.names)}: {pre['time_step']:,} of its {len(s.t):,} records "
+                                 f"({100 * pre['time_step'] / max(len(s.t), 1):.0f} %), the clock set back by up to "
+                                 f"{big:,.1f} s")
             dtr = np.r_[FIRST_DURATION_S, np.diff(s.t) / 1000.0]
             if s.channel[1] == "time" and s.channel[2] == "wet":
                 wet_all += float(np.nansum(s.grain * np.clip(dtr, 0, LONG_DURATION_S)) / 1e6 * C.LB_PER_KG)
@@ -1544,7 +1561,11 @@ def decode(root: str, unit_ids=None, opts: C.DecodeOptions | None = None, log=pr
                      "GNSS fix on them or on the record before): they give no reading")
     if pre_total["time_step"]:
         warns.append(f"{pre_total['time_step']:,} record(s) come after the clock of the log steps back: they are "
-                     "left out (what SMS makes of them is not known)")
+                     "left out (what SMS makes of them is not known)"
+                     + (f" - {'; '.join(step_logs[:5])}{'; ...' if len(step_logs) > 5 else ''}" if step_logs else "")
+                     + ": every record logged before the clock is back past its earlier time is missing from the "
+                       "readings (a terminal clock set back during the harvest, or time logs of one task in the "
+                       "wrong order)")
     if long_n:
         warns.append(f"{long_n:,} reading(s) last longer than {LONG_DURATION_S:g} s (the first record after a stop "
                      "of the logging takes the whole stop as its duration, as in SMS): their yield is far too high "
@@ -1620,6 +1641,8 @@ def decode(root: str, unit_ids=None, opts: C.DecodeOptions | None = None, log=pr
             why = [f"none of the {n_logs:,} time log(s) read holds grain (no grain flow above 0 on a header: the "
                    "combine was driven or set up without cutting)"]
         why += list(dict.fromkeys(refused))[:3]
+        if step_logs:
+            why.append("where the clock steps back: " + "; ".join(step_logs[:3]))
         raise IsoxmlError("the selected units hold no harvest reading (sections on with grain flow): "
                           + ("; ".join(why) or f"nothing could be read of the {n_logs:,} time log(s)"))
     probs = C.check_standard(df)

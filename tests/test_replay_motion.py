@@ -185,11 +185,14 @@ def test_the_app_reads_the_motion_for_jdl_raw_data_only(card, tmp_path):
     assert rv.motion_source("jd_jdl", str(tmp_path / "gone")) is None
     os.makedirs(tmp_path / "empty")
     assert rv.motion_source("jd_jdl", str(tmp_path / "empty")) is None
-    # the payload: with the motion, and without when the logs cannot be read (no error)
+    # the payload: with the motion, and without when the logs cannot be read (no error; 0.4.8: the reason is said)
     P = rp.replay_payload(card["shp"], kind="import")
     assert "motion" in rv.with_motion(dict(P), mot)
+    assert "motion_note" not in rv.with_motion(dict(P), mot)
     bad = (str(tmp_path / "gone"), (2, 1, 1), None, None)
-    assert rv.with_motion(P, bad) is P and "motion" not in P
+    Q = rv.with_motion(P, bad)
+    assert "motion" not in Q and "motion" not in P and "motion_note" not in P
+    assert Q["motion_note"].startswith("The machines' motion is not drawn: ")
     assert rv.with_motion(P, None) is P
 
 
@@ -448,7 +451,7 @@ def _node(js):
     return json.loads(r.stdout)
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_the_player_decodes_the_motion_columns_as_python_writes_them():
     h = _player()
     vals = [[0, 0, 0, 5, 5, 5, 5, -3, -3, 100000, 100000], list(range(20)), [7] * 9, [1, 2, 2, 2, 2, 2, 2, 1]]
@@ -459,7 +462,7 @@ def test_the_player_decodes_the_motion_columns_as_python_writes_them():
     assert _node(js) == vals
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_the_panel_with_the_header_up_shows_a_dash_and_the_live_speed():
     """panelVals, the panel's rule (engine/replay_player.html): with the motion and the area counting off, dry yield
     and moisture are a dash (never the last reading) and the speed is the live one, two decimals; recording, the
@@ -486,7 +489,7 @@ console.log(JSON.stringify(cases.map((c) => panelVals(...c))));""")
     assert [r[5]["y"], r[5]["m"], r[5]["s"]] == ["—", "—", "—"] and [r[6]["y"], r[6]["s"]] == ["—", "—"]
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_an_estimated_path_says_no_log_in_the_panel_and_the_chips():
     """A real F_EST sample (a combine and a tractor that moved through a logging gap, motion_part's flags as the player
     reads them): the combine's chip says 'No log (estimated path)', never 'Header up' or 'Stopped'; the panel: dry
@@ -519,7 +522,7 @@ console.log(JSON.stringify({{ m, panel: panelVals(true, m, 51.234, 14.1, 3.2, 4.
     assert r["tchip"] == ["wait", "No log (estimated path)"]
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_the_player_reads_the_time_of_the_drawn_samples_as_python_writes_it():
     """tOf / rOf (the player) against drawn_times (Python) on a unit with a night cut: every sample's time, and back."""
     u, P = _night_combine(rm.HOLD_MAX_S + 600.0)
@@ -538,7 +541,7 @@ def test_the_player_reads_the_time_of_the_drawn_samples_as_python_writes_it():
     assert i < r["mid"] < i + 1                                          # inside the night: between its hidden ends
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_durations_show_seconds_with_two_decimals():
     h = _player()
     js = (re.search(r"^const secTxt = .*$", h, re.M).group(0) + "\n"
@@ -586,7 +589,7 @@ def _panel_js(h, P_, extra=""):
             + later + "\n" + extra)
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_a_combine_only_card_says_the_unloadings_are_not_known(card):
     """The synthetic card has one combine, no tractor and no unloading channel: the Help has no tractor section, no
     spout spot, no check sentence and no tank table; the panel says the unloadings are not known (never 0)."""
@@ -604,7 +607,7 @@ def test_a_combine_only_card_says_the_unloadings_are_not_known(card):
     assert "Yields: two decimals" not in hp.split("<h3>Not shown</h3>")[1]
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_the_position_check_is_written_from_its_numbers():
     """'the same ones' only when every combine's unloadings found from the positions alone are the channel's; else
     found, missed and extra per combine (made-up counts)."""
@@ -664,7 +667,7 @@ def test_a_tractor_not_there_while_the_combines_were_is_left_out():
     assert M["field"]["known"] is False                                       # no tractor, no auger: not known
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_a_combine_with_a_reading_and_no_motion_is_drawn_from_its_readings():
     """machineState: at a time the combine has a reading but its motion has no shown sample (logs not read for it, a
     night), the combine is drawn from its readings (fb), not hidden and not 'left the field'."""
@@ -751,7 +754,7 @@ def test_with_no_tractor_nothing_is_said_of_a_cart():
     assert "30.00 % full" in d[0]
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_the_unloading_table_and_help_speak_of_a_cart_only_with_a_tractor():
     """The panel's table and Help: with no tractor no Waited column, total or 'Waited for the cart', 'Stood before the
     auger came on' instead; with a tractor the Waited column is there. Durations keep number and unit together."""
@@ -774,7 +777,7 @@ def test_the_unloading_table_and_help_speak_of_a_cart_only_with_a_tractor():
     assert not re.search(r'<td class="tm">[^<]*\d \D', no["table"])         # never a plain space after a number
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_a_combine_whose_unloadings_are_not_known_has_dashes():
     h = _player()
     base = {"motion": {"units": [], "unloads": [], "field": {"known": True, "unloads": 2, "on_the_go": 1, "stopped": 1,
@@ -794,7 +797,7 @@ def test_a_combine_whose_unloadings_are_not_known_has_dashes():
     assert '$("tk" + c.num).style.width = "0%"; $("tkv" + c.num).textContent = "—";' in h
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.needs_node
 def test_an_auger_on_with_no_grain_is_drawn_and_named_so():
     """machineState and the chip: the auger flag inside a counted unloading is 'Unloading' with grain; outside one (an
     auger run with no grain or shorter than the minimum) 'Auger on, no grain', drawn with no grain falling."""
@@ -874,3 +877,126 @@ def test_the_motion_reaches_the_players_of_steps_4_and_5(card, tmp_path, monkeyp
     P4 = [P_ for P_ in _app_payloads(d) if P_.get("kind") == "clean"]
     assert P4 and all(P_.get("motion") for P_ in P4)                          # step 4 (Edit points): the motion
     assert any((P_.get("edit") or {}).get("ok") for P_ in P4)
+
+
+# ------------------------------------------------------------------------------------------------ 0.4.8 audit repairs
+def _lone_unit(lone_offset_ms):
+    """A made-up 1 Hz card: 1,000 s of records moving north, 20 s later one lone record where the machine stood, ten
+    hours later work again. lone_offset_ms puts the lone record between two samples of the 0.2 s grid."""
+    t1 = np.arange(0, 1_000_000, 1000)
+    t_lone = np.array([t1[-1] + 20_000 + lone_offset_ms])
+    t2 = t_lone[-1] + 10 * 3_600_000 + np.arange(0, 1_000_000, 1000)
+    t = np.r_[t1, t_lone, t2].astype(np.int64)
+    north = np.r_[t1 / 1000 * 2.0, [t1[-1] / 1000 * 2.0], t1[-1] / 1000 * 2.0 + np.arange(len(t2)) * 2.0]
+    u = _combine(gap=None)
+    u["gnss"] = _gnss(t / 1000.0, north, np.zeros(len(t)))
+    u["gap_s"] = rm.GAP_1HZ_S
+    return u
+
+
+@pytest.mark.parametrize("off_ms", [0, 100, 300])
+def test_a_lone_record_between_two_gaps_keeps_them_apart(off_ms):
+    """A short stop with no record, one lone record, then a night: two gaps, never one run. The short one is held
+    ('no log'), the night is hidden and not counted, wherever the lone record falls against the 0.2 s grid (before
+    0.4.8 a lone record between two grid samples merged them and the night was counted as time in the field)."""
+    tr = rm._track(_lone_unit(off_ms), LAT0, LON0)
+    f = tr["flags"]
+    hidden = ((f & rm.F_HIDE) != 0).sum() * rm.DT_S
+    shown = ((f & rm.F_HIDE) == 0).sum() * rm.DT_S
+    nolog = (((f & rm.F_NOLOG) != 0) & ((f & rm.F_HIDE) == 0)).sum() * rm.DT_S
+    assert hidden == pytest.approx(36_000.0, abs=2.0)
+    assert shown == pytest.approx(2_020.0, abs=2.0)
+    assert nolog == pytest.approx(20.0, abs=1.0)
+    assert rm._gap_runs([-1, 3, 3, 4, 4, -1, -1, 9]) == [(1, 3), (3, 5), (7, 8)]
+    assert rm._gap_runs([]) == [] and rm._gap_runs([-1, -1]) == []
+
+
+def test_time_before_the_first_reading_is_not_counted():
+    """The logs start 50 s before the first reading of the file (the replay's time 0): that time cannot be played, so
+    it is not counted in the time budgets, and a note says so."""
+    P = _P()
+    P["t0"] = T0 / 1000.0 + 50.0
+    M = rm.motion_part("", P, units=[_combine(gap=None), _tractor(gap=(250.0, 251.0))], **QUIET)
+    B, TB = M["budgets"][0], M["tractor_budgets"][0]
+    assert B["day_s"] == pytest.approx(250.0, abs=1.0) and B["from"] == 0.0
+    assert B["harvesting_s"] + B["header_up_moving_s"] + B["stopped_s"] + B["no_log_s"] == pytest.approx(B["day_s"])
+    assert TB["day_s"] == pytest.approx(250.0, abs=2.0)
+    assert any("50.00 s before the first reading of the file" in n and "neither played nor counted" in n
+               for n in M["notes"])
+    M0 = rm.motion_part("", _P(), units=[_combine(gap=None)], **QUIET)       # logs starting with the readings
+    assert M0["budgets"][0]["day_s"] == pytest.approx(300.0, abs=1.0)
+    assert not any("before the first reading" in n for n in M0["notes"])
+
+
+def test_an_unloading_without_tank_mass_has_no_bushels():
+    """Unloadings found by the auger channel in logs without the tank's mass: their grain is not known, so the budget
+    and the field carry None (never 0.00 bu); with the tank's mass the bushels are summed as before."""
+    M = rm.motion_part("", _P(), units=[_combine(gap=None, auger=(120, 150)), _tractor()], **QUIET)
+    B = M["budgets"][0]
+    assert B["unloads"] == 1 and B["unloads_with_mass"] == 0
+    assert B["unloaded_bu"] is None and B["unloaded_kg"] is None
+    assert M["field"]["unloaded_bu"] is None and M["field"]["unloaded_kg"] is None
+    W = rm.motion_part("", _P(), units=[_tank_combine(), _tractor(gap=(900.0, 901.0))], **QUIET)
+    assert W["budgets"][0]["unloads_with_mass"] == 1 and W["budgets"][0]["unloaded_bu"] > 0
+    assert W["field"]["unloaded_bu"] == pytest.approx(W["budgets"][0]["unloaded_bu"])
+
+
+@pytest.mark.needs_node
+def test_the_unloading_table_shows_a_dash_without_tank_mass():
+    """The player's unloading table: a dash in bu for a combine and the field without the tank's mass (never '0.00'),
+    and the sentence that says why."""
+    M = rm.motion_part("", _P(), units=[_combine(gap=None, auger=(120, 150)), _tractor()], **QUIET)
+    P_ = rp._clean_floats({"motion": M, "combines": [{"num": 1}], "t0": T0 / 1000.0})
+    r = _node(_panel_js(_player(), P_, "console.log(JSON.stringify(unloadTableHtml(true)));"))
+    body = r.split("<tbody>")[1].split("</table>")[0]
+    assert ">0.00<" not in body and body.count("<td>—</td><td>—</td></tr>") == 2      # bu and kg: combine, field
+    assert "no tank mass in its logs, so the grain unloaded is not known" in r
+
+
+def test_a_machine_past_the_grid_limit_is_left_out_with_a_note(monkeypatch):
+    """The motion's grid has a limit for all the machines together (MOTION_MAX_GRID): the combines of the readings
+    first; a machine past it is left out with a note (no silent failure, no runaway memory); no combine left: no
+    motion, said in the log."""
+    monkeypatch.setattr(rm, "MOTION_MAX_GRID", 1_600)                 # the combine's 300 s = 1,500 samples fit
+    said = []
+    M = rm.motion_part("", _P(), units=[_tractor(), _combine()], log=said.append)
+    assert [u["kind"] for u in M["units"]] == ["combine"]
+    assert any(n.startswith("9R OR0001: its logs in the field span ") and "more than the motion can hold (1,600 "
+               "positions" in n and n.endswith("left out") for n in M["notes"])
+    monkeypatch.setattr(rm, "MOTION_MAX_GRID", 1_000)
+    said = []
+    assert rm.motion_part("", _P(), units=[_combine()], log=said.append) is None
+    assert any("more than the motion can hold" in s_ for s_ in said)
+
+
+def test_the_app_says_why_the_motion_is_not_drawn(card, monkeypatch):
+    """with_motion: logs that stop the reading (here a memory error) or hold no combine of the file give the replay
+    of the readings with a note saying why (P['motion_note'], shown by the app and in the player)."""
+    import replay_view as rv
+    src = card["src"]
+    mot = rv.motion_source(src["format"], src["input_root"], src["unit_ids"])
+    P = rp.replay_payload(card["shp"], kind="import")
+
+    def boom(*a, **k):
+        raise MemoryError("synthetic")
+    monkeypatch.setattr(rv, "motion_units", boom)
+    Q = rv.with_motion(dict(P), mot)
+    assert "motion" not in Q and "MemoryError: synthetic" in Q["motion_note"]
+    monkeypatch.setattr(rv, "motion_units", lambda *a, **k: [])
+    assert "hold no machine of this field" in rv.with_motion(dict(P), mot)["motion_note"]
+    other = dict(P, combines=[dict(c, id="NOT-THIS-ONE") for c in P["combines"]])
+    monkeypatch.setattr(rv, "motion_units", lambda *a, **k: rm.load_units(card["root"], log=lambda s_: None))
+    assert "no combine of this file in the logs" in rv.with_motion(other, mot)["motion_note"]
+
+
+@pytest.mark.needs_node
+def test_the_player_says_why_the_motion_is_not_drawn():
+    h = _player()
+    js = (re.search(r"^const fmt = .*$", h, re.M).group(0) + "\n"
+          + "\n".join(_js_function(h, n).replace("\r\n", "\n") for n in ("esc", "estLegend", "motionLegend"))
+          + "\nconst MO = null, SRC = null, N_EST = 0, N_EST_TURN = 0;"
+          + "\nconst P = { est_turns: {}, motion_note: \"The machines' motion is not drawn: <synthetic>.\" };"
+          + "\nconst a = motionLegend(); P.motion_note = undefined;"
+          + "\nconsole.log(JSON.stringify([a, motionLegend()]));")
+    a, b = _node(js)
+    assert "The machines&#39; motion is not drawn: &lt;synthetic&gt;." in a and "motion is not drawn" not in b

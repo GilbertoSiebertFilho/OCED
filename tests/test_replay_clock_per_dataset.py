@@ -328,3 +328,47 @@ def test_est_turn_note_when_no_combine_has_a_clock(tmp_path):
     assert "no combine has its own clock" in note and "no turn is estimated" in note
     assert "others" not in note and "own clock do" not in note
     assert all("est" not in C for C in P["combines"])
+
+
+# ------------------------------------------------------------------------------------------------ 0.4.8: the Time column wins
+def test_a_dataset_name_start_time_on_another_date_does_not_override_the_time_column():
+    """Every dataset with the date only in Time and a start time in its name, but one name's start time is weeks away
+    from the date its readings carry (a display clock set wrong): the Time column wins. That dataset is played as one
+    with no time, on its Time date after the timed datasets of that date (never weeks early); the others keep their
+    names' start times; the note and the line under the replay say which name was not used, and why."""
+    spec = [{"name": "Run 26/09/14-09:00:00", "machine": "", "start": DAY + pd.Timedelta(hours=9), "time": "date"},
+            {"name": "Run 26/08/01-13:00:00", "machine": "", "start": DAY + pd.Timedelta(hours=13), "time": "date",
+             "y0": 40.0}]
+    df = _harvest(spec).drop(columns=["Machine"])
+    secs, basis, how = _times(df)
+    names = df["Dataset"].to_numpy()
+    good, off = names == "Run 26/09/14-09:00:00", names == "Run 26/08/01-13:00:00"
+    assert basis["kind"] == "mixed"
+    assert (how[good] == rp.HOW_NAME).all() and (how[off] == rp.HOW_PLACED).all()
+    assert secs[good][0] == pytest.approx(_epoch([DAY + pd.Timedelta(hours=9)])[0])
+    day0 = _epoch([DAY])[0]
+    assert secs[off].min() >= day0 and secs[off].min() < day0 + 86400.0           # on its Time date, not weeks early
+    assert secs[off][0] == pytest.approx(secs[good].max() + 1.0 + rp.RECON_GAP_S)   # after the timed one of its date
+    assert basis["name_date_off"] == [{"name": "Run 26/08/01-13:00:00", "name_date": "2026-08-01",
+                                       "time_date": "2026-09-14"}]
+    for text in (basis["note"], rp.order_text(basis)):
+        assert "'Run 26/08/01-13:00:00' (name 2026-08-01, Time column 2026-09-14)" in text
+        assert "The Time column wins" in text
+    ds = {d["name"]: d for d in basis["datasets"]}
+    assert ds["Run 26/08/01-13:00:00"]["how"] == "placed" and ds["Run 26/09/14-09:00:00"]["how"] == "name"
+
+
+def test_a_dataset_name_start_time_a_day_off_is_still_used():
+    """A start time late in the evening whose readings' Time date is the next day (within STAMP_DAY_TOL): the name's
+    start time is kept, as before (kind 'dataset', no note about dates)."""
+    late = DAY + pd.Timedelta(hours=23, minutes=50)
+    spec = [{"name": "Run 26/09/13-23:50:00", "machine": "", "start": late, "time": "date"},
+            {"name": "Run 26/09/14-13:00:00", "machine": "", "start": DAY + pd.Timedelta(hours=13), "time": "date",
+             "y0": 40.0}]
+    df = _harvest(spec).drop(columns=["Machine"])
+    secs, basis, how = _times(df)
+    assert basis["kind"] == "dataset" and "name_date_off" not in basis
+    names = df["Dataset"].to_numpy()
+    first = names == "Run 26/09/13-23:50:00"
+    assert secs[first][0] == pytest.approx(_epoch([DAY - pd.Timedelta(minutes=10)])[0])
+    assert "Time column wins" not in basis["note"]

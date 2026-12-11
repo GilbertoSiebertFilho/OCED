@@ -44,9 +44,11 @@ detect(roots)
     "monitor_product" (common.jd_monitor_product of its crop; its import, a point export's, takes the crop from it and
     the weight to volume and dry moisture of SMS's product table: engine.sms_import.resolve). A
     folder read in place with files beyond the 259 characters Windows opens gets a note: those files are not read.
-    The same export found twice (a zip next to its unpacked copy: same file stem,
-    feature count and .dbf size) is listed once, and so is the same raw dataset found twice (same decoder and same
-    data files by name and size, or one a subset of the other: the larger is kept). A John Deere Operations Center
+    The same export found twice (a zip next to its unpacked copy: same file stem and
+    feature count, the same .shp and .dbf bytes but the .dbf's date: same_export) is listed once; two exports of the
+    same name, point count and .dbf size with other data are both listed, with a note. The same raw dataset found
+    twice (same decoder and same data files by name and size, or one a subset of the other) is listed once too: the
+    larger is kept. A John Deere Operations Center
     export has its crop in the '<stem>-Deere-Metadata.json' written beside it (the Crop column holds a number): the
     candidate carries it as "crop", so that the import picks the product's weight to volume and dry moisture, and a
     note warns when that file declares other units than the feet, lb/ac, bu/ac and mph the columns are read in.
@@ -574,6 +576,43 @@ def machine_serials(meta) -> dict:
     return out
 
 
+def _sibling(path: str, ext: str) -> str | None:
+    """The file next to path with the same stem and extension ext, any case; None without one."""
+    d, stem = os.path.split(os.path.splitext(path)[0])
+    try:
+        low = {f.lower(): f for f in os.listdir(d or ".")}
+    except OSError:
+        return None
+    f = low.get((stem + ext).lower())
+    return os.path.join(d, f) if f else None
+
+
+def same_export(a: str, b: str) -> bool:
+    """Two point shapefiles hold the same data: the .shp byte for byte and the .dbf byte for byte but for the date of
+    its last update (header bytes 1-3, which a program writes on the day it writes the file): a zip unpacked twice,
+    or the same export saved on two days. Two exports of the same name, point count and .dbf size with other data
+    (two fields, two combines) are not the same. False when a file cannot be read."""
+    import filecmp
+    try:
+        if not filecmp.cmp(a, b, shallow=False):
+            return False
+        da, db = _sibling(a, ".dbf"), _sibling(b, ".dbf")
+        if not (da and db):
+            return False
+        with open(da, "rb") as fa, open(db, "rb") as fb:
+            ha, hb = fa.read(32), fb.read(32)
+            if ha[:1] + ha[4:] != hb[:1] + hb[4:]:
+                return False
+            while True:
+                x, y = fa.read(1 << 20), fb.read(1 << 20)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False
+
+
 def _exports(root, notes):
     import pyogrio
     out = []
@@ -615,8 +654,9 @@ def _exports(root, notes):
                 op = detect_operation(list(info["fields"]), sample)
                 operation, op_label = op["operation"], op["label"]
             if stem + ".prj" not in low:
-                notes.append(f"{os.path.relpath(path, root)}: no .prj next to it; the cleaning will refuse it "
-                             "(it cannot measure distances without a coordinate system)")
+                notes.append(f"{os.path.relpath(path, root)}: no .prj next to it; the cleaning takes its positions "
+                             "as WGS 84 longitude / latitude when they are degrees and refuses it otherwise (it "
+                             "cannot measure distances without a coordinate system)")
             dbf = os.path.join(dp, low[stem + ".dbf"])
             kml = " (converted from KML)" if _KML_DIR.search(os.path.basename(dp)) else ""
             meta = _deere_metadata(path) or {}
@@ -757,11 +797,14 @@ def detect(roots) -> Candidates:
             if key in seen_exports:
                 continue
             seen_exports.add(key)
-            twin = next((x for x in cands if x["kind"] == "export" and x["same_key"] == c["same_key"]), None)
+            alike = [x for x in cands if x["kind"] == "export" and x["same_key"] == c["same_key"]]
+            twin = next((x for x in alike if same_export(x["path"], c["path"])), None)
             if twin is not None:
-                notes.append(f"{c['path']}: same export as {twin['path']} (same name, points and .dbf size), "
-                             "listed once")
+                notes.append(f"{c['path']}: same export as {twin['path']} (same name, points and data), listed once")
                 continue
+            if alike:
+                notes.append(f"{c['path']}: same name, points and .dbf size as {alike[0]['path']} but other data: "
+                             "both are listed")
             cands.append(c)
     for fid in DECODERS:
         try:

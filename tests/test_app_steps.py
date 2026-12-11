@@ -13,6 +13,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -2398,6 +2399,9 @@ def test_the_report_names_the_import_of_a_cleaning():
     assert CR._import_text({**base, "mode": "custom"}).startswith(
         "Your settings (step 1, Import settings): min. yield volume")
     txt = CR._import_text({**base, "mode": "older", "older": ["Min. yield volume 5.000 → 0.000"]})
+    # 0.4.8: a letter Helvetica lacks (the arrow) is printed in the Unicode font: its markup aside, the same words
+    assert f'<font name="{CR.REF_FONT}">→</font>' in txt or CR.REF_FONT == "Helvetica"
+    txt = re.sub(r"</?font[^>]*>", "", txt)
     assert txt.startswith("An older OCED rule, kept as saved (Min. yield volume 5.000 → 0.000): min. yield"), txt
     txt = CR._import_text({**base, "mode": "older", "older": ["its raw data is not at hand"],
                            "older_decode": "product barley"})
