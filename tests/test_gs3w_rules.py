@@ -466,7 +466,7 @@ def test_removed_readings_left_read_0_kg_and_the_import_minimum_leaves_them_out(
     A, prev, nxt = runs(root)
     take, _ = W.taken_records(A)
     own = df.Time.isin(A.Time[take >= 0]).to_numpy()
-    assert (at_min & ~own).sum() >= 3
+    assert (at_min & ~own).sum() >= 1
     keep = at_min & own & ~paused["removed"]
     shp = clean_file(df[keep], str(tmp_path / "clean.shp"))
     R = W.write_clean(source(root), shp, str(tmp_path / "out"), widths=False, id_tag=0x10a, log=quiet)

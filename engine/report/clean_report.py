@@ -1058,19 +1058,30 @@ def _swath_order_text(R) -> str:
     return "; Optimize Swath Widths (S2): " + _e(f"the file's own row order ({sw.get('order_reason') or ''})")
 
 
-def _section_sms_limits(story, R, num):
+def _limits_shown_basis(steps) -> bool:
+    """True when every step with limits carries the mean and SD as SMS shows them (limit_basis shown, OCED 0.4.9):
+    its limits were computed from those values, and the limits table prints them."""
+    lim = [s for s in steps or [] if s.get("lo") is not None]
+    return bool(lim) and all(lshow.num_or_none(s.get("mean_shown")) is not None
+                             and lshow.num_or_none(s.get("sd_shown")) is not None for s in lim)
+
+
+def _sms_limits_rows(R):
+    """(rows of the limits table with its header, the dry-yield passes whose mean - k SD was negative, True when the
+    mean and SD printed are those SMS shows). With the shown values (limit_basis shown) the Mean, SD and SD after
+    columns print them as SMS's Edit Legend does (3 decimals below 10, 2 from 10 up): the limits were computed from
+    them, so every limit can be recomputed from its row, and the SD drop is the drop of the printed SDs. A record
+    without them (limit_basis exact, or saved before 0.4.9) prints the exact values with 3 decimals, as before."""
     M = R.get("sms3sigma") or {}
     steps = M.get("steps") or []
-    P = M.get("settings") or ((R.get("settings") or {}).get("sms3sigma") or {})
-    dec, floor = P.get("round_decimals", 2), P.get("yield_floor", 0.0)
-    rnd = f"rounded half up to {int(dec)} decimal(s)" if dec is not None else "at full precision"
-    flr = f"the dry-yield floor {float(floor):.2f} bu/ac" if floor is not None else "no dry-yield floor"
-    story.append(Paragraph(f"{num}. SMS 3-sigma limits per group", H2))
-    story.append(Paragraph(
-        "The mean and SD of each attribute on the points still alive before the step (the plain point statistics of "
-        f"SMS Edit Legend), the limits typed into Filter Data (mean &plusmn; {float(P.get('k_sd', 3)):g} SD, {rnd}; "
-        f"{flr}) and what each removed. The dry yield is the yield scaled by Optimize Swath Widths. "
-        + _e(_cap((M.get("clip") or {}).get("note", ""))) + ".", SUBK))
+    shown = _limits_shown_basis(steps)
+
+    def val(s_, key, exact_key):
+        if shown:
+            return lshow.shown_text(s_.get(key), s_.get(exact_key))
+        v = s_.get(exact_key)
+        return "-" if v is None else f"{float(v):.3f}"
+
     rows = [["Group", "Step", "n before", "Mean", "SD", "Low", "High", "Removed", "SD after", "SD drop"]]
     neg = []                                   # dry-yield passes whose mean - k SD was negative (display only)
     for s_ in steps:
@@ -1082,12 +1093,39 @@ def _section_sms_limits(story, R, num):
         if L is not None:
             neg.append((s_, L))
         rows.append([_e(str(s_["group"])[:30]), _e(f"{s_['step']} {s_['attribute']}"), _n(s_["n_before"]),
-                     f"{s_['mean']:.3f}", f"{s_['sd']:.3f}",
+                     val(s_, "mean_shown", "mean"), val(s_, "sd_shown", "sd"),
                      (f"{L['value']:.2f}*" if L is not None else f"{s_['lo']:.2f}"), f"{s_['hi']:.2f}",
                      _n(s_["removed"]),
-                     (f"{s_['sd_after']:.3f}" if s_.get("sd_after") is not None else "-"),
-                     (f"{s_['sd_drop_pct']:.2f} %" + (" &rarr; again" if s_.get("next_pass") else "")
+                     (val(s_, "sd_after_shown", "sd_after") if s_.get("sd_after") is not None else "-"),
+                     (f"{lshow.half_up_text(s_['sd_drop_pct'])} %" + (" &rarr; again" if s_.get("next_pass") else "")
                       if s_.get("sd_drop_pct") is not None else "-")])
+    return rows, neg, shown
+
+
+def _section_sms_limits(story, R, num):
+    M = R.get("sms3sigma") or {}
+    P = M.get("settings") or ((R.get("settings") or {}).get("sms3sigma") or {})
+    dec, floor = P.get("round_decimals", 2), P.get("yield_floor", 0.0)
+    rnd = f"rounded half up to {int(dec)} decimal(s)" if dec is not None else "at full precision"
+    flr = f"the dry-yield floor {float(floor):.2f} bu/ac" if floor is not None else "no dry-yield floor"
+    rows, neg, shown = _sms_limits_rows(R)
+    k_txt = f"{float(P.get('k_sd', 3)):g}"
+    story.append(Paragraph(f"{num}. SMS 3-sigma limits per group", H2))
+    if shown:
+        story.append(Paragraph(
+            "The mean and SD of each attribute on the points still alive before the step (the plain point statistics "
+            "of SMS Edit Legend), the limits typed into Filter Data and what each removed. The mean and SD are printed "
+            "as SMS's Edit Legend shows them (3 decimals below 10, 2 from 10 up), and the limits were computed from "
+            f"these printed values, as you would type them from the screen: mean &plusmn; {k_txt} SD, {rnd}, a lower "
+            f"limit below 0 typed as 0 (the dry yield: {flr}); so every limit can be recomputed from its row, and the SD drop of the "
+            "rule for another yield pass is the drop of the printed SDs. The dry yield is the yield scaled by "
+            "Optimize Swath Widths. " + _e(_cap((M.get("clip") or {}).get("note", ""))) + ".", SUBK))
+    else:
+        story.append(Paragraph(
+            "The mean and SD of each attribute on the points still alive before the step (the plain point statistics "
+            f"of SMS Edit Legend), the limits typed into Filter Data (mean &plusmn; {k_txt} SD, {rnd}; "
+            f"{flr}) and what each removed. The dry yield is the yield scaled by Optimize Swath Widths. "
+            + _e(_cap((M.get("clip") or {}).get("note", ""))) + ".", SUBK))
     t = _table(rows, [1.33 * inch, 1.05 * inch, 0.6 * inch, 0.55 * inch, 0.5 * inch, 0.5 * inch, 0.55 * inch,
                       0.67 * inch, 0.55 * inch, 0.65 * inch], small=True)
     t.setStyle(TableStyle([("ALIGN", (2, 0), (-1, -1), "RIGHT")]))
@@ -1148,6 +1186,8 @@ def _sms_setting(k, v) -> tuple[str, str]:
     scope = {"operation": "all combines (one SMS instance)", "machine": "each combine alone (one SMS instance per "
              "combine)"}
     bias = {"warn": "warn", "auto": "automatic (move back before the swath step)", "off": "off"}
+    basis = {"shown": "the mean and SD as SMS's Edit Legend shows them (3 decimals below 10, 2 from 10 up)",
+             "exact": "the mean and SD at full precision (OCED 0.4.8 and earlier)"}
     names = {
         "min_yield": lambda: ("S0 minimum dry yield", "no check" if not v else num(" bu/ac", 2)),
         "clip": lambda: ("S1 Clip To Field Boundary", _on(v)),
@@ -1171,6 +1211,7 @@ def _sms_setting(k, v) -> tuple[str, str]:
         "round_decimals": lambda: ("Limits rounded",
                                    "at full precision" if v is None else f"half up to {int(v)} decimal(s)"),
         "yield_floor": lambda: ("Dry-yield floor", "none" if v is None else num(" bu/ac", 2)),
+        "limit_basis": lambda: ("Limits computed from", basis.get(str(v), str(v))),
     }
     if k in names:
         try:

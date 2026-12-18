@@ -40,7 +40,11 @@ THE STEPS (sms3sigma.run_cascade with manual=Edits):
   Kept by hand (KEEP_RULE): a reading of the keep list that is alive after S2 is never cut by S3, S4 or S5 (any
       pass). It takes part in the statistics of every one of those steps like any reading that is still present: the
       mean and SD of each step are computed with it, and the SD after a cut (the one that decides another yield pass)
-      is the SD of the readings left after the cut, it included.
+      is the SD of the readings left after the cut, it included. This is SMS's logic (CASC-6, decided in 0.4.9): the
+      limits are typed from Edit Legend's mean and SD, which count every point on the map, and a reading kept by hand
+      is on the map. So an extreme reading kept by hand widens the limits of every other reading of its group: the
+      step row then holds kept_by_hand and the limits without those readings (lo_without_kept, hi_without_kept), and
+      a warning names the step, the two pairs of limits and how many other readings change fate.
   A reading cut by the import's yield range, by the clip (S1, S1b, or set aside before the cleaning as outside the
   field of interest), by the import check S0 or by the swath step S2 cannot be kept by hand (outside the boundary, no
   plausible position or yield, or no width to compute a yield per area): such a key is not applied, it is reported
@@ -99,8 +103,9 @@ POS_DECIMALS = 7
 FIRST_N = 10
 FT2_PER_AC = 43560.0
 KEEP_RULE = ("a reading kept by hand is never cut by S3, S4 or S5 (any pass); it takes part in the mean and SD of "
-             "every one of those steps like any reading still present, and in the SD after a cut that decides another "
-             "yield pass")
+             "every one of those steps like any reading still present (as SMS's Edit Legend counts every point on the "
+             "map), and in the SD after a cut that decides another yield pass; when it moves the limits of a step, a "
+             "warning gives the limits without the readings kept by hand")
 REMOVE_RULE = ("a reading removed by hand leaves in step SM, after Optimize Swath Widths (S2) and before S3: it stays "
                "in the clip and the swath step as before, and the means and SDs of S3, S4 and S5 are computed without "
                "it")

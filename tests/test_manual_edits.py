@@ -270,6 +270,43 @@ def test_kept_by_hand_is_never_cut_and_takes_part_in_the_statistics(edited, edit
     assert any(r["outside_limits_of"] is not None for r in row.values())
 
 
+def test_the_readings_kept_by_hand_move_the_limits_and_say_so(edited, edits):
+    """CASC-6: the readings kept by hand stay in the mean and SD (SMS's Edit Legend counts every point on the map);
+    the step row gives the limits without them (tests/independent.py, on the flagged file's values) and a warning
+    names each step whose limits they move."""
+    from tests.independent import shown_limits
+    Re, Fe = edited["R"], edited["F"]
+    k = Fe["key"].isin(edits["keep"]).to_numpy()
+    steps = {s["step"]: s for s in Re["sms3sigma"]["steps"]}
+    ym = Fe["Yld_Vol_Dr"].to_numpy(float) * Fe["Swath_Scl"].to_numpy(float)
+    sp = Fe["Speed_mph_"].to_numpy(float) * Fe["Dist_Opt"].to_numpy(float) / Fe["Distance_f"].to_numpy(float)
+    rb = Fe["Rem_By"]
+    order = [c["filter"] for c in Re["cascade"]]
+    n_warned = 0
+    for fid, vals, label in (("S3", Fe["Moisture__"].to_numpy(float), "moisture"), ("S4", sp, "speed"),
+                             ("S5a", ym, "dry yield")):
+        s = steps[fid]
+        alive = ~rb.isin(set(order[:order.index(fid)])).to_numpy()
+        assert s["kept_by_hand"] == int((alive & k).sum()) > 0
+        _m, _s, lo_w, hi_w = shown_limits(vals[alive & ~k], 3.0, 0.0, 2)
+        assert s["lo_without_kept"] == pytest.approx(lo_w, abs=0.0100001)
+        assert s["hi_without_kept"] == pytest.approx(hi_w, abs=0.0100001)
+        w = [x for x in Re["warnings"] if x.startswith(f"SMS 3-sigma: {fid} ({label})") and "kept by hand" in x]
+        if (s["lo_without_kept"], s["hi_without_kept"]) != (s["lo"], s["hi"]):
+            assert len(w) == 1 and f"{s['lo_without_kept']:.2f}-{s['hi_without_kept']:.2f}" in w[0]
+            assert f"{s['lo']:.2f}-{s['hi']:.2f}" in w[0]
+            n_warned += 1
+        else:
+            assert not w
+    assert n_warned >= 1
+    assert "Edit Legend counts every point" in me.KEEP_RULE
+
+
+def test_no_reading_kept_by_hand_adds_nothing_to_the_step_rows(auto):
+    assert not any("kept_by_hand" in s for s in auto["R"]["sms3sigma"]["steps"])
+    assert not any("kept by hand are in the mean" in w for w in auto["R"]["warnings"])
+
+
 @pytest.fixture(scope="module")
 def keep_s5a(field, auto):
     """Every reading the first yield pass of the automatic cleaning cut, kept by hand (the cleaning proper, its log)."""

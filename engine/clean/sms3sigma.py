@@ -44,8 +44,8 @@ every step, as the user reads them again in Edit Legend after each filter:
       combines, as SMS does when they are datasets of one instance; "machine" tests it against its own combine's
       ground only, meant to repeat an SMS cleaning made with one instance per combine (not established against
       SMS). The scope changes only that ground: in both, the full header of a reading (sms_swath rule R7, the dead
-      band of readings with sections off) is the widest width of its OWN combine (since 0.4.7; labels = the
-      combine). With one combine, or combines the file does not tell apart, "machine" runs over the whole operation
+      band of readings with sections off) is the header of its OWN combine (since 0.4.7; labels = the combine;
+      the widest width that at least 1 % of its readings reach, sms_swath.header_width). With one combine, or combines the file does not tell apart, "machine" runs over the whole operation
       and a note says so.
       Before the rectangles are built, every combine's lateral bias is measured (lateral_bias: how far its logged
       points sit beside the centre of the strip its header cut, from its own back-and-forth passes). A bias of
@@ -69,7 +69,10 @@ every step, as the user reads them again in Edit Legend after each filter:
       drop means gross errors were inflating the SD; extra passes without it only trim the real tails).
   Limits are the typed ones: mean +/- k SD rounded to 2 decimals (half up), inclusive. Mean and SD are the plain point
   mean and SD of Edit Legend (not the area-weighted Statistics average); SD with ddof 0 (n = 30,000: no visible
-  difference). A reading with no value of the filtered attribute (an empty moisture or speed cell) is not removed by
+  difference). limit_basis "shown" (the default since 0.4.9): the limits come from the mean and SD AS EDIT LEGEND
+  SHOWS THEM, 3 decimals below 10 and 2 from 10 up (SHOWN_DECIMALS), in decimal arithmetic, as the user types them
+  from the screen, and the 25 % rule compares the SDs as shown; "exact" takes them at full precision (0.4.8). The
+  step rows keep the exact mean and SD and add mean_shown / sd_shown / sd_after_shown. A reading with no value of the filtered attribute (an empty moisture or speed cell) is not removed by
   that filter: SMS's Filter Data cannot put a missing value outside its limits; the step row counts them (no_value)
   and a warning names the step (a rule of this engine, tested on synthetic data only, not against an SMS log).
 
@@ -94,6 +97,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+from decimal import ROUND_HALF_DOWN, ROUND_HALF_UP, Decimal
 
 import numpy as np
 import pandas as pd
@@ -116,6 +120,8 @@ DEFAULTS = {
     "max_yield_passes": 5,
     "sd_drop_pct": 25.0,        # another yield pass only when the previous one cut the SD by more than this (%)
     "round_decimals": 2,        # the limits as typed in SMS (None = full precision)
+    "limit_basis": "shown",     # the mean and SD the limits come from: shown (as SMS's Edit Legend shows them,
+                                # SHOWN_DECIMALS) | exact (full precision, OCED 0.4.8 and earlier)
     "yield_floor": 0.0,         # the lower limit is floored here (None = no floor)
     "swath_params": None,       # advanced: overrides of engine.clean.sms_swath.DEFAULTS
     "swath_order": "auto",      # S2 processing order: auto | file (the file's own row order) | chain (file blocks
@@ -126,6 +132,16 @@ DEFAULTS = {
                                  # (lateral_bias): warn | auto (move them back before the step) | off
 }
 GROUP_MODES = ("auto", "task", "machine", "field")
+LIMIT_BASES = ("shown", "exact")
+# CASC-3: SMS's Edit Legend (Statistics) shows the mean and the SD of a layer with 3 decimals below 10 and 2 decimals
+# from 10 up (made-up examples: an SD of 0.83462 is shown 0.835, a mean of 12.3443 is shown 12.34, an SD of 512.715
+# is shown 512.72), and the user types mean +/- 3 SD of THOSE numbers, rounded to 2 decimals (a tie up: 12.34 +
+# 3 x 0.835 = 14.845 is typed 14.85).
+# Across the SMS cleanings of the project, every yield pass with a lower limit above 0 spans exactly 6 x the SD as
+# shown (2 decimals from 10 up, 3 below); the 25 % rule for another yield pass is read on the SDs as shown too.
+SHOWN_SMALL_BELOW = 10.0    # a mean or SD below this is shown with SHOWN_DECIMALS_SMALL decimals ...
+SHOWN_DECIMALS_SMALL = 3
+SHOWN_DECIMALS = 2          # ... from it up with SHOWN_DECIMALS
 SWATH_PASSES_MAX = 3        # swath_passes: 1 (the method) to this many Clip + Optimize Swath Widths passes
 SWATH_ORDERS = ("auto", "file", "chain")
 SWATH_SCOPES = ("operation", "machine")
@@ -456,6 +472,10 @@ def validate(P: dict) -> dict:
     P["max_yield_passes"] = _num(P["max_yield_passes"], "max_yield_passes", 1, len(PASS_LETTERS), "i")
     P["swath_passes"] = _num(P["swath_passes"], "swath_passes", 1, SWATH_PASSES_MAX, "i")
     P["sd_drop_pct"] = _num(P["sd_drop_pct"], "sd_drop_pct", 0, 100)
+    lb = str(P.get("limit_basis", DEFAULTS["limit_basis"])).strip().lower()
+    if lb not in LIMIT_BASES:
+        raise ValueError(f"sms3sigma.limit_basis must be one of {list(LIMIT_BASES)}, not {P.get('limit_basis')!r}")
+    P["limit_basis"] = lb
     if P["round_decimals"] is not None:
         P["round_decimals"] = _num(P["round_decimals"], "round_decimals", 0, 6, "i")
     if P["yield_floor"] is not None:
@@ -502,6 +522,44 @@ def round_half_up(v: float, dec: int | None) -> float:
     return math.floor(v * q + 0.5) / q
 
 
+def _dec_half_up(d: Decimal, dec: int) -> Decimal:
+    """d rounded half up to dec decimals in decimal arithmetic, a tie toward +infinity as round_half_up does."""
+    q = Decimal(1).scaleb(-int(dec))
+    return d.quantize(q, rounding=ROUND_HALF_UP) if d >= 0 else -((-d).quantize(q, rounding=ROUND_HALF_DOWN))
+
+
+def shown_decimals(v: float) -> int:
+    """The decimals SMS's Edit Legend shows a mean or an SD with: SHOWN_DECIMALS_SMALL below SHOWN_SMALL_BELOW (as
+    rounded), else SHOWN_DECIMALS."""
+    d = _dec_half_up(Decimal(repr(abs(float(v)))), SHOWN_DECIMALS_SMALL)
+    return SHOWN_DECIMALS_SMALL if d < Decimal(repr(SHOWN_SMALL_BELOW)) else SHOWN_DECIMALS
+
+
+def shown(v: float) -> Decimal:
+    """A mean or an SD as SMS's Edit Legend shows it (shown_decimals), as an exact decimal."""
+    return _dec_half_up(Decimal(repr(float(v))), shown_decimals(v))
+
+
+def shown_float(v):
+    """shown(v) as a float; None / nan stay as they are."""
+    if v is None or not np.isfinite(v):
+        return v
+    return float(shown(v))
+
+
+def drop_pct(sd, sd_after, basis: str = "exact"):
+    """100 x (1 - SD after / SD before): on the exact SDs, or on the SDs as shown (limit_basis 'shown': what the user
+    compares in SMS). None when it cannot be computed."""
+    if sd is None or sd_after is None or not np.isfinite(sd) or not np.isfinite(sd_after) or not sd > 0:
+        return None
+    if basis == "shown":
+        s0 = shown(sd)
+        if not s0 > 0:
+            return None
+        return float(100 * (1 - shown(sd_after) / s0))
+    return 100 * (1 - sd_after / sd)
+
+
 # an SD this small next to the mean is the floating-point noise of summing a constant column (14.163 repeated gives an
 # SD of about 1e-15, not 0): such a column has no spread to cut, as when the SD is exactly 0
 SD_ZERO_REL = 1e-9
@@ -512,9 +570,12 @@ NO_LIMIT_NOTE = "fewer than 2 values or SD = 0: no limit"
 ROUNDED_MAX_SHARE = 0.5
 
 
-def sigma_limits_why(values, k: float, floor, dec) -> tuple:
+def sigma_limits_why(values, k: float, floor, dec, basis: str = "exact") -> tuple:
     """((n, mean, sd, lo, hi) or None, why the group gets no limit or None). The limits are mean +/- k SD (ddof 0),
-    lo floored, both rounded half up to `dec` decimals as the user types them. No limit (why):
+    lo floored, both rounded half up to `dec` decimals as the user types them. basis 'exact': from the mean and SD at
+    full precision; 'shown' (CASC-3): from the mean and SD as SMS's Edit Legend shows them (shown(): 3 decimals below
+    10, 2 from 10 up), in decimal arithmetic, as the user computes them from the screen (with dec None: full
+    precision, so 'exact'). The returned mean and SD are the exact ones in both. No limit (why):
     NO_LIMIT_FEW   fewer than 2 finite values;
     NO_LIMIT_SD0   SD 0, or below SD_ZERO_REL x max(1, |mean|) (the float noise of a constant column);
     NO_LIMIT_MEAN_OUTSIDE  the rounding to `dec` decimals alone would make the limits cut the bulk of the group: a
@@ -531,21 +592,29 @@ def sigma_limits_why(values, k: float, floor, dec) -> tuple:
     mu, sd = float(v.mean()), float(v.std(ddof=0))
     if not sd > SD_ZERO_REL * max(1.0, abs(mu)):
         return None, NO_LIMIT_SD0
-    lo, hi = mu - k * sd, mu + k * sd
-    r_lo, r_hi = round_half_up(lo, dec), round_half_up(hi, dec)
-    if floor is not None:
-        lo = max(lo, float(floor))
-    lim = (len(v), mu, sd, round_half_up(lo, dec), r_hi)
+    if basis == "shown" and dec is not None:
+        m_s, s_s, k_d = shown(mu), shown(sd), Decimal(repr(float(k)))
+        lo_d, hi_d = m_s - k_d * s_s, m_s + k_d * s_s
+        r_lo, r_hi = float(_dec_half_up(lo_d, dec)), float(_dec_half_up(hi_d, dec))
+        if floor is not None and lo_d < Decimal(repr(float(floor))):
+            lo_d = Decimal(repr(float(floor)))
+        lim = (len(v), mu, sd, float(_dec_half_up(lo_d, dec)), r_hi)
+    else:
+        lo, hi = mu - k * sd, mu + k * sd
+        r_lo, r_hi = round_half_up(lo, dec), round_half_up(hi, dec)
+        if floor is not None:
+            lo = max(lo, float(floor))
+        lim = (len(v), mu, sd, round_half_up(lo, dec), r_hi)
     if not r_lo <= mu <= r_hi or float(((v < r_lo) | (v > r_hi)).mean()) > ROUNDED_MAX_SHARE:
         return lim, NO_LIMIT_MEAN_OUTSIDE
     return lim, None
 
 
-def sigma_limits(values, k: float, floor, dec):
+def sigma_limits(values, k: float, floor, dec, basis: str = "exact"):
     """(n, mean, sd, lo, hi) of the finite values: mean +/- k SD (ddof 0), lo floored, both rounded half up to `dec`
     decimals as the user types them; None when fewer than 2 finite values, SD = 0 or the rounded limits would not
-    contain the mean (sigma_limits_why)."""
-    lim, no_lim = sigma_limits_why(values, k, floor, dec)
+    contain the mean (sigma_limits_why; basis as there)."""
+    lim, no_lim = sigma_limits_why(values, k, floor, dec, basis)
     return None if no_lim else lim
 
 
@@ -575,24 +644,48 @@ def mean_outside_warning(fid, label, unit, group, lim, dec) -> str:
             f"the mean or would remove more than half of the readings, so this group gets no {label} limit")
 
 
-def near_tie_warning(fid, group, sd, sd_after, drop, threshold, again, margin=None) -> str | None:
+def kept_by_hand_shift(values, lo, hi, lo_w, hi_w) -> tuple:
+    """CASC-6: (readings these limits keep that the limits without the readings kept by hand would cut, readings these
+    limits cut that those would keep), over the other readings of the group (values: without the kept ones). Each
+    side is counted on its own: limits that move both ways change the fate of readings on both sides, which a net
+    count would hide. A reading without a value is on neither side."""
+    v = np.asarray(values, float)
+    fin = np.isfinite(v)
+    keep_now = fin & (v >= lo) & (v <= hi)
+    keep_w = fin & (v >= lo_w) & (v <= hi_w)
+    return int((keep_now & ~keep_w).sum()), int((~keep_now & keep_w & fin).sum())
+
+
+def kept_by_hand_shift_text(cut_without: int, kept_without: int) -> str:
+    """' (12 other reading(s) these limits keep would be cut without them; 3 ... cut would be kept ...)' or ''."""
+    parts = []
+    if cut_without:
+        parts.append(f"{cut_without:,} other reading(s) these limits keep would be cut without them")
+    if kept_without:
+        parts.append(f"{kept_without:,} other reading(s) these limits cut would be kept without them")
+    return f" ({'; '.join(parts)})" if parts else ""
+
+
+def near_tie_warning(fid, group, sd, sd_after, drop, threshold, again, margin=None,
+                     basis: str = "exact") -> str | None:
     """CASC-4: the warning of a yield pass whose SD drop is within `margin` points (NEAR_TIE_PCT) of the rule's
-    threshold (sd_drop_pct): another pass runs on one side and not on the other, so a few extreme readings, or SMS
-    deciding on the SDs it shows (2 decimals), can give SMS one pass more or less. None when it is no near tie. A
-    warning only: the decision itself is the rule's, on the exact SDs."""
+    threshold (sd_drop_pct): another pass runs on one side and not on the other, so a few extreme readings can give
+    SMS one pass more or less. None when it is no near tie. A warning only: the decision itself is the rule's, on the
+    SDs of `basis` (drop is computed on them: 'shown' = as SMS shows them, 'exact' = full precision); the warning
+    gives the drop on the other basis too."""
     margin = NEAR_TIE_PCT if margin is None else float(margin)
     if drop is None or not np.isfinite(drop) or abs(drop - threshold) >= margin:
         return None
-    shown = None
-    if sd and np.isfinite(sd_after) and round(float(sd), 2) > 0:
-        shown = 100 * (1 - round(float(sd_after), 2) / round(float(sd), 2))
+    other_basis = "exact" if basis == "shown" else "shown"
+    other = drop_pct(sd, sd_after, other_basis) if sd and np.isfinite(sd_after) else None
     side = "another yield pass runs" if again else "no other yield pass runs"
-    txt = (f"SMS 3-sigma: {fid} (dry yield), group {group}: the pass cut the SD by {drop:.2f} % ({sd:.2f} -> "
-           f"{sd_after:.2f}), within {margin:g} point of the {threshold:g} % rule, so {side}; the decision is nearly a "
-           "tie")
-    if shown is not None:
-        flips = (shown > threshold) != bool(again)
-        txt += (f" (on the SDs as shown, to 2 decimals, the drop is {shown:.2f} %"
+    sd_txt = (f"{shown(sd)} -> {shown(sd_after)}, as shown" if basis == "shown" else f"{sd:.2f} -> {sd_after:.2f}")
+    txt = (f"SMS 3-sigma: {fid} (dry yield), group {group}: the pass cut the SD by {drop:.2f} % ({sd_txt}), within "
+           f"{margin:g} point of the {threshold:g} % rule, so {side}; the decision is nearly a tie")
+    if other is not None:
+        flips = (other > threshold) != bool(again)
+        what = "the exact SDs" if other_basis == "exact" else "the SDs as shown"
+        txt += (f" (on {what} the drop is {other:.2f} %"
                 + (", which decides the other way" if flips else "") + ")")
     return txt + (": a few extreme readings can tip it, and SMS may run one yield pass more or less here; check the "
                   "number of yield passes of this group against an SMS cleaning of the field")
@@ -1104,7 +1197,12 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
             act = kept_p
         kept = act
         with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = np.where(kept & (w_new * d_new > 0), (width_ft * dist_ft) / (w_new * d_new), 1.0)
+            # per-area values scale by the area kept, (W * D) / (W' * D'); a reading with no usable Distance (0 or
+            # missing, before or after the step) scales by the width alone, W / W', as the swath module does
+            by_area = kept & (dist_ft > 0) & (d_new > 0) & (w_new > 0)
+            by_width = kept & ~by_area & (w_new > 0) & (width_ft > 0)
+            ratio = np.where(by_area, (width_ft * dist_ft) / (w_new * d_new),
+                             np.where(by_width, width_ft / w_new, 1.0))
             spd_s = np.where(kept & (dist_ft > 0), spd * d_new / dist_ft, spd)
         if P["scale_per_area"]:
             scale = np.where(np.isfinite(ratio), ratio, 1.0)
@@ -1158,6 +1256,36 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
     gkey, ginfo = resolve_groups(g, C, P, src_format, session_keys, warnings=warnings)
     log(f"  3-sigma groups: {ginfo['n_groups']} ({ginfo['mode']}: {ginfo['basis']})")
     k, floor, dec = float(P["k_sd"]), P["yield_floor"], P["round_decimals"]
+    basis = P.get("limit_basis", "exact") if dec is not None else "exact"
+
+    def shown_cols(mu, sd, sd_after):
+        """The mean and SDs as SMS shows them, in the step row when the limits come from them (limit_basis shown)."""
+        if basis != "shown":
+            return {}
+        return {"mean_shown": shown_float(mu), "sd_shown": shown_float(sd), "sd_after_shown": shown_float(sd_after)}
+
+    def kept_by_hand_effect(fid, label, unit, gname, vals, kept, lo, hi, use_floor):
+        """CASC-6: the readings kept by hand stay in the mean and SD of the step (as SMS's Edit Legend counts every
+        point on the map: manual_edits.KEEP_RULE). When they move the limits, the step row says what the limits
+        would be without them, and a warning names the step: {} when no reading of the group is kept by hand."""
+        if kept is None or not kept.any():
+            return {}
+        out = {"kept_by_hand": int(kept.sum())}
+        lim_w, why_w = sigma_limits_why(vals[~kept], k, (floor if use_floor else 0.0), dec, basis)
+        if why_w or lim_w is None:
+            return out
+        lo_w, hi_w = lim_w[3], lim_w[4]
+        out.update(lo_without_kept=lo_w, hi_without_kept=hi_w)
+        if (lo_w, hi_w) != (lo, hi):
+            d = dec if dec is not None else 2
+            u = f" {unit}" if unit else ""
+            warnings.append(
+                f"SMS 3-sigma: {fid} ({label}), group {gname}: the {int(kept.sum()):,} reading(s) kept by hand are in "
+                f"the mean and SD of this step (as SMS's Edit Legend counts every point on the map), so the limits are "
+                f"{lo:.{d}f}-{hi:.{d}f}{u}; without them they would be {lo_w:.{d}f}-{hi_w:.{d}f}{u}"
+                + kept_by_hand_shift_text(*kept_by_hand_shift(vals[~kept], lo, hi, lo_w, hi_w))
+                + ": a reading kept by hand moves the limits of every other reading of the group")
+        return out
 
     def no_value_note(fid, label, n_miss):
         """A reading without a value of the filtered attribute is kept by that filter (SMS's Filter Data cannot put
@@ -1174,7 +1302,7 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                 sel = alive & (gkey == gname)
                 # speed and moisture cannot be negative: a negative lower limit is typed as 0 (as the SMS logs show
                 # it: 0.00), which keeps the same points
-                lim, no_lim = sigma_limits_why(values[sel], k, floor if use_floor else 0.0, dec)
+                lim, no_lim = sigma_limits_why(values[sel], k, floor if use_floor else 0.0, dec, basis)
                 if no_lim:
                     steps.append(dict(group=gname, step=fid, attribute=label, unit=unit, n_before=int(sel.sum()),
                                       mean=None, sd=None, lo=None, hi=None, removed=0, n_after=int(sel.sum()),
@@ -1195,10 +1323,12 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                 kill[idx] = True
                 after = values[sel][~out_]
                 sda = _sd(after)
+                kbh = kept_by_hand_effect(fid, label, unit, gname, v, mkeep[sel] if mkeep is not None else None, lo, hi,
+                                          use_floor)
                 steps.append(dict(group=gname, step=fid, attribute=label, unit=unit, n_before=int(sel.sum()),
                                   mean=mu, sd=sd, lo=lo, hi=hi, removed=int(out_.sum()), n_after=int((~out_).sum()),
-                                  sd_after=sda, sd_drop_pct=(100 * (1 - sda / sd) if sd > 0 and np.isfinite(sda) else None),
-                                  no_value=int(miss.sum()), note=None))
+                                  sd_after=sda, sd_drop_pct=drop_pct(sd, sda, basis),
+                                  no_value=int(miss.sum()), note=None, **shown_cols(mu, sd, sda), **kbh))
             no_value_note(fid, label, n_miss)
         mine = [s for s in steps if s["step"] == fid and s["lo"] is not None]
         if len(mine) == 1:
@@ -1233,7 +1363,7 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
             ran, nxt = [], []
             for gname in active_groups:
                 sel = alive & (gkey == gname)
-                lim, no_lim = sigma_limits_why(y_map[sel], k, floor, dec)
+                lim, no_lim = sigma_limits_why(y_map[sel], k, floor, dec, basis)
                 if no_lim:
                     steps.append(dict(group=gname, step=fid, attribute="dry yield", unit="bu/ac", n_before=int(sel.sum()),
                                       mean=None, sd=None, lo=None, hi=None, removed=0, n_after=int(sel.sum()),
@@ -1250,14 +1380,18 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                     out_ &= ~mkeep[sel]
                 kill[np.where(sel)[0][out_]] = True
                 sda = _sd(v[~out_])
-                drop = 100 * (1 - sda / sd) if np.isfinite(sda) else None
+                # the 25 % rule: on the SDs as shown with limit_basis shown (what the user compares in SMS)
+                drop = drop_pct(sd, sda, basis)
                 again = bool(drop is not None and sda > 0 and drop > float(P["sd_drop_pct"]) and out_.any()
                              and p < int(P["max_yield_passes"]))
+                kbh = kept_by_hand_effect(fid, "dry yield", "bu/ac", gname, v,
+                                          mkeep[sel] if mkeep is not None else None, lo, hi, True)
                 steps.append(dict(group=gname, step=fid, attribute="dry yield", unit="bu/ac", n_before=int(sel.sum()),
                                   mean=mu, sd=sd, lo=lo, hi=hi, removed=int(out_.sum()), n_after=int((~out_).sum()),
-                                  sd_after=sda, sd_drop_pct=drop, next_pass=again, note=None))
+                                  sd_after=sda, sd_drop_pct=drop, next_pass=again, note=None,
+                                  **shown_cols(mu, sd, sda), **kbh))
                 if out_.any() and p < int(P["max_yield_passes"]):
-                    tie = near_tie_warning(fid, gname, sd, sda, drop, float(P["sd_drop_pct"]), again)
+                    tie = near_tie_warning(fid, gname, sd, sda, drop, float(P["sd_drop_pct"]), again, basis=basis)
                     if tie:
                         warnings.append(tie)
                 passes[gname] = p
@@ -1303,6 +1437,10 @@ def criterion_table(steps: list) -> list:
                     "removed": s["removed"], "n_after": s["n_after"], "sd_after": s.get("sd_after"),
                     "sd_drop_pct": s.get("sd_drop_pct"), "next_pass": s.get("next_pass"),
                     "no_value": s.get("no_value", 0), "note": s.get("note")})
+        for k in ("mean_shown", "sd_shown", "sd_after_shown",       # limit_basis shown (CASC-3): what the limits used
+                  "kept_by_hand", "lo_without_kept", "hi_without_kept"):  # readings kept by hand (CASC-6)
+            if k in s:
+                out[-1][k] = s[k]
     return out
 
 

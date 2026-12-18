@@ -5,9 +5,24 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.8** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.9** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.9:* **The cleaning results change compared with 0.4.8: they come closer to SMS.** Measured on
+readings paired with SMS's own cleanings, four rules now follow SMS more closely, so the clean, flagged and DIFM files
+of most fields differ slightly from 0.4.8's; clean again to get the new ones. (1) Optimize Swath Widths: a reading is
+shortened along its track from 2.75 ft of overlap with the reading before it (was 2.5 ft), a reading with sections off
+is narrowed from 3.75 ft of covered edge (was 5 ft), a combine's full header is the widest width that 1 % of its
+readings reach, and a narrowed reading with no usable distance scales its per-area values by its width. (2) The
+3-sigma limits are typed from the mean and SD as SMS shows them (3 decimals below 10, 2 from 10 up), as you would
+type them from the screen, and the 25 % rule compares the SDs shown. (3) GreenStar 3 cards: the grain no reading
+takes enters on a measured triangle of readings, and the GreenStar 3 writer keeps the clean area and yield of a
+narrowed reading (its distance and speed then differ from the clean file's). (4) The flagged file writes Y_Offset 0
+where the swath step moved a reading. The report's limits table and step 3's Limits tab print the mean and SD as SMS
+shows them, so every limit can be computed again from its row; step 2's header width check uses the swath step's 1 %
+rule. The 2.75 ft step rests mostly on one card format's readings; the strict bar (no significant difference from SMS
+in every trial and combine) is still not met.
 
 *Changes in 0.4.8:* **Fixes from a full review of 0.4.7; the clean, flagged and DIFM files are the same as in 0.4.7.** The app listens on this computer only (localhost). Start over and a new Open reset step 3's settings to SMS's defaults. Removing unused folders removes only OCED work folders, names them first and asks again. The replay counts a cleaning's own totals and keeps logging gaps apart. Damaged or partial raw data gets a clear message. The command line never converts several crops with one crop it chose. Report texts, writer edge cases and small-area figures are corrected. The installers work on Python 3.15. The as-applied 3-sigma groups readings per product. The app uses the Olds College blues, no green.
 
@@ -743,8 +758,26 @@ and every step follows the file picked.
      0 removed; the readings in time order, or in the file's own row order for a point file without a time per
      reading), **S3 moisture, S4 speed** and S5 dry
      yield within mean ± 3 SD of the points still alive, another yield pass while the SD falls by more than 25 %
-     (a pass whose SD drop is within 1 point of 25 % is warned about as a near tie: the rule decides on the exact
-     SDs, and SMS may run one yield pass more or less there).
+     (a pass whose SD drop is within 1 point of 25 % is warned about as a near tie: the rule decides on the SDs as
+     SMS shows them, and SMS may run one yield pass more or less there).
+     **The limits are typed as you would type them from SMS's screen** (0.4.9): the mean and SD as SMS's Edit Legend
+     shows them (3 decimals below 10, 2 from 10 up), then mean ± 3 SD, rounded half up to 2 decimals, a lower limit
+     below 0 typed as 0, both limits inclusive. The report's limits table and step 3's Limits tab print those shown
+     values, so every limit can be computed again from its row, and the 25 % rule compares the SDs shown.
+     **The swath step (S2) in plain words** (0.4.9): a reading is shortened at the back when it runs over the
+     reading before it by **2.75 ft** or more along its track; it is narrowed when the strips beside it cover
+     **2.75 ft** or more of one of its edges, or **3.75 ft** or more for a reading with sections off (narrower than
+     its combine's full header: the monitor has already shut the overlapping sections, and SMS narrows such readings
+     less often). A combine's full header is the widest width that at least **1 %** of its readings reach (within
+     0.5 ft below it), so a few wrong wide readings do not make its full-width readings look like readings with
+     sections off. A narrowed reading with no usable distance scales its per-area values by the width alone. These
+     values were measured on readings paired with SMS's own clean files; the 2.75 ft step rests mostly on one card
+     format's readings (the others have few readings in that range, and they agree).
+     **GreenStar 3 grain** (0.4.9): the grain a card logs while no reading takes it (the first seconds of the flow
+     after a pause, grain logged with the header up) is spread over 11 readings of the run, most on the reading in
+     the middle and less toward the ends (a triangle), centred 3 s before the record after a pause shorter than 20 s
+     and 3 s after it after a longer one, as measured against SMS's readings of these cards; the field's grain is
+     kept.
      The mean and SD (the setting *Mean and SD per*) are taken **per combine** over all its tasks and days, one
      group for the field when one combine cut it; "task" and "field" are explicit choices, and the earlier order
      speed-then-moisture is a setting (filter_order). *Optimize Swath Widths passes* (swath_passes, 1 to 3, default
@@ -850,7 +883,12 @@ and every step follows the file picked.
    readings one log would write more than 1.8 s late is written in several time logs where that is less late, with a
    warning. The writers' advanced option *several per combine* keeps 0.4.5's layout: every width and distance kept,
    the readings of a combine in further time logs where one log has no room for a lead-in record, which SMS puts in
-   one dataset whose map statistics draw the strips twice). *SMS acceptance not yet tested:*
+   one dataset whose map statistics draw the strips twice). A GreenStar 3 card holds a reading's width only as whole
+   recording sections, so a reading narrowed by Optimize Swath Widths is written with the sections nearest its clean
+   width and with distance x clean width / written width: its area, grain and yield read back as in the clean file,
+   but its distance and speed read back differ from the clean file's by the ratio clean width / written width (by
+   tens of percent on a reading narrowed to a part of one section). This is the lesser error, chosen on purpose: take
+   distance and speed from the clean shapefile. *SMS acceptance not yet tested:*
    SMS has not yet read these files back; import them into a test project first. They are written in
    `native/<file>/<cn1|gs3|jdl|isoxml>...` of the work folder (a Gen4 or ISOXML set may carry a time stamp in its
    name), one set per format: writing a format again replaces its earlier set once the new one is written (a write
@@ -1055,6 +1093,12 @@ code and the documents in.
   recording sections by the decoder, sideways from the header point the card logs. SMS keeps it at the header point
   and moves it in Optimize Swath Widths, so these readings sit where SMS has them only after the swath step; a decoded
   file, and a cleaning with the swath step off, has them beside SMS's points.
+- John Deere GreenStar 3 cards: the grain of the records no reading takes (the first seconds of the flow after a
+  pause, the grain of positions with the header up) is carried to the readings next to it, as SMS does, with its
+  total kept. Where it enters is a measured approximation of SMS's rule (a triangle of readings centred a few seconds
+  before or after the record, by the length of the pause; SMS's drain factor after it): some readings of a fill, to
+  which SMS gives less than the drain share or none, are not reproduced, so a few readings after a pause can hold
+  more or less grain than in SMS while the field's grain stays the same.
 - John Deere Gen4 logs: OCED reads one product per machine, field, crop and season. When the log files of one unit
   name different varieties, test weights or standard moistures, every reading carries the first file's product and
   the unit's one weight to volume and dry moisture; the decode report warns.
@@ -1078,6 +1122,6 @@ code and the documents in.
   ground already cut where OCED keeps their full length. A few such readings can set the first dry-yield SD of a
   combine and, near the 25 % rule, the number of yield passes (a drop within 1 point of 25 % is warned about).
   GreenStar 3 readings with sections off are cut by SMS as readily as full-width ones; OCED still gives them the
-  larger dead band.
+  larger dead band (3.75 ft against 2.75 ft).
 - The grower's data (validation and adjustment) apply to harvest files.
 - The satellite image under the maps needs the internet; the points and strips are drawn without it.

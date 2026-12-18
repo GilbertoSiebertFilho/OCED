@@ -170,6 +170,7 @@ with _engine_lock():
     from engine.clean import manual_edits as me  # noqa: E402
     from engine.clean import small_area as sarea  # noqa: E402
     from engine.clean import sms3sigma as sms  # noqa: E402
+    from engine.clean import sms_swath as sswath  # noqa: E402
     from engine.clean import yield_clean as yc  # noqa: E402
     from engine.formats import common, detect  # noqa: E402
     from engine.formats import native_write as nw  # noqa: E402
@@ -5592,10 +5593,11 @@ def reapply_after_extract(made: dict, warn=None) -> list:
 
 
 def width_audit(df: pd.DataFrame) -> list:
-    """The header width each combine logged: [{combine, logged width (ft) = the widest width logged by at least
-    HEADER_SHARE of its readings (else the most common), readings at it (%), wider (%), within 1 ft below (%) = the
-    width trimmed by the overlap, narrower (%) = more than 1 ft narrower: partial passes and sections off, narrowest
-    (ft), widest (ft)}] (the shares add up to 100); [] without a width column."""
+    """The header width each combine logged: [{combine, logged width (ft) = its full header by the rule of the swath
+    step (engine/clean/sms_swath.py header_width: the widest width that at least HEADER_MIN_SHARE, 1 %, of its readings
+    reach, within 0.5 ft below it), readings at it (%), wider (%), within 1 ft below (%) = the width trimmed by the
+    overlap, narrower (%) = more than 1 ft narrower: partial passes and sections off, narrowest (ft), widest (ft)}]
+    (the shares add up to 100); [] without a width column."""
     det = yc.detect_columns([c for c in df.columns if c not in ("lon", "lat")])
     wcol = det.get("width_ft")
     if not wcol or wcol not in df:
@@ -5615,20 +5617,15 @@ def width_audit(df: pd.DataFrame) -> list:
         v = v[v > 0]
         if not len(v):
             continue
-        share = v.value_counts(normalize=True)
-        big = share[share >= HEADER_SHARE]
-        # the header: the widest width a material share of the readings logged (a monitor that trims the width by
-        # the overlap logs most readings a little narrower than the header); else the most common width
-        full = float(big.index.max()) if len(big) else float(share.index[0])
+        # the header as the swath step takes it (a monitor that trims the width by the overlap logs most readings a
+        # little narrower than the header; a few wrong wide readings are not the header)
+        full = float(sswath.header_width(v.to_numpy(float)))
         rows.append({"combine": str(m), "logged width (ft)": full, "readings at it (%)": 100 * float((v == full).mean()),
                      "wider (%)": 100 * float((v > full + 0.05).mean()),
                      "within 1 ft below (%)": 100 * float(((v < full - 0.05) & (v >= full - 1.0 - 1e-9)).mean()),
                      "narrower (%)": 100 * float((v < full - 1.0 - 1e-9).mean()), "narrowest (ft)": float(v.min()),
                      "widest (ft)": float(v.max())})
     return rows
-
-
-HEADER_SHARE = 0.05              # a width logged by at least 5 % of a combine's readings can be its header's
 
 
 def width_audit_box(df: pd.DataFrame):
@@ -5646,14 +5643,48 @@ def width_audit_box(df: pd.DataFrame):
         widths = sorted({r["logged width (ft)"] for r in WA})
         st.caption("The width the monitor logged on each reading: SMS and OCED use it (the manual swath of the import "
                    "settings is used only when 'Manual swath' is ticked). The logged width taken as the header's is "
-                   f"the widest one at least {100 * HEADER_SHARE:g} % of the combine's readings logged (else the most "
-                   "common): a monitor that trims the width by the overlap logs many readings up to 1 ft narrower "
+                   f"the widest one that at least {100 * sswath.HEADER_MIN_SHARE:g} % of the combine's readings reach "
+                   "(within 0.5 ft below it), the rule Optimize Swath Widths uses for the full header: a monitor that "
+                   "trims the width by the overlap logs many readings up to 1 ft narrower "
                    "(within 1 ft below); more than 1 ft narrower are partial passes or sections off. "
                    + (f"The combines logged different widths ({', '.join(f'{x:g}' for x in widths)} ft): check each "
                       "header. " if len(widths) > 1 else "")
                    + "The bu/ac of a manual swath are scaled by logged / manual; the grain mass is kept. If it is not "
                      "your header's width, switch off SMS's default in step 1 (Import settings), tick Manual swath, set the real width "
                      "and Apply.")
+
+
+def limits_frame(steps, R=None, applied=False):
+    """Step 3's 'Limits per step' table: (DataFrame, True when its mean, SD and SD after are SMS's shown values).
+    A harvest cleaning whose limits came from the mean and SD as SMS's Edit Legend shows them (limit_basis shown, the
+    record's mean_shown / sd_shown / sd_after_shown on every step with limits) shows those values as text with the
+    decimals SMS shows (3 below 10, 2 from 10 up): every limit can be recomputed from its row, and the SD drop is the
+    drop of the SDs shown. Otherwise (an as-applied cleaning, a record without them) the exact values, as numbers.
+    A dry-yield pass whose mean - k SD was negative shows the import minimum as its low limit, with the reason."""
+    steps = list(steps or [])
+    cols = [c for c in ["group", "step", "attribute", "n_before", "mean", "sd", "lo", "hi", "unit", "removed",
+                        "n_after", "sd_after", "sd_drop_pct", "no_value"] if c in pd.DataFrame(steps)]
+    df = pd.DataFrame(steps)[cols]
+    with_lim = [s for s in steps if s.get("lo") is not None]
+    shown = (not applied and bool(with_lim) and all(lshow.num_or_none(s.get("mean_shown")) is not None
+                                                    and lshow.num_or_none(s.get("sd_shown")) is not None
+                                                    for s in with_lim))
+    if shown:
+        for c, k in (("mean", "mean_shown"), ("sd", "sd_shown"), ("sd_after", "sd_after_shown")):
+            if c in df:
+                df[c] = ["" if s.get(c) is None else lshow.shown_text(s.get(k), s.get(c)) for s in steps]
+        if "sd_drop_pct" in df:                        # half up in decimals, as the engine rounds (4.625 -> 4.63)
+            df["sd_drop_pct"] = ["" if s.get("sd_drop_pct") is None else lshow.half_up_text(s["sd_drop_pct"])
+                                 for s in steps]
+    elif "sd_after" in df:
+        df = df.drop(columns="sd_after")
+    # a dry-yield pass whose mean - k SD was negative: the lower limit in force is the import minimum
+    # (display only: the filter typed 0 and cut nothing below; the record keeps 0.0)
+    neg_low = [None] * len(steps) if applied else [lshow.low_shown(s, R) for s in steps]
+    if any(neg_low) and "lo" in df:
+        df["lo"] = [L["text"] if L else ("" if s.get("lo") is None else f"{float(s['lo']):.2f}")
+                    for s, L in zip(steps, neg_low)]
+    return df, shown
 
 
 def _same_value(a, b) -> bool:
@@ -14546,33 +14577,37 @@ def step3_cleaning():
             with tabs_["Limits"]:
                 steps = R.get("steps") if A3 else ((R.get("sms3sigma") or {}).get("steps") or [])
                 if steps:
+                    lim_df, lim_shown = limits_frame(steps, R, applied=A3)
                     st.markdown("**Limits per step**",
                                 help="Mean and SD of the points still alive before each step, and the limits typed into "
                                      "Filter Data (mean ± k SD, rounded to 2 decimals); a reading without a value of the "
                                      "attribute is not removed by that step. When mean - k SD of the dry yield is "
                                      "negative, nothing is cut below: the low limit shown is the import minimum, the "
-                                     "lowest dry yield the import let in.")
+                                     "lowest dry yield the import let in."
+                                     + (" The mean, SD and SD after are shown as SMS's Edit Legend shows them (3 "
+                                        "decimals below 10, 2 from 10 up), and the limits were computed from these "
+                                        "values, as you would type them from the screen: every limit can be computed "
+                                        "again from its row, and the SD drop is the drop of the SDs shown."
+                                        if lim_shown else ""))
                     grp = str(((R if A3 else (R.get("sms3sigma") or {})).get("grouping") or {}).get("rule", ""))
                     st.caption(("Grouping: " + grp if grp else "")
                                + (("; " if grp else "") + "order of the filters: "
-                                  + str(sms.FILTER_ORDER_LABELS.get(step_order(R), step_order(R))) if not A3 else ""))
-                    cols = [c for c in ["group", "step", "attribute", "n_before", "mean", "sd", "lo", "hi", "unit",
-                                        "removed", "n_after", "sd_drop_pct", "no_value"] if c in pd.DataFrame(steps)]
-                    lim_df = pd.DataFrame(steps)[cols]
-                    # a dry-yield pass whose mean - k SD was negative: the lower limit in force is the import minimum
-                    # (display only: the filter typed 0 and cut nothing below; the record keeps 0.0)
-                    neg_low = [None] * len(steps) if A3 else [lshow.low_shown(s, R) for s in steps]
-                    lo_cfg = st.column_config.NumberColumn("low", format="%.2f")
-                    if any(neg_low) and "lo" in lim_df:
-                        lim_df["lo"] = [L["text"] if L else ("" if s.get("lo") is None else f"{float(s['lo']):.2f}")
-                                        for s, L in zip(steps, neg_low)]
-                        lo_cfg = st.column_config.TextColumn("low")
+                                  + str(sms.FILTER_ORDER_LABELS.get(step_order(R), step_order(R))) if not A3 else "")
+                               + (("; " if (grp or not A3) else "") + "mean and SD as SMS shows them; the limits "
+                                  "are computed from them" if lim_shown else ""))
+                    lo_cfg = (st.column_config.TextColumn("low") if lim_df.get("lo") is not None
+                              and lim_df["lo"].dtype == object else st.column_config.NumberColumn("low", format="%.2f"))
+                    num_cfg = (st.column_config.TextColumn if lim_shown
+                               else lambda *a, **kw: st.column_config.NumberColumn(*a, format="%.3f", **kw))
                     st.dataframe(lim_df, hide_index=True,
-                                 column_config={"mean": st.column_config.NumberColumn(format="%.3f"),
-                                                "sd": st.column_config.NumberColumn(format="%.3f"),
+                                 column_config={"mean": num_cfg("mean"),
+                                                "sd": num_cfg("SD"),
+                                                "sd_after": num_cfg("SD after"),
                                                 "lo": lo_cfg,
                                                 "hi": st.column_config.NumberColumn("high", format="%.2f"),
-                                                "sd_drop_pct": st.column_config.NumberColumn("SD drop %", format="%.2f"),
+                                                "sd_drop_pct": (st.column_config.TextColumn("SD drop %") if lim_shown
+                                                                else st.column_config.NumberColumn("SD drop %",
+                                                                                                   format="%.2f")),
                                                 "no_value": st.column_config.NumberColumn(
                                                     "without a value (kept by this step)", format="%d")})
                     IMX = None if A3 else (R.get("sms3sigma") or {}).get("import_max")

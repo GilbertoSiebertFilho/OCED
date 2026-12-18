@@ -40,7 +40,9 @@ multiplied by Swath_Scl = (W x D) / (W' x D') (Prod_ac_h_ and Fuel_Eff__ divided
 every point sits where SMS moved it; every other cell is byte for byte the export's, and Wdth_Raw / Swath_Scl are
 added. Its files are named <tag>_sms3s_*, its figures are the final map, map, cascade (the S0-S5 steps), limits
 (fig_sms_limits.png) and sessions (with several combines the combine and seam maps); the flagged file adds Wdth_Opt,
-Dist_Opt, Swath_Scl and Rem_By = S0 .. S5a, S5b (SM = removed by hand: a cleaning with a manual edits file,
+Dist_Opt, Swath_Scl and Rem_By = S0 .. S5a, S5b (the flagged file keeps the import's width and per-area values, with
+the swath step's in those columns; a reading past S2 sits where SMS moved it, with Y_Offset written 0 as in the clean
+file, and its logged position in X_log / Y_log) (SM = removed by hand: a cleaning with a manual edits file,
 engine/clean/manual_edits.py, whose flagged file also has Man_Edit = R removed / K kept / N not applied by hand, and
 Rem_Auto = the step of the automatic cleaning).
 
@@ -4611,7 +4613,20 @@ def write_all(path, out, tag, S, g0, g, gx, gy, R, diag, log=print):
     F = {"dir": out, "input": path}
     exts = (".shp", ".shx", ".dbf", ".prj", ".cpg")
     F["flagged_shp"] = os.path.join(out, tag + "_flagged.shp")
-    F["writer"] = write_points(F["flagged_shp"], path, g0, rows_all, extra_all, xy, bc, crs_out)
+    # W7 (0.4.9): a reading the swath step moved by its Y_Offset (every reading past S2, at its moved position in
+    # the flagged file as in the clean file) has its Y_Offset written 0 there too, as SMS writes it, so that the
+    # offset is not applied twice by a reader of the file; the logged position is X_log / Y_log. Its width and
+    # per-area values stay the import's: the swath step's are the columns Wdth_Opt, Dist_Opt and Swath_Scl.
+    flag_patch = None
+    yoc_f = sms_mod.y_offset_column([c for c in g0.columns if c != "geometry"]) if sms else None
+    if yoc_f and S["sms3sigma"]["swath"]:
+        yo_f = pd.to_numeric(g0[yoc_f].iloc[rows_all], errors="coerce").to_numpy(float)
+        past_s2 = ~G["Rem_By"].astype(str).isin(["S0", "S1", "S1b", "S2"]).to_numpy()
+        m_f = past_s2 & np.isfinite(yo_f) & (yo_f != 0)
+        if m_f.any():
+            flag_patch = {yoc_f: (np.zeros(len(rows_all)), m_f)}
+        R["sms3sigma"]["flagged_y_offset_zeroed"] = int(m_f.sum())
+    F["writer"] = write_points(F["flagged_shp"], path, g0, rows_all, extra_all, xy, bc, crs_out, patch=flag_patch)
     F["flagged_zip"] = _zip([os.path.join(out, tag + "_flagged" + e) for e in exts],
                             os.path.join(out, tag + "_flagged.zip"))
     keep_mask = G.Keep.values == 1

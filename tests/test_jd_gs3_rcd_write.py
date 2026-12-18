@@ -298,11 +298,19 @@ def test_level2_width_in_whole_sections_on_the_side_the_point_moved(card, tmp_pa
     back = _decode(R["path"])
     assert np.allclose(back.Swth_Wdth_[narrow], 2 * SEC_M * C.FT_PER_M) and np.allclose(back.Swth_Wdth_[~narrow],
                                                                                           df.Swth_Wdth_[~narrow])
-    # the yield follows the written width; grain, distance, moisture unchanged
+    # grain and moisture unchanged; a narrowed reading keeps the clean area (distance x 3.1 / 4 written, 1 cm
+    # resolution), so its yield is the clean file's; the other readings keep their distance
     area_b = back.Distance_f * back.Swth_Wdth_
     area_o = df.Distance_f * df.Swth_Wdth_
     assert np.all(np.abs(back.Yld_Mass_W * area_b - df.Yld_Mass_W * area_o) / C.SQFT_PER_AC / C.LB_PER_KG
                   <= TOL_KG + 1e-9)
+    area_c = df.Distance_f * w
+    assert np.allclose(area_b[narrow], area_c[narrow], atol=0.01 * C.FT_PER_M * 2 * SEC_M * C.FT_PER_M)
+    assert np.allclose(back.Distance_f[narrow], df.Distance_f[narrow] * 3.1 / 4.0, atol=0.01 * C.FT_PER_M)
+    assert np.allclose(back.Distance_f[~narrow], df.Distance_f[~narrow])
+    y_clean = (df.Yld_Mass_W * area_o / area_c)[narrow]
+    assert np.allclose(back.Yld_Mass_W[narrow], y_clean, rtol=2e-3)
+    assert any("keeps the clean reading's area" in n for n in R["notes"])
     # the right-hand two sections stay on (the point moved right), the left one is off
     fdd = [f for f in _written_files(R["path"]) if f.endswith(".fdd")][0]
     v, _ = G.decode_block(open(os.path.join(R["path"], fdd), "rb").read())

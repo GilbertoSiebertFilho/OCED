@@ -42,8 +42,9 @@ def test_align_unbroken_log_takes_14_s_and_18_s_and_loses_no_grain():
     # with the grain of the first 14 records carried on, nothing is lost
     b = G.sms_align(t, x, m, h)
     assert np.nansum(b["wet_kg"]) == pytest.approx(x.sum()) == pytest.approx(b["kg_logged"])
-    assert np.allclose(b["wet_kg"][:1], x[14:15])           # the first reading is before any of it enters
-    assert np.all(b["wet_kg"][1:66] > x[15:80]) and np.allclose(b["moisture_pct"], a["moisture_pct"])
+    # no pause before the first run: each passed-over record enters on a triangle of readings centred
+    # PENDING_ENTRY_LONG_S after it, so every reading from the first on holds more than its own record
+    assert np.all(b["wet_kg"][:66] > x[14:80]) and np.allclose(b["moisture_pct"], a["moisture_pct"])
 
 
 def test_align_grain_of_a_position_that_is_not_harvesting_goes_15_readings_back():
@@ -245,8 +246,9 @@ def test_decode_synthetic_card_as_sms(card):
     A = rep["alignment"]
     assert (A["method"], A["n_too_early"], A["n_not_harvesting"], A["n_no_record"]) == ("sms", 14, 5, 14)
     assert A["kg_logged"] == pytest.approx(n * 5.0) and A["pct_of_logged_mass_not_on_a_reading"] == pytest.approx(0, abs=1e-6)
-    # the first reading: the grain logged 14 s and the moisture logged 18 s after it
-    assert float(df.Yld_Mass_W[0] * area[0]) == pytest.approx(5.0 * C.LB_PER_KG) and df.Moisture__[0] == pytest.approx(14.18)
+    # the first reading: the grain logged 14 s and the moisture logged 18 s after it, plus a share of the grain of the
+    # records no position took (the first 14 s of the log, entering on a triangle of readings from the first on)
+    assert float(df.Yld_Mass_W[0] * area[0]) > 5.0 * C.LB_PER_KG and df.Moisture__[0] == pytest.approx(14.18)
     # half the header recording (the left section): 10 ft wide, the reading 1.5 m to the left of the header centre
     half = df[np.isclose(df.Swth_Wdth_, 3.0 * C.FT_PER_M)]
     full = df[np.isclose(df.Swth_Wdth_, 6.0 * C.FT_PER_M)]
@@ -350,3 +352,32 @@ def test_align_carried_grain_reaches_a_reading_whose_own_record_is_empty():
     # reading: readings 16-25, whose own records are empty, now hold grain; nothing is lost
     assert np.all(a["wet_kg"][16:26] > 0) and a["wet_kg"][16] > 1.0
     assert np.nansum(a["wet_kg"]) == pytest.approx(x.sum())
+
+
+def _entered(wet, hp):
+    """The grain that entered at each harvesting reading, from what each holds (the drain of PENDING_KEEP undone)."""
+    c = np.nan_to_num(wet[hp])
+    return (c - KEEP * np.r_[0.0, c[:-1]]) / (1.0 - KEEP)
+
+
+@pytest.mark.parametrize("gap_s, centre_s", [(8, G.PENDING_ENTRY_SHORT_S), (60, G.PENDING_ENTRY_LONG_S)])
+def test_align_passed_over_grain_enters_on_a_triangle_by_the_pause_before_the_run(gap_s, centre_s):
+    """A record passed over (too early for the first positions of a run) enters on a triangle of
+    2 x PENDING_HALF - 1 readings of its own run, centred a few seconds before the record after a short pause and a
+    few seconds after it after a long one; nothing is lost and nothing enters the run before the pause."""
+    t = np.r_[np.arange(40) * 1000, (39 + gap_s) * 1000 + np.arange(60) * 1000]
+    x = np.zeros(100)
+    x[45] = 6.0                                            # 6 s into the second run: no position takes it
+    m, h = np.full(100, 12.0), np.ones(100, bool)
+    a = G.sms_align(t, x, m, h)
+    assert (a["n_too_early"], a["kg_too_early"]) == (1, 6.0)
+    assert np.nansum(a["wet_kg"]) == pytest.approx(6.0)
+    e = _entered(a["wet_kg"], np.arange(100))
+    half = G.PENDING_HALF
+    centre = int(np.searchsorted(t, t[45] + centre_s * 1000))
+    k = np.arange(100)
+    w = np.where((np.abs(k - centre) < half) & (k >= 40), half - np.abs(k - centre), 0).astype(float)
+    expect = 6.0 * w / w.sum()
+    expect[-1] += 0.0
+    assert np.allclose(e[:-1], expect[:-1], atol=1e-9)
+    assert np.all(a["wet_kg"][:40] == 0)                   # the run before the pause receives none of it

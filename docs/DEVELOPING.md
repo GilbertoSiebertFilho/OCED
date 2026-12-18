@@ -226,7 +226,7 @@ settings `method = "sms3sigma"`, the app's and the command line's default). The 
 |---|---|
 | S1 Clip To Field Boundary | Keeps a reading only when its logged point is inside the boundary (edge tolerance 0, as SMS; `clip_tolerance_m` widens it). Shown first. |
 | S0 import check | No position, no yield, a negative dry yield, a dry yield below the import's minimum. After an import as SMS it normally finds nothing. |
-| S2 Optimize Swath Widths | SMS's option *individual swath rectangles* with *Scale Per Area attribute values* on: overlapping strips removed or narrowed, in harvest time order (or a point file's row order), `swath_passes` 1 to 3. The combine of every reading goes with it (`labels`): a reading narrower than its own combine's widest width (`full_headers`) has sections off and gets the larger dead band (rule R7). |
+| S2 Optimize Swath Widths | SMS's option *individual swath rectangles* with *Scale Per Area attribute values* on: overlapping strips removed or narrowed, in harvest time order (or a point file's row order), `swath_passes` 1 to 3. The combine of every reading goes with it (`labels`): a reading narrower than its own combine's full header (`full_headers`: the widest width that at least 1 % of that combine's readings reach) has sections off and gets the larger dead band (rule R7: 3.75 ft against 2.75 ft). A reading is shortened at the back (Distance) where it overlaps its predecessor by 2.75 ft or more (R4). Per-area values scale by the area kept, (W x D) / (W' x D'), or by W / W' when the reading has no usable Distance. |
 | SM edits by hand | Only with an edits file (section 8). |
 | S3 moisture, S4 speed | Mean ± 3 SD of the readings still alive; a negative lower limit is typed as 0 (0.00, as SMS shows it). `filter_order` can put speed first, the older order. |
 | S5 dry yield | Mean ± 3 SD, repeated while the SD falls by more than 25 %. |
@@ -240,8 +240,12 @@ change. Tests: `tests/test_sms3sigma.py`, `tests/test_swath_full_header.py`, `te
 (synthetic data only).
 
 The mean and SD are recomputed before every step on the readings still alive, one group per combine by default
-(`group`: per combine, task or field). Limits are rounded to two decimals as they are typed in SMS; a limit never
-leaves out its own group's mean; when mean - 3 SD of the dry yield is negative nothing is cut below it. The step
+(`group`: per combine, task or field). Limits are typed as in SMS: from the mean and SD as SMS's Edit Legend shows
+them (3 decimals below 10, 2 from 10 up; `limit_basis` "shown", "exact" = full precision), mean +/- 3 SD rounded half
+up to two decimals in decimal arithmetic, and the 25 % rule compares the SDs as shown; a reading on a limit is kept;
+a limit never leaves out its own group's mean; when mean - 3 SD of the dry yield is negative nothing is cut below it.
+A reading kept by hand stays in the mean and SD (Edit Legend counts every point on the map); a warning says when it
+moves a step's limits. The step
 names, the record keys and the report all come from the same tables of `sms3sigma.py`.
 
 ## 7. The harvest replay
@@ -383,3 +387,4 @@ before it are not in the published history); the README's *Changes in* notes giv
 | 0.4.6 | ISOXML writer with one time log per combine; replay motion of `.cn1` and GreenStar 3 cards and estimated turns; replay clock per dataset and machine; ADAPT exports read; step 5 on many plots and put back by value; this page. |
 | 0.4.7 | Optimize Swath Widths takes the full header of each combine, not of the whole operation (combines of different headers cleaned together). |
 | 0.4.8 | Fixes from a full review of 0.4.7 (app on localhost only, settings reset, safe folder clean-up, replay totals and gaps, reader messages, crop conversion, report texts, installers on Python 3.15, as-applied per product, blues only); clean, flagged and DIFM files unchanged. |
+| 0.4.9 | Closer to SMS, so the clean, flagged and DIFM files change: Optimize Swath Widths' dead bands (2.75 ft along the track, 3.75 ft for sections off) and full header (1 % of a combine's readings), limits typed from the mean and SD as SMS shows them, GreenStar 3 grain on a measured triangle and the GreenStar 3 writer keeping the clean area; the limits tables print the shown values. |

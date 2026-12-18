@@ -63,8 +63,13 @@ record not harvesting and 0 kg of grain (warning). The files are written byte fo
       per log block), so a narrower width is written by switching sections off: the contiguous run of recording
       sections whose total width is nearest the clean width (ties: the wider) and, among those, whose centre is
       nearest to the side the clean point moved to. The written width is therefore the clean width ROUNDED TO WHOLE
-      SECTIONS; the yield follows (mass / (distance x written width)), and the decoder puts such a reading at the
-      centre of its recording sections.
+      SECTIONS, and the decoder puts such a reading at the centre of its recording sections. So that the reading
+      keeps the clean file's area and yield (mass / (distance x width)), its distance is written as the clean
+      distance x clean width / written width: its width, distance and speed differ from the clean file's by the
+      rounding of the width, its area, grain and yields do not. This trades distance for area on purpose: on the
+      narrowed readings the distance and speed read back from the written card differ from the clean file's by the
+      ratio clean width / written width (on a reading narrowed to a part of one section, by tens of percent), so that
+      their area and yield read back right. Take distance and speed from the clean shapefile, not from the card.
     * A changed distance is written in the implement point's DeltaDistance channel (1 cm resolution, the next
       record's delta corrected); speed = distance / duration follows.
   Level 3 (factors={machine: f}) - the grain of every kept reading of that machine multiplied by f (the meter's
@@ -809,7 +814,7 @@ def write_clean(source: dict, clean_shp: str, out_dir: str, *, widths: bool = Tr
     own_rec[take[keep & (take >= 0)]] = True
 
     # ---- level 2 targets: width (sections) and distance of the kept readings
-    wtarget, dtarget, narrowed = {}, {}, set()
+    wtarget, dtarget, narrowed, dclean = {}, {}, set(), {}
     Jk = J[keep[J.row.to_numpy()]]
     if "Swth_Wdth_" in Jk:
         rr = Jk.row.to_numpy()
@@ -825,11 +830,13 @@ def write_clean(source: dict, clean_shp: str, out_dir: str, *, widths: bool = Tr
             dr = R.dd_m.to_numpy()[rr]
             ch = np.isfinite(dc) & np.isfinite(dr) & (np.abs(dc - dr) * 100.0 >= DIST_MIN_CM)
             dtarget = {int(r): float(d) for r, d in zip(rr[ch], dc[ch])}
+            dclean = {int(r): float(d) for r, d in zip(rr, dc) if np.isfinite(d)}
 
     # ---- edit the log blocks in memory, per .fdd of the written sessions
     files = _card_files(blocks, root)
     bi_arr = R.bi.to_numpy()
     st = dict(values_flag=0, values_width=0, width_err_ft=[], n_narrowed=0, width_skipped=0, n_dist=0, dist_failed=0,
+              n_dist_area=0,
               n_grain_changed=0, own_left=0, kg_own_left=0.0, other_left=0, kg_other_left=0.0, n_other_flagged=0,
               kg_other_zeroed=0.0, n_other_blocks=0, n_nonharvest_blocks=0)
     new_kg = wet.copy()
@@ -887,6 +894,15 @@ def write_clean(source: dict, clean_shp: str, out_dir: str, *, widths: bool = Tr
                     wn = sum(x[1] for x in win)
                     st["n_narrowed"] += int(wn < sum(x[1] for x in on) - 1e-9)
                     st["width_err_ft"].append((wn - w) * C.FT_PER_M)
+                    # the area of the clean reading: its distance x clean width / written width
+                    r = int(rows[j])
+                    if wn > 0 and abs(wn - w) * C.FT_PER_M > WIDTH_TOL_FT and r in dclean:
+                        d_area = dclean[r] * w / wn
+                        if abs(d_area - R.dd_m.to_numpy()[r]) * 100.0 >= DIST_MIN_CM:
+                            dtarget[r] = d_area
+                        else:
+                            dtarget.pop(r, None)
+                        st["n_dist_area"] += 1
             # level 2: distance of the implement point
             if dtarget:
                 navs = {nv["type"]: nv for nv in reversed(m["nav"])}
@@ -1097,14 +1113,22 @@ def write_clean(source: dict, clean_shp: str, out_dir: str, *, widths: bool = Tr
             notes.append(f"level 2: {len(e):,} kept readings are narrower in the clean file; written as whole sections "
                          f"({secw:.2f} ft each): {st['n_narrowed']:,} narrowed, written minus clean width mean "
                          f"{e.mean():+.2f} ft, |difference| max {np.abs(e).max():.2f} ft")
-            warnings.append("swath widths are written in whole sections, not to the foot: a narrowed reading's width "
-                            "and yield in the card differ from the clean file's by the rounding of its width")
+            if st["n_dist_area"]:
+                notes.append(f"level 2: {st['n_dist_area']:,} of them written with distance x clean width / written "
+                             "width, so that each keeps the clean reading's area and yield (their distance and speed "
+                             "read back from the card differ from the clean file's by the ratio clean width / written "
+                             "width, by tens of percent on a reading narrowed to a part of one section: take distance "
+                             "and speed from the clean shapefile)")
+            else:
+                warnings.append("swath widths are written in whole sections, not to the foot: a narrowed reading's "
+                                "width and yield in the card differ from the clean file's by the rounding of its width")
         else:
             notes.append("level 2: no kept reading is narrower in the clean file than on the card")
         if st["width_skipped"]:
             warnings.append(f"level 2: {st['width_skipped']} narrowed readings left at their logged width (sections "
                             "not held in a form this writer rewrites)")
-        notes.append(f"level 2: {st['n_dist']:,} distances written as in the clean file (1 cm resolution)"
+        notes.append(f"level 2: {st['n_dist']:,} distances written (1 cm resolution): the clean file's"
+                     + (", or the area-keeping distance of a narrowed reading" if st["n_dist_area"] else "")
                      + (f"; {st['dist_failed']} left as logged" if st["dist_failed"] else ""))
     if factors:
         notes.append("level 3: grain x factor (" + ", ".join(f"{k} x {v:g}" for k, v in factors.items())

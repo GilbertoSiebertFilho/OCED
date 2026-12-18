@@ -22,7 +22,7 @@ from engine.clean import sms_swath  # noqa: E402
 from engine.clean import yield_clean as yc  # noqa: E402
 from tests.synthetic import make_field  # noqa: E402
 from tests.synthetic_combines import make_two_combines  # noqa: E402
-from tests.independent import half_up  # noqa: E402  (expected limits not from the engine: audit T7)
+from tests.independent import half_up, shown_limits  # noqa: E402  (expected limits not from the engine: audit T7)
 
 
 @pytest.fixture(scope="module")
@@ -98,13 +98,20 @@ def test_auto_is_one_group_per_combine_with_or_without_the_decode_report(two):
     assert _limits(R1) == _limits(R2)
     assert (g1["Keep"].to_numpy() == g2["Keep"].to_numpy()).all()
     L = _limits(R1)
-    assert L[("COMBINE-A", "S3")] == ("moisture", 10.25, 17.99) and L[("COMBINE-B", "S3")] == ("moisture", 12.64, 19.59)
-    assert L[("COMBINE-A", "S4")] == ("speed", 2.59, 6.54) and L[("COMBINE-B", "S4")] == ("speed", 4.23, 6.82)
-    # the limits are those of the combine's own readings: mean +/- 3 SD (ddof 0), rounded half up to 2 decimals
+    assert L[("COMBINE-A", "S3")] == ("moisture", 10.25, 17.99) and L[("COMBINE-B", "S3")] == ("moisture", 12.64, 19.58)
+    assert L[("COMBINE-A", "S4")] == ("speed", 2.59, 6.54) and L[("COMBINE-B", "S4")] == ("speed", 4.24, 6.82)
+    # the limits are those of the combine's own readings: mean +/- 3 SD (ddof 0) as SMS shows them (3 decimals below
+    # 10, 2 from 10 up: limit_basis shown, CASC-3), rounded half up to 2 decimals; at full precision (limit_basis
+    # exact) COMBINE-B's upper moisture limit is 19.59
     df = two["df"]
-    a = df.loc[df["Machine"] == "COMBINE-A", "Moisture__"].dropna().to_numpy(float)
-    assert L[("COMBINE-A", "S3")][1:] == (half_up(a.mean() - 3 * a.std(), 2),
-                                          half_up(a.mean() + 3 * a.std(), 2))
+    for m in ("COMBINE-A", "COMBINE-B"):
+        a = df.loc[df["Machine"] == m, "Moisture__"].dropna().to_numpy(float)
+        assert L[(m, "S3")][1:] == shown_limits(a, 3.0, 0.0, 2)[2:]
+    a = df.loc[df["Machine"] == "COMBINE-B", "Moisture__"].dropna().to_numpy(float)
+    assert half_up(a.mean() + 3 * a.std(), 2) == 19.59
+    Rx, _ = _clean(two["shp"], {"limit_basis": "exact"}, source=None)
+    assert _limits(Rx)[("COMBINE-B", "S3")] == ("moisture", 12.64, 19.59)
+    assert _limits(Rx)[("COMBINE-B", "S4")] == ("speed", 4.23, 6.82)                      # exact: 4.23
 
 
 def test_task_groups_do_not_depend_on_the_decode_report(two):

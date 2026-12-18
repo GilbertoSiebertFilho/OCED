@@ -29,3 +29,24 @@ def sigma_limits(values, k: float = 3.0, floor: float | None = 0.0, dec: int = 2
     if floor is not None:
         lo = max(lo, float(floor))
     return mu, sd, lo, hi
+
+
+def shown(v: float) -> Decimal:
+    """A mean or an SD as SMS's Edit Legend shows it: 3 decimals below 10, 2 decimals from 10 up, rounded half up on
+    the shortest decimal text of v (written here from the rule, not from the engine)."""
+    text = repr(float(v))
+    d3 = Decimal(text).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    places = "0.001" if abs(d3) < 10 else "0.01"
+    return Decimal(text).quantize(Decimal(places), rounding=ROUND_HALF_UP)
+
+
+def shown_limits(values, k: float = 3.0, floor: float | None = 0.0, dec: int = 2) -> tuple:
+    """(mean, SD, lower, upper): the limits typed from the mean and SD as SMS shows them (shown), mean -/+ k SD in
+    decimal arithmetic, rounded half up to dec decimals, the lower one floored (values of a test are positive)."""
+    mu, sd, _lo, _hi = sigma_limits(values, k, floor, dec)
+    m, s, kk = shown(mu), shown(sd), Decimal(repr(float(k)))
+    q = Decimal(1).scaleb(-dec)
+    lo, hi = m - kk * s, m + kk * s
+    if floor is not None and lo < Decimal(repr(float(floor))):
+        lo = Decimal(repr(float(floor)))
+    return mu, sd, float(lo.quantize(q, rounding=ROUND_HALF_UP)), float(hi.quantize(q, rounding=ROUND_HALF_UP))

@@ -14,13 +14,15 @@ the reason:
 
 A positive mean - k SD, a lower limit a floor above 0 set, and the moisture and speed steps are shown as before.
 The value mean - k SD is computed again from the step's mean and SD and the cleaning's k (rounded half up to the
-cleaning's decimals, as the limits are typed).
+cleaning's decimals, as the limits are typed); from the mean and SD as SMS shows them (mean_shown, sd_shown) when the
+step has them (limit_basis shown, engine/clean/sms3sigma.py).
 """
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 
-from engine.clean.sms3sigma import round_half_up
+from engine.clean.sms3sigma import _dec_half_up, round_half_up, shown_decimals
 
 
 def _num(v):
@@ -29,6 +31,31 @@ def _num(v):
     except (TypeError, ValueError):
         return None
     return v if math.isfinite(v) else None
+
+
+def num_or_none(v):
+    """v as a finite float; None for a missing, non-numeric or non-finite value."""
+    return _num(v)
+
+
+def half_up_text(v, dec: int = 2) -> str:
+    """v with dec decimals, rounded half up in decimal arithmetic on its shortest text (4.625 -> 4.63), as the engine
+    rounds the limits; '-' without a value. Python's own format rounds the binary value half to even."""
+    x = _num(v)
+    if x is None:
+        return "-"
+    return f"{_dec_half_up(Decimal(repr(x)), int(dec)):.{int(dec)}f}"
+
+
+def shown_text(v_shown, v_exact=None) -> str:
+    """A mean or an SD as SMS's Edit Legend shows it (the record's mean_shown / sd_shown / sd_after_shown), with the
+    decimals SMS shows it with: 3 below 10, 2 from 10 up (engine/clean/sms3sigma.py shown_decimals, judged on the
+    exact value when there is one, as the engine rounds it); '-' without a value."""
+    s = _num(v_shown)
+    if s is None:
+        return "-"
+    e = _num(v_exact)
+    return f"{s:.{shown_decimals(e if e is not None else s)}f}"
 
 
 def settings_of(R) -> dict:
@@ -72,11 +99,20 @@ def low_shown(step, R) -> dict | None:
     k = _num(P.get("k_sd"))
     k = 3.0 if k is None else k
     dec = P.get("round_decimals", 2)
-    raw = mu - k * sd
-    if not raw < 0:
-        return None
     d = 2 if dec is None else int(dec)
-    raw_r = round_half_up(raw, dec)
+    ms, ss = _num(step.get("mean_shown")), _num(step.get("sd_shown"))
+    if ms is not None and ss is not None:        # limit_basis shown: the limits came from the mean and SD as shown,
+        # in decimal arithmetic and rounded half up in decimals, as the engine types them (sigma_limits_why)
+        raw_d = Decimal(repr(ms)) - Decimal(repr(float(k))) * Decimal(repr(ss))
+        raw = float(raw_d)
+        if not raw_d < 0:
+            return None
+        raw_r = raw if dec is None else float(_dec_half_up(raw_d, d))
+    else:
+        raw = mu - k * sd
+        if not raw < 0:
+            return None
+        raw_r = round_half_up(raw, dec)
     raw_txt = f"{raw_r:.{d}f}" if raw_r < 0 else f"{raw:.{d}f}"     # a raw value rounding to 0 keeps its sign
     mn = import_minimum(R)
     if mn is not None:

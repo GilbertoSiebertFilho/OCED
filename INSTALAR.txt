@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.8 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.9 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -81,6 +81,22 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.9
+   - Os resultados da limpeza MUDAM em relação à 0.4.8: ficam mais perto do SMS. Os arquivos limpos, marcados e de
+     DIFM da maioria dos campos saem um pouco diferentes dos da 0.4.8; limpe de novo para ter os novos. Quatro regras
+     seguem o SMS mais de perto, medidas em leituras pareadas com as limpezas do próprio SMS:
+   - Optimize Swath Widths: uma leitura é encurtada ao longo do rastro a partir de 2,75 ft de sobreposição com a
+     anterior (era 2,5 ft); uma leitura com seções desligadas é estreitada a partir de 3,75 ft de borda coberta (era
+     5 ft); a plataforma cheia de cada colheitadeira é a maior largura que 1 % das suas leituras alcança.
+   - Limites do 3-sigma: calculados com a média e o desvio padrão como o SMS os mostra (3 casas abaixo de 10, 2 de 10
+     para cima), como se digita olhando a tela; a regra dos 25 % compara os desvios mostrados.
+   - Cartões GreenStar 3: o grão que nenhuma leitura pega entra num triângulo de leituras medido no SMS; o gravador
+     GreenStar 3 mantém a área e a produtividade limpas de uma leitura estreitada (a distância e a velocidade lidas
+     de volta ficam diferentes das do arquivo limpo).
+   - O arquivo marcado grava Y_Offset 0 onde o passo de largura moveu a leitura.
+   - A tabela de limites do relatório e do passo 3 mostra a média e o desvio como o SMS os mostra, então cada limite
+     pode ser recalculado da sua linha.
 
 Novidades da 0.4.8
    - Correções de uma revisão completa da 0.4.7. Os arquivos limpos, marcados e de DIFM saem iguais aos da 0.4.7.

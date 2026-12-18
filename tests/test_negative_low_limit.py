@@ -23,7 +23,7 @@ sys.path.insert(0, ROOT)
 from engine import replay as rp  # noqa: E402
 from engine.clean import yield_clean as yc  # noqa: E402
 from engine.report import limits_shown as ls  # noqa: E402
-from tests.independent import half_up  # noqa: E402  (expected values not from the engine: audit T7)
+from tests.independent import half_up, shown  # noqa: E402  (expected values not from the engine: audit T7)
 from tests.synthetic import make_field  # noqa: E402
 
 WIDE_SD = 40.0           # the yield noise that makes mean - 3 SD of the dry yield negative
@@ -139,6 +139,10 @@ def test_the_record_keeps_lo_0_and_the_report_shows_the_import_minimum(neg5):
     s5 = next(s for s in R["sms3sigma"]["steps"] if s["step"] == "S5a")
     raw = s5["mean"] - 3 * s5["sd"]
     assert raw < 0 and s5["lo"] == 0.0              # the filter typed 0: the record is unchanged
+    # limit_basis shown (CASC-3): the limits, and the value the report gives, come from the mean and SD as SMS shows
+    # them (tests/independent.py shown)
+    assert s5["mean_shown"] == float(shown(s5["mean"])) and s5["sd_shown"] == float(shown(s5["sd"]))
+    raw = float(shown(s5["mean"]) - 3 * shown(s5["sd"]))
     with open(R["files"]["json"], encoding="utf-8") as fh:
         J = json.load(fh)
     assert next(s for s in J["sms3sigma"]["steps"] if s["step"] == "S5a")["lo"] == 0.0

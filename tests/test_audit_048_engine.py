@@ -74,7 +74,7 @@ def test_swath_defaults_are_pinned():
     assert (D["cell_ft"], D["col_ft"], D["col_cover"], D["dead_band_ft"], D["partial_dead_ft"], D["min_cut_ft"],
             D["round_ft"], D["gap_ft"], D["edge_gap_ft"], D["remove_cov"], D["min_w_ft"], D["along_dead_ft"],
             D["fill_gap"], D["fill_max"], D["fill_lat_ft"], D["fill_dh_deg"], D["exclude_pred"], D["pred_k"],
-            D["pred_tol_ft"]) == (0.25, 0.25, 0.6, 2.75, 5.0, 3.0, 1.0, 2.75, 2.0, 0.95, 0.5, 2.5, True, 2.0, 2.0,
+            D["pred_tol_ft"]) == (0.25, 0.25, 0.6, 2.75, 3.75, 3.0, 1.0, 2.75, 2.0, 0.95, 0.5, 2.75, True, 2.0, 2.0,
                                   20.0, True, 8, 6.0)
 
 
@@ -167,7 +167,7 @@ def test_the_predecessor_never_narrows_a_reading():
 
 
 def test_the_along_track_overlap_with_the_predecessor_has_its_own_dead_band():
-    """along_dead_ft 2.5: readings 8 ft long every 6 ft overlap their predecessor by 2 ft: kept as logged; 9 ft long
+    """along_dead_ft 2.75: readings 8 ft long every 6 ft overlap their predecessor by 2 ft: kept as logged; 9 ft long
     (3 ft) are shortened to 6 ft, the yield scaled 9 / 6, the point not moved."""
     case8 = _passes([(30.0, 0.0, 6.0, 8.0)])
     r8, _ = _swath(case8)
@@ -364,7 +364,8 @@ def test_max_yield_passes_stops_the_passes(tmp_path):
 
 def test_a_nearly_tied_25_percent_decision_is_warned_about(tmp_path):
     """CASC-4: a pass whose SD drop is within 1 point of the threshold is warned about (the decision stays the rule's,
-    on the exact SDs); a clear decision is not; the last allowed pass is not (no decision is left)."""
+    on the SDs as shown, limit_basis shown); a clear decision is not; the last allowed pass is not (no decision is
+    left)."""
     shp = _tails(tmp_path)
     base = {"clip": False, "swath": False, "speed": False, "moisture": False}
     R, _ = _clean(shp, base)
@@ -374,7 +375,7 @@ def test_a_nearly_tied_25_percent_decision_is_warned_about(tmp_path):
         Rt, _ = _clean(shp, base | {"sd_drop_pct": thr})
         w = [x for x in Rt["warnings"] if "nearly a tie" in x]
         assert len(w) == 1 and "S5a (dry yield), group field" in w[0] and side in w[0], w
-        assert f"{d1:.2f} %" in w[0] and "SDs as shown, to 2 decimals" in w[0]
+        assert f"{d1:.2f} %" in w[0] and ", as shown)" in w[0] and "on the exact SDs the drop is" in w[0]
         assert "check the number of yield passes" in w[0]
     Rm, _ = _clean(shp, base | {"sd_drop_pct": d1 - 0.3, "max_yield_passes": 1})
     assert not any("nearly a tie" in w for w in Rm["warnings"])
@@ -385,8 +386,12 @@ def test_near_tie_warning_text():
     assert sms.near_tie_warning("S5a", "A", 20.0, 15.2, 24.0, 25.0, False) is None       # 1.00 away: no tie
     w = sms.near_tie_warning("S5a", "A", 20.0, 15.0, 25.0, 25.0, False)                  # exactly on: not above
     assert w and "no other yield pass runs" in w and "25.00 %" in w
-    w2 = sms.near_tie_warning("S5b", "B", 10.004, 7.496, 100 * (1 - 7.496 / 10.004), 25.0, True)
-    assert "another yield pass runs" in w2 and "which decides the other way" in w2       # shown: 10.00 -> 7.50
+    w2 = sms.near_tie_warning("S5b", "B", 20.004, 14.996, 100 * (1 - 14.996 / 20.004), 25.0, True)
+    assert "another yield pass runs" in w2 and "which decides the other way" in w2       # shown: 20.00 -> 15.00
+    assert "on the SDs as shown the drop is 25.00 %" in w2
+    w3 = sms.near_tie_warning("S5b", "B", 10.004, 7.496, sms.drop_pct(10.004, 7.496, "shown"), 25.0, True,
+                              basis="shown")                                             # 10.00 -> 7.496: 25.04 %
+    assert "10.00 -> 7.496, as shown" in w3 and "on the exact SDs the drop is 25.07 %)" in w3
     assert sms.near_tie_warning("S5a", "A", 20.0, float("nan"), None, 25.0, False) is None
 
 

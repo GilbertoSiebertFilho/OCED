@@ -388,16 +388,23 @@ def test_app_clean_again_with_the_clean_file_open(field, tmp_path, monkeypatch):
 # ------------------------------------------------------------------------------------------------ helpers of the page
 def test_width_audit_takes_the_header_not_the_overlap_trim():
     """A monitor that trims the width by the overlap logs most readings 0.5 ft narrower than the header: the header
-    is the widest width a material share logged, and the shares add up to 100 %."""
+    is the swath step's (engine/clean/sms_swath.py header_width: the widest width that 1 % of the readings reach,
+    within 0.5 ft below it), not a share of 5 %, and the shares add up to 100 %."""
     from engine.clean import sms3sigma as sms
+    from engine.clean import sms_swath as sswath
     from engine.clean import yield_clean as yc
-    wa = _app_function("width_audit", pd=pd, np=np, yc=yc, sms=sms, HEADER_SHARE=0.05)
-    w = np.r_[np.full(600, 44.5), np.full(250, 45.0), np.full(100, 30.0), np.full(40, 44.0), np.full(10, 45.5)]
+    wa = _app_function("width_audit", pd=pd, np=np, yc=yc, sms=sms, sswath=sswath)
+    w = np.r_[np.full(605, 44.5), np.full(250, 45.0), np.full(100, 30.0), np.full(40, 44.0), np.full(5, 47.0)]
     df = pd.DataFrame({"Swth_Wdth_": w, "Machine": "COMBINE-A", "Yld_Vol_Dr": 60.0})
     r = wa(df)[0]
-    assert r["logged width (ft)"] == 45.0
-    assert r["readings at it (%)"] == pytest.approx(25.0) and r["wider (%)"] == pytest.approx(1.0)
-    assert r["within 1 ft below (%)"] == pytest.approx(64.0) and r["narrower (%)"] == pytest.approx(10.0)
+    assert r["logged width (ft)"] == 45.0 == sswath.header_width(w)
+    assert r["readings at it (%)"] == pytest.approx(25.0) and r["wider (%)"] == pytest.approx(0.5)
+    assert r["within 1 ft below (%)"] == pytest.approx(64.5) and r["narrower (%)"] == pytest.approx(10.0)
+    # a width that 1 % of the readings reach is the header, as in the swath step (the 5 % rule took 45.0 here)
+    w2 = np.r_[np.full(600, 44.5), np.full(250, 45.0), np.full(100, 30.0), np.full(30, 44.0), np.full(20, 46.0)]
+    r2 = wa(pd.DataFrame({"Swth_Wdth_": w2, "Machine": "COMBINE-A", "Yld_Vol_Dr": 60.0}))[0]
+    assert r2["logged width (ft)"] == 46.0 == sswath.header_width(w2)
+    assert r2["readings at it (%)"] == pytest.approx(2.0) and r2["wider (%)"] == pytest.approx(0.0)
 
 
 def test_sms_summary_follows_the_import_settings():

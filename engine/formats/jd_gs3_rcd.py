@@ -72,8 +72,9 @@ reading)
             it: each reading receives 1 - PENDING_KEEP of what is pending and the rest moves on (SMS: the surplus
             over the matched record falls by the factor 0.68645 from one reading to the next). WHERE the grain
             enters
-            is only approximated (sms_align, PENDING_SPREAD is a chosen value): its total is right, its place can be
-            a few readings off.
+            is a measured approximation (sms_align: the grain of a record passed over enters on a triangle of readings
+            centred a few seconds before or after the record, by the length of the pause before the run, as SMS's
+            readings place it on average): its total is right, its place can be a few readings off.
   area      DeltaDistance of the implement point x active width (sections recording On).
   yield     common.yield_columns(wet lb, area, moisture, test weight, standard moisture, shrink); the crop weight
             (lb/bu, or kg/bu converted) and standard payable moisture come from the .fdl unless DecodeOptions
@@ -831,9 +832,19 @@ MOISTURE_DELAY_S = 18.0    # moisture: 18 s earlier, i.e. logged 4 s after the w
 MATCH_TOL_S = 1.0          # a position takes a record logged more than delay - 1 s and less than delay + 1 s after it
 LOG_BREAK = 2.5            # a pause of the log: the next record comes more than 2.5 log intervals later
 PENDING_KEEP = 0.68645     # share of the grain not yet placed that moves on at each reading (SMS: 0.68645)
-PENDING_SPREAD = 4         # readings over which the grain of a record that came too early enters: a CHOSEN value of the
-#                            approximation, not a measured SMS rule (SMS spreads it over about twice as many readings
-#                            as there are such records; its rule is not established)
+# Where the grain of a record passed over (it came too early for the position waiting: the first seconds of the flow
+# after a pause) enters: on a triangle of 2 x PENDING_HALF - 1 readings of its run, centred PENDING_ENTRY_SHORT_S after
+# the record when the pause before the run is shorter than PENDING_LONG_PAUSE_S, PENDING_ENTRY_LONG_S after it when
+# longer. Measured on SMS's readings of GreenStar 3 cards (the grain SMS holds above the matched record, summed by
+# second after the run start and by class of pause, fitted per card with the same pending drain): the centre lies 1 to
+# 5 s before the record after pauses of 4 to 20 s and 2 to 5 s after it after pauses of 20 s or more on every card; the
+# half-width that gives the smallest difference per reading is 5 to 6 readings on every card. It is a measured
+# approximation: SMS's own rule (some readings of a fill receive less than the drain share, down to none) is not
+# established.
+PENDING_ENTRY_SHORT_S = -3.0
+PENDING_ENTRY_LONG_S = 3.0
+PENDING_LONG_PAUSE_S = 20.0
+PENDING_HALF = 6
 MIN_SPEED_MS = 0.1         # alignment "shift": below 0.1 m/s (0.36 km/h) the combine is standing
 MOISTURE_PROFILE_TOL = 2.0  # warn when a unit's median moisture is this many points above the profile's standard
 MONITOR_MAX_YIELD = 10_000.0  # Max. Yield Volume (bu/ac) SMS stores with a GreenStar 3 card's product
@@ -871,9 +882,10 @@ def sms_align(t_ms, mass, moisture, harvest, flow_delay_s: float = FLOW_DELAY_S,
       * where the grain enters is an APPROXIMATION of what SMS does (its rule is not fully resolved): the grain of
         a record taken by a position that is not harvesting enters at the reading logged flow_delay + 1 s before
         that position (a larger first share, measured in SMS, is not modelled); the grain of a record passed over
-        enters flow_delay + 1 s after the position it was meant for, i.e. 1 s after it was logged, or earlier by
-        what the pause before the run is shorter than that, in equal parts over PENDING_SPREAD readings (in SMS it
-        enters over about twice as many readings as there are such records).
+        enters on a triangle of 2 x PENDING_HALF - 1 readings of its run centred PENDING_ENTRY_SHORT_S after it was
+        logged (pause before the run shorter than PENDING_LONG_PAUSE_S) or PENDING_ENTRY_LONG_S after it (longer
+        pause, or the first run), as measured on SMS's readings (the readings of a fill to which SMS gives less than
+        the drain share are not modelled).
     """
     t = np.asarray(t_ms, np.int64)
     x = np.asarray(mass, float)
@@ -943,13 +955,19 @@ def sms_align(t_ms, mass, moisture, harvest, flow_delay_s: float = FLOW_DELAY_S,
             if i < 0 or rhp[i] != run[p0]:                          # no reading that early in the run: the next one
                 i = min(int(np.searchsorted(hp, p0)), len(hp) - 1)
             enter[i] += wet[p0]
+        long_ms = int(round(PENDING_LONG_PAUSE_S * 1000.0))
+        c_short, c_long = (int(round(v * 1000.0)) for v in (PENDING_ENTRY_SHORT_S, PENDING_ENTRY_LONG_S))
+        half = max(int(PENDING_HALF), 1)
         for r in early.tolist():
-            t_in = t[r] - fd + min(shift, int(pause[run[r]]))
+            t_in = t[r] + (c_long if pause[run[r]] >= long_ms else c_short)
             i = min(int(np.searchsorted(thp, t_in - ivl // 2, side="left")), len(hp) - 1)
-            j = i + 1
-            while j < len(hp) and j - i < PENDING_SPREAD and rhp[j] == rhp[i]:
-                j += 1
-            enter[i:j] += x[r] / (j - i)
+            ks = np.arange(max(i - half + 1, 0), min(i + half, len(hp)))
+            ks = ks[rhp[ks] == run[r]]                              # the readings of the record's own run
+            if not len(ks):                                         # none near: the first reading after the record
+                enter[min(int(np.searchsorted(hp, r)), len(hp) - 1)] += x[r]
+                continue
+            w = (half - np.abs(ks - i)).astype(float)
+            enter[ks] += x[r] * w / w.sum()
         carried = np.zeros(len(hp))
         pend = 0.0
         for i, v in enumerate(enter.tolist()):

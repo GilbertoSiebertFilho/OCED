@@ -38,8 +38,12 @@ TWO OVERLAP MECHANISMS, split by WHO covers the reading
       ahead and pred_tol_ft sideways.
   R4  Along-track (Distance) trimming comes from the predecessor only: when the reading's centre line overlaps the
       predecessor's kept strip at its back (or front) end by >= along_dead_ft, Distance is shortened by the overlap;
-      SMS then recomputes Speed = Distance / Duration (the share of readings SMS cuts rises with the back overlap
-      between about 2 and 4 ft; older readings seldom cause a cut; the cut is continuous, equal to the overlap).
+      SMS then recomputes Speed = Distance / Duration (older readings seldom cause a cut; the cut is continuous,
+      equal to the overlap). SMS's own decision is a ramp, not a step: on readings paired with SMS's clean files,
+      the share it cuts rises from about a quarter at 2.25 to 2.6 ft of overlap through one half near 2.7 ft to all
+      above about 3.3 ft, and none below 2.25 ft. Which reading of the ramp SMS cuts depends on where its coverage
+      cells fall, which the model cannot know; along_dead_ft is the step that cuts the same total length as SMS's
+      ramp (2.75 ft, its middle). A lower step shortens more readings than SMS and raises the yield per area.
 
 ACROSS-TRACK RULE
   R5  The rectangle is split into col_ft columns across the track; a column is covered when > col_cover of its
@@ -52,8 +56,12 @@ ACROSS-TRACK RULE
       (see KNOWN LIMITS).
   R7  Dead band: a covered run from an edge shorter than dead_band_ft is not cut (aligned cuts are never 1 or 2 ft).
       Readings narrower than the full header (sections off, John Deere) use partial_dead_ft: the monitor has already
-      shut the overlapping sections and SMS seldom cuts the remaining angled overlaps. The full header is that of the
-      reading's OWN combine (labels): the widest width that combine logged among the readings given. With several
+      shut the overlapping sections and SMS cuts the remaining overlaps less often than those of full-width readings.
+      On readings paired with SMS's clean files, the share SMS narrows rises from about a fifth at 2-2.75 ft of
+      covered run to about 60 % at 2.75-4.5 ft and three quarters above; partial_dead_ft is the step that cuts the
+      same total width as SMS (3.75 ft; at 5 ft the model cut about a third less than SMS). The full header is that
+      of the reading's OWN combine (labels): the widest width that at least 1 % of that combine's readings reach
+      (header_width; one wrong wide reading does not move it), among the readings given. With several
       combines of different headers in one instance (one operation), a full-width reading of the narrower header is
       a full-width reading, not one with sections off: SMS narrows these readings as it narrows any full-width one.
   R8  The cut is whole feet measured from the rectangle EDGE (not a whole new width): round(run) >= min_cut_ft (on
@@ -76,8 +84,8 @@ KNOWN LIMITS
   * Slivers: SMS keeps more extreme slivers than this model on some fields and fewer on others; no single
     edge-strip rule fits all fields.
   * Case IH: some SMS removals follow from 1-s display-time ties in SMS's internal order; exports carry only the
-    date, so they cannot be reproduced. The distance cuts do not match SMS one for one (SMS ramps between 2 and 4 ft
-    of overlap).
+    date, so they cannot be reproduced. The distance cuts do not match SMS one for one (SMS ramps between about
+    2.25 and 3.3 ft of overlap, R4; the model cuts at 2.75 ft and above).
   * Sub-foot oblique widths need SMS's grid phase.
 
 Dependencies: numpy only. Memory: see MEMORY below (the coverage raster is the largest array).
@@ -93,7 +101,7 @@ SCOPE: optimize_swath tests a reading against the ground cut by EVERY earlier re
 of the operation, as SMS does when they are datasets of one instance. When the SMS cleaning was made with one
 instance per combine, a reading is only tested against its own combine's ground: optimize_swath_each(labels, ...).
 That scope is not established against SMS. Both pass the combines (labels) on, so the full header of R7 is the
-reading's own combine's widest width in either scope.
+reading's own combine's header (header_width) in either scope.
 """
 import time
 import numpy as np
@@ -105,14 +113,14 @@ DEFAULTS = {
     "col_ft": 0.25,              # across-track column width used for the coverage test (ft)
     "col_cover": 0.6,            # a column is covered when more than this share of its cells is covered
     "dead_band_ft": 2.75,        # covered edge runs shorter than this are ignored (no cut)
-    "partial_dead_ft": 5.0,      # dead band for readings narrower than the full header; None = dead_band_ft
+    "partial_dead_ft": 3.75,     # dead band for readings narrower than the full header; None = dead_band_ft, R7
     "min_cut_ft": 3.0,           # smallest across cut (ft)
     "round_ft": 1.0,             # across cut quantum (whole feet from the edge); 0 = continuous
     "gap_ft": 2.75,              # uncovered column gaps up to this width between covered columns are closed
     "edge_gap_ft": 2.0,          # an uncovered edge strip up to this width next to covered columns is closed
     "remove_cov": 0.95,          # removed when this share of the rectangle is covered by older readings
     "min_w_ft": 0.5,             # removed when the kept width is below this (ft)
-    "along_dead_ft": 2.5,        # predecessor overlaps along track shorter than this are ignored (ft)
+    "along_dead_ft": 2.75,       # predecessor overlaps along track shorter than this are ignored (ft), R4
     "fill_gap": True,            # burn the gap back to the predecessor when the step is longer than Distance
     "fill_max": 2.0,             # ... at most up to fill_max x Distance behind the point
     "fill_lat_ft": 2.0,          # ... only when the predecessor is within this lateral offset (ft)
@@ -387,10 +395,33 @@ def _by_block(lab, seq, args, params, labels=None, hdr=None):
     return out
 
 
+HEADER_MIN_SHARE = 0.01     # R7: a width is the full header only when this share of the combine's readings reach it
+
+
+def header_width(widths):
+    """The full header (ft) of one combine's widths (finite, > 0): the widest width that at least HEADER_MIN_SHARE of
+    the readings reach (within 0.5 ft below it, as R7 tells full-width readings apart). The full header is the width
+    the combine logs most of the time (in every combine seen it holds well over a tenth of the readings), so a few
+    wrong wide readings (a width logged wrong, a header of another machine) do not make every true full-width reading
+    look like one with sections off. With fewer than 1 / HEADER_MIN_SHARE readings it is the widest width; when no
+    width gathers that share, the k-th widest."""
+    v = np.sort(np.asarray(widths, float))[::-1]
+    if v.size == 0:
+        return float("nan")
+    k = max(1, int(np.ceil(HEADER_MIN_SHARE * v.size)))
+    if k == 1:
+        return float(v[0])
+    asc = -v                                                   # ascending
+    at_or_above = np.searchsorted(asc, -(v - 0.5), side="right")   # readings >= v[j] - 0.5
+    above = np.searchsorted(asc, -v, side="left")                   # readings > v[j]
+    ok = (at_or_above - above) >= k
+    return float(v[int(np.argmax(ok))]) if ok.any() else float(v[k - 1])
+
+
 def full_headers(width_ft, active, labels=None):
-    """Per reading: the full header width (ft) of its combine, the widest width the combine logged among the active
-    readings with a width (R7). labels = the combine of every reading; None = all readings one combine. NaN for a
-    reading whose combine has no active reading."""
+    """Per reading: the full header width (ft) of its combine (header_width of the widths the combine logged among
+    the active readings with a width, R7). labels = the combine of every reading; None = all readings one combine.
+    NaN for a reading whose combine has no active reading."""
     W = np.asarray(width_ft, float)
     act = np.asarray(active, bool) & np.isfinite(W) & (W > 0)
     n = W.size
@@ -398,7 +429,7 @@ def full_headers(width_ft, active, labels=None):
     if not act.any():
         return hdr
     if labels is None:
-        hdr[:] = float(np.max(W[act]))
+        hdr[:] = header_width(W[act])
         return hdr
     lab = np.asarray(labels, dtype=object)
     if lab.size != n:
@@ -406,7 +437,8 @@ def full_headers(width_ft, active, labels=None):
     _u, inv = np.unique(lab.astype(str), return_inverse=True)
     inv = np.asarray(inv).reshape(-1)
     mx = np.full(_u.size, np.nan)
-    np.fmax.at(mx, inv[act], W[act])
+    for k in np.unique(inv[act]):
+        mx[k] = header_width(W[act & (inv == k)])
     return mx[inv]
 
 
@@ -442,8 +474,8 @@ def optimize_swath(x_m, y_m, heading_deg, dist_ft, width_ft, order, active=None,
                   A reading without a finite position, heading or width (> 0) is inactive as well.
     params        overrides of DEFAULTS.
     labels        the combine of every reading (any hashable values, one per reading): the full header of R7 is the
-                  widest width of the reading's own combine. None = all readings are one combine (the widest width
-                  of all the readings given).
+                  header of the reading's own combine (header_width). None = all readings are one combine (the
+                  header of all the readings given).
 
     Returns a dict of arrays of length n:
       removed       active and removed as fully overlapped
