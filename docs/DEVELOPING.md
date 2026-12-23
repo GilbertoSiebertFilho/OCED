@@ -8,7 +8,8 @@ changing it.
 The repository is public. Grower data (monitor cards, exports, boundaries, results), the names of growers, fields,
 trials, machines and operators, serial numbers and the figures of real fields never go into it: not in the code, the
 tests, the documents or the commit messages. `.gitignore` lets only code and documents in (a whitelist: `*.py`,
-`*.md`, `*.txt`, `*.bat`, the brand assets, the replay player and the Streamlit config).
+`*.md`, `*.txt`, `*.bat`, the brand assets, the replay player, the Streamlit config, the logo's assets made by
+`app/logo/make_logo.py` and `app/make_shortcut.ps1`).
 
 ## Contents
 
@@ -43,6 +44,7 @@ OCED has two halves:
 |---|---|
 | `app/oced.py` | The app: the six steps as tabs (`step1_files`, `step2_raw`, `step3_cleaning`, `step4_cleanmap`, `step5_plots`, `step6_final`), the sidebar (saved works, action tree), the session state and its save / restore (`work_record`, `restore_work`). One large file, in sections marked by `# ----` comment rules. |
 | `app/brand.py` | Name, `VERSION`, the Olds College palette, the logos, the page CSS (`inject()`), the step headers and the openers. |
+| `app/logo.py`, `app/logo/make_logo.py` | OCED's logo (0.4.10): `logo.inject(splash=True)` puts the turning globe in Streamlit's spinners (`st.spinner`, the cache's, a running `st.status`) on every run and the splash once per browser session, called at the top of `oced.py` before the imports that take seconds; `wait_html()` for a long wait. `make_logo.py` draws every asset from synthetic maps (fixed seeds, byte-identical run to run): `app/logo/` (splash, spinner CSS, the starting page of `run_oced.bat`, the icons), `app/static/` (the animated WebPs and the still SVG, served by Streamlit: `enableStaticServing`; the pages and the CSS hold marks where they go, so each is in the repository once) and `app/oced.ico`. Run it again after a change of the logo and commit what it writes; `tests/test_logo.py` checks the committed files against a fresh run. |
 | `app/replay_view.py` | *Play the harvest* in the app: the player of `engine/replay.py` embedded in the page, with the two-way component for *Edit points*. |
 | `engine/run.py` | The one API from the files to the clean shapefile (`open_input`, `list_units`, `decode`, `import_as_sms`, `clean`), used by the app and by the command line (`main`). Holds `__version__`. |
 | `engine/formats/detect.py` | What an input holds: `unpack` (zips, zips inside zips, safety limits), `detect` (point exports and raw candidates), `DECODERS` (the raw decoders). |
@@ -333,7 +335,8 @@ marked *not yet tested in SMS* until SMS has read it back; the README's limitati
 6. **Publish.** Pushed to GitHub `main` as a fast-forward, with the owner's OK.
 7. **USB installer.** A folder for a USB drive: the app tree from `git archive` of the published commit, an
    `INSTALL_OCED.bat` that finds Python 3.12+, copies the app into a local folder, makes `.venv`, installs the
-   tested packages and puts a shortcut on the desktop, an icon and a `README.txt` (English and Portuguese) with the
+   tested packages and puts a shortcut on the desktop (from 0.4.10 with the icon `app\oced.ico` of the installed
+   folder, as `app/make_shortcut.ps1` does), an icon and a `README.txt` (English and Portuguese) with the
    notes of the version.
 
 ## 12. Conventions
@@ -388,3 +391,4 @@ before it are not in the published history); the README's *Changes in* notes giv
 | 0.4.7 | Optimize Swath Widths takes the full header of each combine, not of the whole operation (combines of different headers cleaned together). |
 | 0.4.8 | Fixes from a full review of 0.4.7 (app on localhost only, settings reset, safe folder clean-up, replay totals and gaps, reader messages, crop conversion, report texts, installers on Python 3.15, as-applied per product, blues only); clean, flagged and DIFM files unchanged. |
 | 0.4.9 | Closer to SMS, so the clean, flagged and DIFM files change: Optimize Swath Widths' dead bands (2.75 ft along the track, 3.75 ft for sections off) and full header (1 % of a combine's readings), limits typed from the mean and SD as SMS shows them, GreenStar 3 grain on a measured triangle and the GreenStar 3 writer keeping the clean area; the limits tables print the shown values. |
+| 0.4.10 | OCED's own logo (the turning farm globe) on the splash, the spinners, the starting page, the browser tab and the desktop icon; clean, flagged and DIFM files unchanged. |

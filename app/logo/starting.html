@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>OCED is starting</title>
+<style>
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;color:#FFFFFF;
+  background:radial-gradient(900px 620px at 50% 42%, #0A4FB8 0%, #00358E 38%, #00266B 72%, #001A4D 100%);font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+img{width:min(36vh,320px);filter:drop-shadow(0 10px 30px rgba(0,10,40,.45))} #turn{background:radial-gradient(closest-side,rgba(0,156,222,.55) 86.21%,rgba(0,156,222,0) 100%)}
+b{font:800 46px/1 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:.3em;margin-right:-.3em}
+span{font-weight:600;color:#CFE6F7;letter-spacing:.24em;text-transform:uppercase;margin-right:-.24em}
+p{margin:0;color:#CFE6F7} a{color:#9ED8F5} #late{display:none;max-width:520px;text-align:center}
+@media (prefers-reduced-motion:reduce){#turn{display:none}}
+@media not (prefers-reduced-motion:reduce){#still{display:none}}
+</style></head><body>
+<img id="turn" alt="" src="__TURN__"><img id="still" alt="" src="__STILL__">
+<b>OCED</b><span>Olds College Extract Data</span><p>Starting ...</p>
+<p id="late">It takes longer than usual. The OCED window on the taskbar may say why. <a id="go" href="#">Open OCED</a></p>
+<script>
+// Ask the server until it answers, then open the app in this tab.
+const url = "http://localhost:__PORT__/";
+document.getElementById("go").href = url;
+const t0 = Date.now();
+async function poll() {
+  try {
+    await fetch(url + "_stcore/health", {mode: "no-cors", cache: "no-store"});
+    location.replace(url + "?oced=start");
+    return;
+  } catch (e) {}
+  if (Date.now() - t0 > 40000) document.getElementById("late").style.display = "block";
+  setTimeout(poll, 400);
+}
+poll();
+</script></body></html>

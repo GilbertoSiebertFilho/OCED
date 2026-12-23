@@ -8,6 +8,11 @@ rem Python removed or replaced, or its packages missing) stops here with what to
 rem Without .venv: the first of python (the PATH), py -3.14, py -3.13 and py -3.12 that is Python 3.12 or newer and
 rem holds OCED's packages; with none, it says why (no Python, only a Python too new for OCED's packages, or no
 rem packages) and what to do. OCED_DRY_RUN=1 (the tests): say which Python would start the app, and stop.
+rem 0.4.10: while the server starts, the browser shows the OCED globe at once: app\logo\starting.html with the port
+rem and the two images of app\static put in, written to %TEMP%\oced_starting.html and opened; it asks the server until it answers, then opens the app
+rem (http://localhost:8502 with the query oced=start: the splash carries the globe on until the page is drawn). Streamlit
+rem then starts headless (--server.headless true), so it does not open a second tab. If that page cannot be written,
+rem the app starts as before (Streamlit opens the browser itself).
 setlocal
 cd /d "%~dp0"
 if exist "%~dp0.venv" goto venv
@@ -36,6 +41,16 @@ if not "%OCED_DRY_RUN%"=="1" goto start
 echo  OCED would start with: %PY%
 exit /b 0
 :start
+set "OCED_APP=%~dp0app"
+set "OCED_START=%TEMP%\oced_starting.html"
+set "OCED_PAGE="
+if exist "%OCED_APP%\logo\starting.html" for /f %%r in ('powershell -NoProfile -Command "try { $b = { param($f) [Convert]::ToBase64String([IO.File]::ReadAllBytes($env:OCED_APP + '\static\' + $f)) }; $h = [IO.File]::ReadAllText($env:OCED_APP + '\logo\starting.html'); $h = $h.Replace('__PORT__', '8502').Replace('__TURN__', 'data:image/webp;base64,' + (& $b 'globe_turn.webp')).Replace('__STILL__', 'data:image/svg+xml;base64,' + (& $b 'globe_still.svg')); [IO.File]::WriteAllText($env:OCED_START, $h); 'ok' } catch {}" 2^>nul') do set "OCED_PAGE=%%r"
+if not "%OCED_PAGE%"=="ok" goto plain
+start "" "%OCED_START%"
+%PY% -m streamlit run app\oced.py --server.port 8502 --server.address localhost --server.showEmailPrompt false --server.headless true
+pause
+exit /b 0
+:plain
 %PY% -m streamlit run app\oced.py --server.port 8502 --server.address localhost --server.showEmailPrompt false
 pause
 exit /b 0

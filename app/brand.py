@@ -45,7 +45,7 @@ NAME = "OCED"
 LONG_NAME = "OCED — Olds College Extract Data"
 TAGLINE = "Olds College Extract Data · raw yield data to clean shapefiles with the SMS 3-sigma sequence"
 ORG = "Olds College Smart Farm (OFPE)"
-VERSION = "0.4.9"
+VERSION = "0.4.10"
 
 # ---- palette (hex strings; BRAND.md)
 NAVY = "#00358E"            # primary: buttons, headings, tree group titles, active states, lines and fits in figures
@@ -66,7 +66,9 @@ ORANGE_TEXT = "#9A5B00"
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "brand")
 LOGO_H = os.path.join(ASSETS, "oc_logo_horizontal.png")               # 500 x 125, white background: header, sidebar
 LOGO_H_REV = os.path.join(ASSETS, "oc_logo_horizontal_reversed.png")  # white wordmark for dark backgrounds
-LOGO_SHIELD = os.path.join(ASSETS, "oc_logo_shield.png")              # shield + wordmark: favicon, collapsed sidebar
+LOGO_SHIELD = os.path.join(ASSETS, "oc_logo_shield.png")              # shield + wordmark: collapsed sidebar
+# OCED's own icon (0.4.10): the globe of app/logo/make_logo.py at 32 px, the browser tab's icon (app/logo.py)
+GLOBE_ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo", "icon", "oced_32.png")
 
 # pydeck colours of the app's maps ([r, g, b]; add the alpha in the layer)
 map_colors = {"kept": [0, 156, 222], "removed": [245, 166, 35], "aoi": [0, 156, 222]}
@@ -74,9 +76,12 @@ map_colors = {"kept": [0, 156, 222], "removed": [245, 166, 35], "aoi": [0, 156, 
 
 @functools.lru_cache(maxsize=1)
 def page_icon():
-    """The page icon for st.set_page_config: the shield mark of oc_logo_shield.png as a square PIL image (the
-    wordmark under the shield is unreadable at favicon size, so the rows above the first transparent gap are kept and
-    padded to a square). The file's path when PIL cannot open it (st.set_page_config accepts both)."""
+    """The page icon for st.set_page_config: OCED's globe (GLOBE_ICON, its path) when the file is there (0.4.10).
+    Else, as before, the shield mark of oc_logo_shield.png as a square PIL image (the wordmark under the shield is
+    unreadable at favicon size, so the rows above the first transparent gap are kept and padded to a square), or the
+    file's path when PIL cannot open it (st.set_page_config accepts both)."""
+    if os.path.isfile(GLOBE_ICON):
+        return GLOBE_ICON
     try:
         from PIL import Image
         im = Image.open(LOGO_SHIELD).convert("RGBA")
@@ -627,5 +632,5 @@ def rule():
 
 
 def footer_caption() -> str:
-    """The sidebar footer: 'OCED 0.4.9 · Olds College Smart Farm (OFPE)'."""
+    """The sidebar footer: 'OCED 0.4.10 · Olds College Smart Farm (OFPE)'."""
     return f"{NAME} {VERSION} · {ORG}"

@@ -10,6 +10,14 @@
 !docs/literature/references_verified.csv
 !assets/brand/*
 !engine/replay_player.html
+# the OCED logo (0.4.10): made by app/logo/make_logo.py from synthetic maps
+!app/logo/*.html
+!app/logo/*.css
+!app/logo/icon/*.png
+!app/static/*.webp
+!app/static/*.svg
+!app/oced.ico
+!app/make_shortcut.ps1
 workspace/
 _backup/
 examples/

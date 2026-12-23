@@ -5,9 +5,19 @@ Advanced does, shows the map of every attribute, cleans the data with the 3-sigm
 data (a shapefile, or the clean harvest in the monitor's own raw format) and the reports. It is a Streamlit app that
 runs on the user's own computer (Windows); the files never leave it.
 
-**Version 0.4.9** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
+**Version 0.4.10** (shown in the app's title bar and sidebar). It reads Case IH / New Holland cards, John Deere
 GreenStar 3 cards and Gen4 logs, ISOXML harvest task data and point exports; besides the clean shapefile it writes
 the shapefile for DIFM (with the choice of the yield it carries) and the clean harvest in the monitor's own format.
+
+*Changes in 0.4.10:* **OCED's own logo; the cleaning results do not change from 0.4.9.** The clean, flagged and DIFM
+files are byte for byte the same as 0.4.9's: this version changes the look only. The logo is a small farm planet
+turning slowly: a tractor with a planter drives round it pass after pass, laying trial plots in shades of blue, and a
+combine behind it harvests them and leaves the yield map, red to green (all synthetic). It shows on a splash when the
+app opens (once in a browser session, until the page is drawn), in place of Streamlit's waiting icons while the app
+works (extracting, cleaning and writing included), on the page `run_oced.bat` opens at once while the app starts (the
+app follows in the same tab), as the browser tab's icon and as the desktop icon (`app\oced.ico`;
+`app\make_shortcut.ps1` gives it to the OCED shortcut on the desktop, or makes one). With reduced motion set in Windows
+it holds still. If its files are missing, the app opens as before.
 
 *Changes in 0.4.9:* **The cleaning results change compared with 0.4.8: they come closer to SMS.** Measured on
 readings paired with SMS's own cleanings, four rules now follow SMS more closely, so the clean, flagged and DIFM files
@@ -585,8 +595,12 @@ Double-click `run_oced.bat`, or from this folder:
 python -m streamlit run app\oced.py --server.port 8502 --server.address localhost
 ```
 
-The app opens in the browser at http://localhost:8502. It listens on this computer only (`address = "localhost"` in
-`.streamlit/config.toml`, and `--server.address localhost` in `run_oced.bat`): the app has no login and reads, writes
+The app opens in the browser at http://localhost:8502 (`run_oced.bat` first opens a page with the OCED globe that
+waits for the app and then opens it in the same tab; Streamlit is then started with `--server.headless true`, so it
+does not open a second tab). `app\make_shortcut.ps1` (from this folder:
+`powershell -NoProfile -ExecutionPolicy Bypass -File app\make_shortcut.ps1`) puts an OCED icon on the desktop that
+starts `run_oced.bat`; a shortcut to it that is already there keeps its name and gets the icon. The app listens on
+this computer only (`address = "localhost"` in `.streamlit/config.toml`, and `--server.address localhost` in `run_oced.bat`): the app has no login and reads, writes
 and deletes files of this computer, so no other computer of the network may open it.
 
 Install the packages once with `install_oced.bat` (a private
@@ -973,6 +987,11 @@ cleaning (kept, removed %, L), *4 · Clean map* the edits by hand, *5 · Plots* 
 |---|---|
 | `app/oced.py` | the app (the six steps) |
 | `app/brand.py` | name, version, Olds College palette, logos and the page's CSS |
+| `app/logo.py` | OCED's own logo in the app (0.4.10): the splash when it opens and the turning globe in the waiting icons |
+| `app/logo/` | the logo's pages, CSS and icons, and `make_logo.py`, which draws every one of them and the files of the next row from synthetic maps |
+| `app/static/` | the images of the globe (turning, small, still), served by the app itself |
+| `app/oced.ico` | the globe as a Windows icon |
+| `app/make_shortcut.ps1` | gives that icon to the OCED shortcut on the desktop, or makes one |
 | `engine/formats/` | the decoders of the raw monitor formats (`cnh_cn1`, `jd_jdl`, `jd_gs3_rcd`, `isoxml`, `adapt_adm`), their writers of the clean harvest (`*_write.py`, ISOXML `isoxml_write.py`), KML points, Operations Center section exports, and `detect.py` (what an input holds) |
 | `engine/clean/yield_clean.py`, `sms3sigma.py`, `sms_swath.py` | the cleaning of harvest files: the SMS 3-sigma sequence and Optimize Swath Widths |
 | `engine/clean/aoi.py` | the field boundary: read any polygon file, choose the field, inside / outside |

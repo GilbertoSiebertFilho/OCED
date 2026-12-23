@@ -121,8 +121,6 @@ import tempfile
 import threading
 import zipfile
 
-import numpy as np
-import pandas as pd
 import streamlit as st
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -131,6 +129,21 @@ if ROOT not in sys.path:
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
+import brand  # noqa: E402
+import logo  # noqa: E402
+
+# 0.4.10: the page and the splash before the imports that take seconds the first time (numpy, pandas, the engine and
+# what it needs), so the splash follows run_oced.bat's starting page and not Streamlit's empty page. Nothing above
+# this line may take long, and no st.* command may come before st.set_page_config
+st.set_page_config(page_title=brand.NAME, page_icon=brand.page_icon(), layout="wide")
+if os.path.exists(brand.LOGO_H):
+    st.logo(brand.LOGO_H, icon_image=brand.LOGO_SHIELD if os.path.exists(brand.LOGO_SHIELD) else None, size="large")
+brand.inject()                       # the page's CSS, all of it in brand.py (light / dark pairs)
+with st.empty():                     # one place on every run, the splash in it on the first run of a session only
+    logo.inject(splash=True)         # 0.4.10: the globe in Streamlit's spinners, the splash when the app opens
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 
 
 def _drop_stale_engine() -> None:
@@ -176,7 +189,6 @@ with _engine_lock():
     from engine.formats import native_write as nw  # noqa: E402
     from engine import difm as ed  # noqa: E402
     from engine.report import limits_shown as lshow  # noqa: E402
-import brand  # noqa: E402
 import replay_view  # noqa: E402
 
 try:
@@ -267,11 +279,6 @@ STEP_COLORS = {"kept": brand.KEPT, "S0": "#90A4AE", "S1": "#B0BEC5", "S2": "#B38
                "S4": "#FFC20E", "S5": "#FF5252"}
 # the moisture and speed filters keep their colour whatever their place (S3 / S4 follow the order of the filters)
 ATTR_COLORS = {"moisture": "#E040FB", "speed": "#FFC20E", "dry yield": "#FF5252"}
-
-st.set_page_config(page_title=NAME, page_icon=brand.page_icon(), layout="wide")
-if os.path.exists(brand.LOGO_H):
-    st.logo(brand.LOGO_H, icon_image=brand.LOGO_SHIELD if os.path.exists(brand.LOGO_SHIELD) else None, size="large")
-brand.inject()                       # the page's CSS, all of it in brand.py (light / dark pairs)
 
 ss = st.session_state
 for k, v in {"workdir": None, "cands": None, "open_error": None, "open_exc": None, "open_request": None,

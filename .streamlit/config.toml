@@ -14,6 +14,9 @@ address = "localhost"         # this computer only: the app has no login and rea
 maxUploadSize = 4096          # MB: zipped monitor cards can be large; a folder path in step 1 avoids the upload
 showEmailPrompt = false       # no first-start question for an e-mail address: on a new computer (no Streamlit
                               # credentials yet) the black window would wait for an answer and the app not open
+enableStaticServing = true    # 0.4.10: app/static (the images of the OCED globe) served at app/static/...: the splash
+                              # and the spinner CSS of app/logo.py refer to them (kept by the browser) instead of
+                              # carrying them on every run; without it app/logo.py uses data URIs
 
 [browser]
 gatherUsageStats = false

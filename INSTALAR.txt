@@ -1,7 +1,7 @@
 OCED - Olds College Extract Data - instalação num computador novo
 ================================================================
 
-Versão 0.4.9 (a versão aparece na barra de título e no painel lateral do app).
+Versão 0.4.10 (a versão aparece na barra de título e no painel lateral do app).
 
 O OCED abre os arquivos que vêm das máquinas (colheitadeiras, plantadeiras e pulverizadores: cartões e logs brutos,
 dados ISOXML e exportações de pontos), importa-os como o Ag Leader SMS, mostra o mapa de cada atributo, limpa os
@@ -24,7 +24,8 @@ limpa no formato do próprio monitor e os relatórios.
    de requirements.txt nas versões testadas de constraints.txt (precisa de internet, uns 600 MB, alguns minutos).
    Termina com "packages OK" e "Done".
 
-4. Dê dois cliques em run_oced.bat. O app abre no navegador em http://localhost:8502
+4. Dê dois cliques em run_oced.bat. O app abre no navegador em http://localhost:8502 (primeiro aparece uma página
+   com o globo do OCED, que espera o app ficar pronto e então o abre na mesma aba)
    (a janela preta precisa ficar aberta enquanto você usa o app; fechar a janela fecha o app). Sem .venv, ele usa
    o primeiro Python (python, py -3.14, py -3.13, py -3.12) que tem os pacotes; sem nenhum, diz por quê e o que
    fazer. A pergunta do Streamlit por um e-mail na primeira vez está desligada: o app abre direto.
@@ -81,6 +82,22 @@ Onde ficam os resultados
    feche a janela preta do app e abra-o de novo com dois cliques em run_oced.bat, ou de um Prompt de Comando novo
    (o setx não muda o Prompt de Comando em que foi digitado). Os trabalhos salvos e o cn1_card_names.json (os nomes
    de cartão Case IH já dados) ficam na pasta antiga: para mantê-los, mova-os para a pasta nova com o app fechado.
+
+Novidades da 0.4.10
+   - Os resultados da limpeza NÃO mudam em relação à 0.4.9: os arquivos limpos, marcados e de DIFM saem iguais, byte
+     a byte. Esta versão muda só a aparência.
+   - O OCED tem um logo próprio: um pequeno planeta que gira devagar, com um trator e uma plantadeira deixando os
+     plots em tons de azul e a colheitadeira atrás colhendo e deixando o mapa de produtividade, de vermelho a verde
+     (tudo sintético).
+   - O logo aparece na abertura do app (uma vez por sessão do navegador, até a página ficar pronta), no lugar do ícone
+     de espera do Streamlit enquanto o app processa (extrair, limpar e gravar também), na página que o run_oced.bat
+     abre enquanto o app inicia, no ícone da aba do navegador e no ícone da área de trabalho (app\oced.ico). Para pôr
+     esse ícone, num Prompt de Comando aberto na pasta do OCED:
+     powershell -NoProfile -ExecutionPolicy Bypass -File app\make_shortcut.ps1
+     O atalho do OCED que já estiver na área de trabalho fica com o mesmo nome e recebe o ícone; se não houver
+     nenhum, o script cria um.
+   - Com "reduzir animações" ligado no Windows, o logo fica parado. Se os arquivos do logo faltarem, o app abre como
+     antes.
 
 Novidades da 0.4.9
    - Os resultados da limpeza MUDAM em relação à 0.4.8: ficam mais perto do SMS. Os arquivos limpos, marcados e de

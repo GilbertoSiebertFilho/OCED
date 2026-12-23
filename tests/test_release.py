@@ -41,19 +41,22 @@ def test_one_version_in_the_app_the_engine_and_the_documents():
     assert not re.search(r'^(?:__version__|VERSION)\s*=\s*"', app, re.M)
 
 
-def test_this_release_is_0_4_9_and_says_that_the_cleaning_results_change():
-    """0.4.9 changes the clean, flagged and DIFM files (closer to SMS): the version is 0.4.9 everywhere, and README,
-    INSTALAR and DEVELOPING say so; the 0.4.8 notes stay as history."""
-    assert _app_version() == "0.4.9" and er.__version__ == "0.4.9"
+def test_this_release_is_0_4_10_and_says_that_the_cleaning_results_do_not_change():
+    """0.4.10 is OCED's logo only: the clean, flagged and DIFM files are the same as 0.4.9's. The version is 0.4.10
+    everywhere, and README, INSTALAR and DEVELOPING say so; the 0.4.9 notes stay as history."""
+    assert _app_version() == "0.4.10" and er.__version__ == "0.4.10"
     readme = " ".join(_text("README.md").split())
-    assert "*Changes in 0.4.9:* **The cleaning results change compared with 0.4.8" in readme
-    assert "*Changes in 0.4.8:*" in readme and "**Version 0.4.8**" not in readme
+    assert "*Changes in 0.4.10:* **OCED's own logo; the cleaning results do not change from 0.4.9.**" in readme
+    assert "byte for byte the same as 0.4.9's" in readme
+    assert "*Changes in 0.4.9:*" in readme and "**Version 0.4.9**" not in readme
     inst = " ".join(_text("INSTALAR.txt").split())
-    assert "Novidades da 0.4.9" in inst and "Os resultados da limpeza MUDAM em relação à 0.4.8" in inst
-    assert "Novidades da 0.4.8" in inst and "Versão 0.4.8" not in inst
+    assert "Novidades da 0.4.10" in inst and "Os resultados da limpeza NÃO mudam em relação à 0.4.9" in inst
+    assert "Novidades da 0.4.9" in inst and "Versão 0.4.9" not in inst
+    assert inst.index("Novidades da 0.4.10") < inst.index("Novidades da 0.4.9")
     dev = _text("docs", "DEVELOPING.md")
+    assert re.search(r"^\| 0\.4\.10 \| OCED's own logo .*; clean, flagged and DIFM files unchanged\. \|$", dev, re.M)
     assert re.search(r"^\| 0\.4\.9 \| Closer to SMS, so the clean, flagged and DIFM files change", dev, re.M)
-    assert "'OCED 0.4.9 · Olds College Smart Farm (OFPE)'" in _text("app", "brand.py")
+    assert "'OCED 0.4.10 · Olds College Smart Farm (OFPE)'" in _text("app", "brand.py")
 
 
 def test_an_isoxml_set_written_by_oced_carries_that_version(tmp_path):
